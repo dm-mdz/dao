@@ -1,0 +1,10 @@
+{
+  "_说明": "setup_local.py 会按本机自动生成 manager-config.json（不进仓库）；这份只是看字段用。令牌文件 access-token.txt 也由 setup_local.py 生成，不进仓库、不打印。",
+  "root": "<IndexTTS2 部署目录>",
+  "host": "127.0.0.1",
+  "tts_port": 7860,
+  "manager_port": 7861,
+  "allowed_networks": ["127.0.0.0/8"],
+  "token_file": "<部署目录>/manager/access-token.txt",
+  "reference_sha256": "<data/recordings_v1/reference.wav 的 SHA256，setup_local.py 自动算>"
+}

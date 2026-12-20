@@ -1,0 +1,1072 @@
+/**
+ ******************************************************************************
+ * @file    test_dao_sync_guard.c
+ * @author  dao
+ * @version 0.2.0
+ * @brief   W-SYNC 全仓防漂移自动守卫单测：
+ *          1. 废弃词 0 命中扫描（README / README.en / SKILL / dao_init_flow.c / 各流文档）
+ *          2. 工具数自洽校验（dao_tools_count / dao --help / README / README.en）
+ *          3. dao view <card> task=<T> 位置+键值混写回归（含 --brief/--full/--raw 与 card=）
+ *          4. 插件 SKILL.md 与 ti/skill/dao/SKILL.md 0-diff 校验（不存在时优雅跳过）
+ *          5. ti/shi/public/ 及 yong/星号/shi/public/ 根目录无散卡校验
+ *          6. CLI dao check 端到端偏好包 <= 2 层硬门禁（L2 通过、L3 硬拦截）
+ *          7. agents_inject_template.md 与 dao_inject.c 内嵌模板 0-diff 逐字节同步守卫
+ ******************************************************************************
+ */
+
+#include "dao_internal.h"
+
+#include <dm.h>
+#include <dm/fs_util.h>
+#include <dm/mem.h>
+
+#include <stdio.h>  /* fprintf / printf / snprintf */
+#include <string.h> /* memcmp / memset / strcmp / strlen / strstr */
+
+static int g_iPass = 0;
+static int g_iFail = 0;
+
+#define SG_CHECK(cond, msg)                                                                        \
+  do                                                                                               \
+  {                                                                                                \
+    if (cond)                                                                                      \
+    {                                                                                              \
+      g_iPass++;                                                                                   \
+    }                                                                                              \
+    else                                                                                           \
+    {                                                                                              \
+      g_iFail++;                                                                                   \
+      fprintf(stderr, "FAIL [%s:%d]: %s\n", __FILE__, __LINE__, (msg));                            \
+    }                                                                                              \
+  } while (0)
+
+static bool_t dao__sg_find_repo_root(dm_out dao_sb_st *pstOut)
+{
+  char acEnv[1024];
+
+  dao_sb_clear(pstOut);
+  if ((DM_OK == dao_plat_getenv("DAO_TEST_REPO_ROOT", acEnv, sizeof(acEnv))) &&
+      (DM_TRUE == dao_plat_path_is_dir(acEnv)))
+  {
+    (void)dao_sb_append(pstOut, acEnv);
+    return DM_TRUE;
+  }
+  if (DAO_ERR_OK == dao_find_repo_root(NULL, pstOut))
+  {
+    return DM_TRUE;
+  }
+  return DM_FALSE;
+}
+
+static bool_t dao__sg_find_bin(dm_in const char *pcSelfBin, dm_out dao_sb_st *pstOut)
+{
+  char acEnv[1024];
+  const char *pcSep = NULL;
+
+  dao_sb_clear(pstOut);
+  if ((DM_OK == dao_plat_getenv("DAO_TEST_BIN_PATH", acEnv, sizeof(acEnv))) &&
+      (DM_TRUE == dao_plat_path_is_file(acEnv)))
+  {
+    (void)dao_sb_append(pstOut, acEnv);
+    return DM_TRUE;
+  }
+  if (NULL != pcSelfBin)
+  {
+    pcSep = dao_path_last_sep(pcSelfBin);
+    if ((NULL != pcSep) && (pcSep > pcSelfBin))
+    {
+      (void)dao_sb_append_n(pstOut, pcSelfBin, (size_t)(pcSep - pcSelfBin));
+      (void)dao_sb_append(pstOut, "/dao.exe");
+      if (DM_TRUE == dao_plat_path_is_file(pstOut->pcData))
+      {
+        return DM_TRUE;
+      }
+      dao_sb_clear(pstOut);
+      (void)dao_sb_append_n(pstOut, pcSelfBin, (size_t)(pcSep - pcSelfBin));
+      (void)dao_sb_append(pstOut, "/dao");
+      if (DM_TRUE == dao_plat_path_is_file(pstOut->pcData))
+      {
+        return DM_TRUE;
+      }
+      dao_sb_clear(pstOut);
+    }
+  }
+  return DM_FALSE;
+}
+
+static void dao__sg_mk_tmp(dm_in const char *pcTag, dm_out dao_sb_st *pstOut)
+{
+  char acTmp[512];
+  size_t uSz = sizeof(acTmp);
+  uint32 u32Rand = 0u;
+  dm_pid_t iPid = dm_os_getpid();
+
+  dao_sb_clear(pstOut);
+  if (0 != dm_os_tmpdir(acTmp, &uSz))
+  {
+    (void)snprintf(acTmp, sizeof(acTmp), "/tmp");
+  }
+  (void)dm_random(NULL, NULL, &u32Rand, sizeof(u32Rand), 0u, NULL);
+  (void)dao_sb_appendf(pstOut, "%s/dao_sg_%s_%d_%u", acTmp, pcTag, (int)iPid, (unsigned)u32Rand);
+  (void)dm_fs_mkdir_p(pstOut->pcData, 0755);
+  return;
+}
+
+static void dao__sg_write_file(dm_in const char *pcRoot, dm_in const char *pcRel,
+                               dm_in const char *pcData)
+{
+  dao_sb_st stFull;
+  dao_sb_st stDir;
+  const char *pcSl = NULL;
+
+  dao_sb_init(&stFull);
+  dao_sb_init(&stDir);
+  (void)dao_plat_path_join(&stFull, pcRoot, pcRel);
+  pcSl = dao_path_last_sep(stFull.pcData);
+  if ((NULL != pcSl) && (pcSl > stFull.pcData))
+  {
+    (void)dao_sb_append_n(&stDir, stFull.pcData, (size_t)(pcSl - stFull.pcData));
+    (void)dm_fs_mkdir_p(stDir.pcData, 0755);
+  }
+  (void)dm_fs_write_atomic(stFull.pcData, pcData, strlen(pcData), 0644);
+  dao_sb_free(&stDir);
+  dao_sb_free(&stFull);
+  return;
+}
+
+/* ==========================================================================
+ * Guard 1: 废弃词 0 命中扫描
+ * ========================================================================== */
+
+static void dao__sg_scan_file_no_deprecated(dm_in const char *pcRepoRoot, dm_in const char *pcRel,
+                                            dm_in bool_t bRequired)
+{
+  static const char *const s_apcBanned[] = {
+      "4 \xe5\xb1\x82\xe8\x81\x8c\xe8\xb4\xa3",
+      "4 \xe5\xb1\x82\xe9\x98\xb5\xe5\x9e\x8b",
+      "\xe5\x9b\x9b\xe5\xb1\x82\xe5\x8d\x8f\xe4\xbd\x9c",
+      "\xe4\xb8\xa5\xe7\xa6\x81\xe8\xb6\x8a\xe4\xbd\x8d",
+      "\xe7\xbb\x9d\xe4\xb8\x8d\xe6\x9b\xbf\xe4\xba\xba\xe6\xb7\xb1\xe6\x83\xb3",
+      "\xe8\xae\xbe\xe8\xae\xa1\xe5\xb7\xa5\xe5\xa4\xb4",
+      "4-tier",
+      "four-tier",
+      "4-Layer"};
+  dao_sb_st stPath;
+  char *pcRaw = NULL;
+  size_t uLen = 0u;
+  char *pcHist = NULL;
+  size_t uIdx = 0u;
+
+  dao_sb_init(&stPath);
+  (void)dao_plat_path_join(&stPath, pcRepoRoot, pcRel);
+  if (DM_FALSE == dao_plat_path_is_file(stPath.pcData))
+  {
+    if (DM_TRUE == bRequired)
+    {
+      SG_CHECK(DM_FALSE, "SG1 required doc/source file exists");
+      fprintf(stderr, "  missing required file: %s\n", stPath.pcData);
+    }
+    dao_sb_free(&stPath);
+    return;
+  }
+  SG_CHECK(DM_OK == dm_fs_read_file(stPath.pcData, 0u, &pcRaw, &uLen), "SG1 read target file ok");
+  if (NULL != pcRaw)
+  {
+    /* 跳过 ## 来源与继承 等历史变更说明段 */
+    pcHist = strstr(pcRaw, "\n## \xe6\x9d\xa5\xe6\xba\x90\xe4\xb8\x8e\xe7\xbb\xa7\xe6\x89\xbf");
+    if (NULL != pcHist)
+    {
+      *pcHist = '\0';
+    }
+    for (uIdx = 0u; uIdx < (sizeof(s_apcBanned) / sizeof(s_apcBanned[0])); uIdx++)
+    {
+      const char *pcHit = strstr(pcRaw, s_apcBanned[uIdx]);
+      if (NULL != pcHit)
+      {
+        fprintf(stderr, "  deprecated term '%s' found in %s\n", s_apcBanned[uIdx], pcRel);
+      }
+      SG_CHECK(NULL == pcHit, "SG1 zero deprecated terms");
+    }
+    dm_free(pcRaw);
+  }
+  dao_sb_free(&stPath);
+  return;
+}
+
+static void dao__sg_tc_deprecated_terms(dm_in const char *pcRepoRoot)
+{
+  dao__sg_scan_file_no_deprecated(pcRepoRoot, "README.md", DM_TRUE);
+  dao__sg_scan_file_no_deprecated(pcRepoRoot, "README.en.md", DM_TRUE);
+  dao__sg_scan_file_no_deprecated(pcRepoRoot, "ti/skill/dao/SKILL.md", DM_TRUE);
+  dao__sg_scan_file_no_deprecated(pcRepoRoot, "ti/qi/public/dao-c/src/lib/dao_init_flow.c",
+                                  DM_TRUE);
+  dao__sg_scan_file_no_deprecated(pcRepoRoot, "yong/code-flow/README.md", DM_FALSE);
+  dao__sg_scan_file_no_deprecated(pcRepoRoot, "yong/code-flow/skill/code-flow/SKILL.md", DM_FALSE);
+  dao__sg_scan_file_no_deprecated(pcRepoRoot, "yong/video-flow/README.md", DM_FALSE);
+  return;
+}
+
+/* ==========================================================================
+ * Guard 2: 工具数自洽校验
+ * ========================================================================== */
+
+static void dao__sg_tc_tool_count(dm_in const char *pcRepoRoot, dm_in const char *pcBin)
+{
+  dao_spawn_cfg_st stCfg;
+  dao_spawn_res_st stRes;
+  const char *apcArgv[3] = {pcBin, "--help", NULL};
+  dao_sb_st stPath;
+  char *pcRaw = NULL;
+  size_t uLen = 0u;
+
+  SG_CHECK(44u == dao_tools_count(DM_FALSE), "SG2 active dao_tools_count == 44");
+  SG_CHECK(45u == dao_tools_count(DM_TRUE), "SG2 total dao_tools_count (incl frozen) == 45");
+
+  memset(&stCfg, 0, sizeof(stCfg));
+  stCfg.pcFile = pcBin;
+  stCfg.ppcArgv = apcArgv;
+  stCfg.u32TimeoutMs = 5000u;
+  SG_CHECK(DM_OK == dao_plat_spawn_sync(&stCfg, &stRes), "SG2 spawn dao --help ok");
+  SG_CHECK((0 == stRes.i64ExitCode) && (NULL != stRes.stStdout.pcData), "SG2 dao --help exits 0");
+  if (NULL != stRes.stStdout.pcData)
+  {
+    SG_CHECK(NULL != strstr(stRes.stStdout.pcData, "44 dao tools"),
+             "SG2 dao --help reports 44 dao tools");
+  }
+  dao_spawn_res_free(&stRes);
+
+  dao_sb_init(&stPath);
+  (void)dao_plat_path_join(&stPath, pcRepoRoot, "README.md");
+  SG_CHECK(DM_OK == dm_fs_read_file(stPath.pcData, 0u, &pcRaw, &uLen), "SG2 read README.md");
+  if (NULL != pcRaw)
+  {
+    SG_CHECK((NULL != strstr(pcRaw, "40+")) || (NULL != strstr(pcRaw, "44")) ||
+                 (NULL != strstr(pcRaw, "43")),
+             "SG2 README.md states 40+/44 tools");
+    dm_free(pcRaw);
+    pcRaw = NULL;
+  }
+
+  (void)dao_plat_path_join(&stPath, pcRepoRoot, "README.en.md");
+  SG_CHECK(DM_OK == dm_fs_read_file(stPath.pcData, 0u, &pcRaw, &uLen), "SG2 read README.en.md");
+  if (NULL != pcRaw)
+  {
+    SG_CHECK((NULL != strstr(pcRaw, "40+")) || (NULL != strstr(pcRaw, "44")) ||
+                 (NULL != strstr(pcRaw, "43")),
+             "SG2 README.en.md states 40+/44 tools");
+    dm_free(pcRaw);
+    pcRaw = NULL;
+  }
+  dao_sb_free(&stPath);
+  return;
+}
+
+typedef struct dao__sg_viewed_ctx
+{
+  const char *pcRecDir;
+  const char *pcTaskId;
+  const char *pcCardId;
+  size_t uMatched;
+} dao__sg_viewed_ctx_st;
+
+static void dao__sg_scan_jsonl_viewed(dm_in const char *pcBuf, dm_in size_t uLen,
+                                      dm_io dao__sg_viewed_ctx_st *pstCtx)
+{
+  size_t uPos = 0u;
+
+  while (uPos < uLen)
+  {
+    size_t uStart = uPos;
+    size_t uEnd = uPos;
+    dao_sb_st stLine;
+    dao_json_st *pstDoc = NULL;
+    dao_error_st stIgn;
+
+    while ((uEnd < uLen) && ('\n' != pcBuf[uEnd]))
+    {
+      uEnd++;
+    }
+    uPos = (uEnd < uLen) ? (uEnd + 1u) : uLen;
+    while ((uEnd > uStart) && ('\r' == pcBuf[uEnd - 1u]))
+    {
+      uEnd--;
+    }
+    if (uEnd <= uStart)
+    {
+      continue;
+    }
+    dao_sb_init(&stLine);
+    (void)dao_sb_append_n(&stLine, pcBuf + uStart, uEnd - uStart);
+    dao_err_clear(&stIgn);
+    if ((NULL != stLine.pcData) && (DAO_ERR_OK == dao_json_parse(stLine.pcData, &pstDoc, &stIgn)) &&
+        (NULL != pstDoc))
+    {
+      const dao_json_st *pstKind = dao_json_obj_get(pstDoc, "kind");
+      const dao_json_st *pstTask = dao_json_obj_get(pstDoc, "task");
+      const dao_json_st *pstData = dao_json_obj_get(pstDoc, "data");
+      const dao_json_st *pstCard = (NULL != pstData) ? dao_json_obj_get(pstData, "card") : NULL;
+      if ((NULL != pstKind) && (DAO_JSON_STR == pstKind->eType) &&
+          (0 == strcmp(pstKind->u.pcStr, "viewed")) && (NULL != pstTask) &&
+          (DAO_JSON_STR == pstTask->eType) && (0 == strcmp(pstTask->u.pcStr, pstCtx->pcTaskId)) &&
+          (NULL != pstCard) && (DAO_JSON_STR == pstCard->eType) &&
+          (0 == strcmp(pstCard->u.pcStr, pstCtx->pcCardId)))
+      {
+        pstCtx->uMatched++;
+      }
+      dao_json_free(pstDoc);
+    }
+    dao_sb_free(&stLine);
+  }
+  return;
+}
+
+static int dao__sg_check_viewed_rec_cb(dm_in const char *pcName, dm_in int iType,
+                                       dm_io void *pvUser)
+{
+  dao__sg_viewed_ctx_st *pstCtx = (dao__sg_viewed_ctx_st *)pvUser;
+  size_t uLen = 0u;
+  dao_sb_st stPath;
+  char *pcRaw = NULL;
+  size_t uRawLen = 0u;
+
+  if ((DAO_DIRENT_FILE != iType) || (NULL == pcName))
+  {
+    return 0;
+  }
+  uLen = strlen(pcName);
+  if ((uLen <= 6u) || (0 != strcmp(pcName + uLen - 6u, ".jsonl")))
+  {
+    return 0;
+  }
+  dao_sb_init(&stPath);
+  (void)dao_plat_path_join(&stPath, pstCtx->pcRecDir, pcName);
+  if ((DM_OK == dm_fs_read_file(stPath.pcData, 0u, &pcRaw, &uRawLen)) && (NULL != pcRaw))
+  {
+    dao__sg_scan_jsonl_viewed(pcRaw, uRawLen, pstCtx);
+    dm_free(pcRaw);
+  }
+  dao_sb_free(&stPath);
+  return 0;
+}
+
+/* ==========================================================================
+ * Guard 3: dao view <card> task=<T> 位置+键值混写回归
+ * ========================================================================== */
+
+static void dao__sg_tc_view_mixed_args(dm_in const char *pcBin)
+{
+  dao_sb_st stRoot;
+  dao_spawn_cfg_st stCfg;
+  dao_spawn_res_st stRes;
+  dao_sb_st stTaskArg;
+  dao_json_st *pstStart = NULL;
+  dao_error_st stErr;
+  const char *pcTaskId = NULL;
+
+  dao_sb_init(&stRoot);
+  dao_sb_init(&stTaskArg);
+  dao__sg_mk_tmp("view_mix", &stRoot);
+
+  /* 1. 准备最小 ti/config.toml 并执行 init-flow */
+  dao__sg_write_file(stRoot.pcData, "ti/config.toml",
+                     "[cards]\nwarn_bytes = 10240\n"
+                     "[session]\nmin_text_chars = 2\n"
+                     "[gate]\nepisode_pattern = \"^[A-Za-z0-9_-]+$\"\n");
+  {
+    const char *apcInit[10] = {
+        pcBin,
+        "--root",
+        stRoot.pcData,
+        "init-flow",
+        "sync-demo",
+        "--title",
+        "\xe5\xae\x88\xe5\x8d\xab\xe6\xb5\x81",
+        "--roles",
+        "\xe8\xa7\x84\xe5\x88\x92,\xe6\x89\xa7\xe8\xa1\x8c,\xe8\xb4\xa8\xe6\xa3\x80",
+        NULL};
+    memset(&stCfg, 0, sizeof(stCfg));
+    stCfg.pcFile = pcBin;
+    stCfg.ppcArgv = apcInit;
+    stCfg.u32TimeoutMs = 5000u;
+    SG_CHECK(DM_OK == dao_plat_spawn_sync(&stCfg, &stRes), "SG3 spawn init-flow ok");
+    SG_CHECK(0 == stRes.i64ExitCode, "SG3 init-flow exits 0");
+    dao_spawn_res_free(&stRes);
+  }
+
+  /* 2. 放入 1 张种子卡供 view 校验 */
+  dao__sg_write_file(
+      stRoot.pcData, "yong/sync-demo/dao/public/dao-sync-demo-01.md",
+      "---\n"
+      "id: dao-sync-demo-01\n"
+      "layer: \xe9\x81\x93\n"
+      "title: \xe5\xae\x88\xe5\x8d\xab\xe9\x81\x93\xe5\x8d\xa1\n"
+      "parent: []\n"
+      "uses: []\n"
+      "use_when: \xe9\xaa\x8c\xe8\xaf\x81 view \xe6\xb7\xb7\xe5\x86\x99\n"
+      "not_when: \xe6\x97\xa0\n"
+      "problem_types: [\"\xe5\x8f\x82\xe6\x95\xb0\xe6\xbc\x82\xe7\xa7\xbb\"]\n"
+      "preconditions:\n"
+      "  - \xe5\xb7\xb2\xe5\xbc\x80\xe4\xbb\xbb\xe5\x8a\xa1\n"
+      "lifecycle: \xe5\x9c\xa8\xe7\x94\xa8\n"
+      "version: 1\n"
+      "derived_from: test_dao_sync_guard\n"
+      "---\n"
+      "# dao-sync-demo-01\n\n"
+      "## \xe5\x8e\x9f\xe5\x88\x99\n"
+      "1. SYNC_GUARD_CANARY_RULE\n\n"
+      "## \xe6\x89\xa7\xe8\xa1\x8c\xe6\xb8\x85\xe5\x8d\x95\n"
+      "1. check view mixed args\n\n"
+      "## AI \xe5\x81\x9a\xe4\xb8\x8d\xe5\x88\xb0\xe7\x9a\x84\n"
+      "none\n\n"
+      "## \xe5\x81\x9a\xe6\xb3\x95\n"
+      "run dao view <card> task=<T>\n\n"
+      "## \xe5\x81\x9a\xe5\x88\xb0\xe4\xbb\x80\xe4\xb9\x88\xe7\xae\x97\xe5\xa5\xbd\n"
+      "exit 0 with card content\n\n"
+      "## \xe4\xb8\xba\xe4\xbb\x80\xe4\xb9\x88\xe6\x88\x90\xe7\xab\x8b\n"
+      "cli ergonomics\n\n"
+      "## \xe4\xbb\x80\xe4\xb9\x88\xe7\x8e\xb0\xe8\xb1\xa1\xe8\xaf\xb4\xe6\x98\x8e\xe5\xae\x83"
+      "\xe5\x8f\xaf\xe8\x83\xbd\xe9\x94\x99\xe4\xba\x86\n"
+      "error on positional card id\n\n"
+      "## \xe6\x9d\xa5\xe6\xba\x90\xe4\xb8\x8e\xe7\xbb\xa7\xe6\x89\xbf\n"
+      "unit test\n");
+
+  /* 3. start-task */
+  {
+    const char *apcStart[15] = {pcBin,
+                                "--root",
+                                stRoot.pcData,
+                                "--flow",
+                                "sync-demo",
+                                "--role",
+                                "\xe5\xb2\x97\xe4\xbd\x8d",
+                                "--name",
+                                "\xe6\x89\xa7\xe8\xa1\x8c\xc2\xb7sg",
+                                "start-task",
+                                "episode=ep01",
+                                "subtask=view-check",
+                                "goal=verify_view_mixed_args",
+                                "kind=\xe5\x9b\xba\xe5\xae\x9a",
+                                NULL};
+    memset(&stCfg, 0, sizeof(stCfg));
+    stCfg.pcFile = pcBin;
+    stCfg.ppcArgv = apcStart;
+    stCfg.u32TimeoutMs = 5000u;
+    SG_CHECK(DM_OK == dao_plat_spawn_sync(&stCfg, &stRes), "SG3 spawn start-task ok");
+    SG_CHECK((0 == stRes.i64ExitCode) && (NULL != stRes.stStdout.pcData), "SG3 start-task exits 0");
+    if (NULL != stRes.stStdout.pcData)
+    {
+      dao_err_clear(&stErr);
+      SG_CHECK(DAO_ERR_OK == dao_json_parse(stRes.stStdout.pcData, &pstStart, &stErr),
+               "SG3 parse start-task json ok");
+      if (NULL != pstStart)
+      {
+        const dao_json_st *pstT = dao_json_obj_get(pstStart, "task");
+        if ((NULL != pstT) && (DAO_JSON_STR == pstT->eType))
+        {
+          pcTaskId = pstT->u.pcStr;
+        }
+      }
+    }
+    dao_spawn_res_free(&stRes);
+  }
+  SG_CHECK((NULL != pcTaskId) && ('\0' != pcTaskId[0]), "SG3 got valid task id");
+
+  if (NULL != pcTaskId)
+  {
+    (void)dao_sb_appendf(&stTaskArg, "task=%s", pcTaskId);
+
+    /* 4a. dao view <card> task=<T> */
+    {
+      const char *apcView[13] = {pcBin,
+                                 "--root",
+                                 stRoot.pcData,
+                                 "--flow",
+                                 "sync-demo",
+                                 "--role",
+                                 "\xe5\xb2\x97\xe4\xbd\x8d",
+                                 "--name",
+                                 "\xe6\x89\xa7\xe8\xa1\x8c\xc2\xb7sg",
+                                 "view",
+                                 "dao-sync-demo-01",
+                                 stTaskArg.pcData,
+                                 NULL};
+      memset(&stCfg, 0, sizeof(stCfg));
+      stCfg.pcFile = pcBin;
+      stCfg.ppcArgv = apcView;
+      stCfg.u32TimeoutMs = 5000u;
+      SG_CHECK(DM_OK == dao_plat_spawn_sync(&stCfg, &stRes), "SG3 spawn view <card> task=<T>");
+      SG_CHECK((0 == stRes.i64ExitCode) && (NULL != stRes.stStdout.pcData),
+               "SG3 view <card> task=<T> exits 0");
+      if (NULL != stRes.stStdout.pcData)
+      {
+        SG_CHECK(NULL != strstr(stRes.stStdout.pcData, "dao-sync-demo-01"),
+                 "SG3 view output contains card id");
+        SG_CHECK(NULL != strstr(stRes.stStdout.pcData, "SYNC_GUARD_CANARY_RULE"),
+                 "SG3 view output contains card body");
+      }
+      dao_spawn_res_free(&stRes);
+    }
+
+    /* 4a-verify. 核验 records jsonl 确实写入了绑定该 task 与 card 的 viewed 事件 */
+    {
+      dao_sb_st stRecDir;
+      dao__sg_viewed_ctx_st stVCtx;
+
+      dao_sb_init(&stRecDir);
+      (void)dao_plat_path_join(&stRecDir, stRoot.pcData, "yong/sync-demo/data/records");
+      memset(&stVCtx, 0, sizeof(stVCtx));
+      stVCtx.pcRecDir = stRecDir.pcData;
+      stVCtx.pcTaskId = pcTaskId;
+      stVCtx.pcCardId = "dao-sync-demo-01";
+      SG_CHECK(DM_OK == dao_plat_scandir(stRecDir.pcData, dao__sg_check_viewed_rec_cb, &stVCtx),
+               "SG3 scandir sync-demo records ok");
+      SG_CHECK(stVCtx.uMatched >= 1u,
+               "SG3 records/*.jsonl contains viewed event bound to task and card");
+      dao_sb_free(&stRecDir);
+    }
+
+    /* 4b. dao view <card> task=<T> --full & --raw & card=<id> */
+    {
+      const char *apcViewRaw[14] = {pcBin,
+                                    "--root",
+                                    stRoot.pcData,
+                                    "--flow",
+                                    "sync-demo",
+                                    "--role",
+                                    "\xe5\xb2\x97\xe4\xbd\x8d",
+                                    "--name",
+                                    "\xe6\x89\xa7\xe8\xa1\x8c\xc2\xb7sg",
+                                    "view",
+                                    "dao-sync-demo-01",
+                                    stTaskArg.pcData,
+                                    "--raw",
+                                    NULL};
+      memset(&stCfg, 0, sizeof(stCfg));
+      stCfg.pcFile = pcBin;
+      stCfg.ppcArgv = apcViewRaw;
+      stCfg.u32TimeoutMs = 5000u;
+      SG_CHECK(DM_OK == dao_plat_spawn_sync(&stCfg, &stRes), "SG3 spawn view --raw ok");
+      SG_CHECK((0 == stRes.i64ExitCode) && (NULL != stRes.stStdout.pcData) &&
+                   (NULL != strstr(stRes.stStdout.pcData, "SYNC_GUARD_CANARY_RULE")),
+               "SG3 view <card> task=<T> --raw exits 0 with body");
+      dao_spawn_res_free(&stRes);
+    }
+    {
+      const char *apcViewFull[15] = {pcBin,
+                                     "--root",
+                                     stRoot.pcData,
+                                     "--flow",
+                                     "sync-demo",
+                                     "--role",
+                                     "\xe5\xb2\x97\xe4\xbd\x8d",
+                                     "--name",
+                                     "\xe6\x89\xa7\xe8\xa1\x8c\xc2\xb7sg",
+                                     "view",
+                                     "dao-sync-demo-01",
+                                     "--task",
+                                     pcTaskId,
+                                     "--full",
+                                     NULL};
+      memset(&stCfg, 0, sizeof(stCfg));
+      stCfg.pcFile = pcBin;
+      stCfg.ppcArgv = apcViewFull;
+      stCfg.u32TimeoutMs = 5000u;
+      SG_CHECK(DM_OK == dao_plat_spawn_sync(&stCfg, &stRes),
+               "SG3 spawn view <card> --task <T> --full ok");
+      SG_CHECK((0 == stRes.i64ExitCode) && (NULL != stRes.stStdout.pcData) &&
+                   (NULL != strstr(stRes.stStdout.pcData, "\"full\":true")) &&
+                   (NULL != strstr(stRes.stStdout.pcData, "SYNC_GUARD_CANARY_RULE")),
+               "SG3 view <card> --task <T> --full forwards full=true to dao_eng_view");
+      dao_spawn_res_free(&stRes);
+    }
+    {
+      const char *apcViewCard[14] = {pcBin,
+                                     "--root",
+                                     stRoot.pcData,
+                                     "--flow",
+                                     "sync-demo",
+                                     "--role",
+                                     "\xe5\xb2\x97\xe4\xbd\x8d",
+                                     "--name",
+                                     "\xe6\x89\xa7\xe8\xa1\x8c\xc2\xb7sg",
+                                     "view",
+                                     "card=dao-sync-demo-01",
+                                     stTaskArg.pcData,
+                                     "--brief",
+                                     NULL};
+      memset(&stCfg, 0, sizeof(stCfg));
+      stCfg.pcFile = pcBin;
+      stCfg.ppcArgv = apcViewCard;
+      stCfg.u32TimeoutMs = 5000u;
+      SG_CHECK(DM_OK == dao_plat_spawn_sync(&stCfg, &stRes), "SG3 spawn view card= ok");
+      SG_CHECK((0 == stRes.i64ExitCode) && (NULL != stRes.stStdout.pcData) &&
+                   (NULL != strstr(stRes.stStdout.pcData, "dao-sync-demo-01")),
+               "SG3 view card=<id> task=<T> --brief exits 0");
+      dao_spawn_res_free(&stRes);
+    }
+  }
+
+  dao_json_free(pstStart);
+  (void)dm_fs_rm_rf(stRoot.pcData);
+  dao_sb_free(&stTaskArg);
+  dao_sb_free(&stRoot);
+  return;
+}
+
+/* ==========================================================================
+ * Guard 4: 插件 SKILL.md 0-diff 校验
+ * ========================================================================== */
+
+static void dao__sg_check_one_host_skill(dm_in const char *pcPath, dm_in const char *pcRepoBuf,
+                                         dm_in size_t uRepoLen, dm_io size_t *puFound)
+{
+  char *pcPlugBuf = NULL;
+  size_t uPlugLen = 0u;
+
+  if ((NULL == pcPath) || (DM_FALSE == dao_plat_path_is_file(pcPath)))
+  {
+    return;
+  }
+  (*puFound)++;
+  SG_CHECK(DM_OK == dm_fs_read_file(pcPath, 0u, &pcPlugBuf, &uPlugLen),
+           "SG4 read host SKILL.md");
+  if (NULL != pcPlugBuf)
+  {
+    if (NULL == strstr(pcPlugBuf, DAO_VERSION_STR))
+    {
+      printf("[SKIP] SG4 host SKILL.md (%s) is not yet on %s; skipping byte diff\n", pcPath,
+             DAO_VERSION_STR);
+    }
+    else
+    {
+      bool_t bSame =
+          ((uRepoLen == uPlugLen) && (0 == memcmp(pcRepoBuf, pcPlugBuf, uRepoLen))) ? DM_TRUE
+                                                                                    : DM_FALSE;
+      if (DM_FALSE == bSame)
+      {
+        fprintf(stderr, "  SKILL.md mismatch at: %s\n", pcPath);
+      }
+      SG_CHECK(DM_TRUE == bSame,
+               "SG4 host SKILL.md is 0-diff identical to ti/skill/dao/SKILL.md");
+    }
+    dm_free(pcPlugBuf);
+  }
+  return;
+}
+
+static void dao__sg_tc_plugin_skill_sync(dm_in const char *pcRepoRoot)
+{
+  char acHome[1024];
+  bool_t bHasHome = DM_FALSE;
+  dao_sb_st stRepoSkill;
+  dao_sb_st stCand;
+  char *pcRepoBuf = NULL;
+  size_t uRepoLen = 0u;
+  size_t uFound = 0u;
+
+  dao_sb_init(&stRepoSkill);
+  dao_sb_init(&stCand);
+  if ((DM_OK == dao_plat_getenv("HOME", acHome, sizeof(acHome))) && ('\0' != acHome[0]))
+  {
+    bHasHome = DM_TRUE;
+  }
+  else if ((DM_OK == dao_plat_getenv("USERPROFILE", acHome, sizeof(acHome))) && ('\0' != acHome[0]))
+  {
+    bHasHome = DM_TRUE;
+  }
+
+  (void)dao_plat_path_join(&stRepoSkill, pcRepoRoot, "ti/skill/dao/SKILL.md");
+  SG_CHECK(DM_OK == dm_fs_read_file(stRepoSkill.pcData, 0u, &pcRepoBuf, &uRepoLen),
+           "SG4 read repo ti/skill/dao/SKILL.md");
+  if (NULL != pcRepoBuf)
+  {
+    if (DM_TRUE == bHasHome)
+    {
+      static const char *const s_apcHomeRels[] = {
+          ".gemini/config/plugins/dao/skills/dao/SKILL.md",
+          ".codex/skills/dao/SKILL.md",
+          ".config/opencode/skills/dao/SKILL.md",
+          ".agents/skills/dao/SKILL.md"};
+      size_t uIdx = 0u;
+      for (uIdx = 0u; uIdx < (sizeof(s_apcHomeRels) / sizeof(s_apcHomeRels[0])); uIdx++)
+      {
+        dao_sb_clear(&stCand);
+        (void)dao_plat_path_join(&stCand, acHome, s_apcHomeRels[uIdx]);
+        dao__sg_check_one_host_skill(stCand.pcData, pcRepoBuf, uRepoLen, &uFound);
+      }
+    }
+    dao_sb_clear(&stCand);
+    (void)dao_plat_path_join(&stCand, pcRepoRoot, ".agents/skills/dao/SKILL.md");
+    dao__sg_check_one_host_skill(stCand.pcData, pcRepoBuf, uRepoLen, &uFound);
+    if (0u == uFound)
+    {
+      printf("[SKIP] SG4 no host SKILL.md present; skipping byte diff\n");
+    }
+    dm_free(pcRepoBuf);
+  }
+  dao_sb_free(&stCand);
+  dao_sb_free(&stRepoSkill);
+  return;
+}
+
+/* ==========================================================================
+ * Guard 5: shi/public/ 根目录无散卡校验
+ * ========================================================================== */
+
+typedef struct dao__sg_loose_ctx
+{
+  const char *pcDir;
+  size_t uLooseMd;
+} dao__sg_loose_ctx_st;
+
+static int dao__sg_check_loose_md_cb(dm_in const char *pcName, dm_in int iType, dm_io void *pvUser)
+{
+  dao__sg_loose_ctx_st *pstCtx = (dao__sg_loose_ctx_st *)pvUser;
+  size_t uLen = 0u;
+
+  if ((DAO_DIRENT_FILE == iType) && (NULL != pcName))
+  {
+    uLen = strlen(pcName);
+    if ((uLen > 3u) && (0 == strcmp(pcName + uLen - 3u, ".md")))
+    {
+      if ((0 == strcmp(pcName, "shi-ti-lead.md")) && (NULL != strstr(pstCtx->pcDir, "/ti/shi/")))
+      {
+        return 0;
+      }
+      pstCtx->uLooseMd++;
+      fprintf(stderr, "  loose card in shi/public root: %s/%s\n", pstCtx->pcDir, pcName);
+    }
+  }
+  return 0;
+}
+
+static void dao__sg_check_shi_public_root(dm_in const char *pcDir)
+{
+  dao__sg_loose_ctx_st stCtx;
+
+  if (DM_FALSE == dao_plat_path_is_dir(pcDir))
+  {
+    return;
+  }
+  stCtx.pcDir = pcDir;
+  stCtx.uLooseMd = 0u;
+  SG_CHECK(DM_OK == dao_plat_scandir(pcDir, dao__sg_check_loose_md_cb, &stCtx),
+           "SG5 scandir shi/public ok");
+  SG_CHECK(0u == stCtx.uLooseMd, "SG5 zero loose .md cards in shi/public root");
+  return;
+}
+
+static int dao__sg_scan_yong_flow_cb(dm_in const char *pcName, dm_in int iType, dm_io void *pvUser)
+{
+  const char *pcYongDir = (const char *)pvUser;
+  dao_sb_st stFlowDir;
+  dao_sb_st stShiDir;
+
+  if ((DAO_DIRENT_DIR != iType) || (NULL == pcName) || ('.' == pcName[0]))
+  {
+    return 0;
+  }
+  dao_sb_init(&stFlowDir);
+  dao_sb_init(&stShiDir);
+  (void)dao_plat_path_join(&stFlowDir, pcYongDir, pcName);
+  (void)dao_plat_path_join(&stShiDir, stFlowDir.pcData, "shi/public");
+  dao__sg_check_shi_public_root(stShiDir.pcData);
+  dao_sb_clear(&stShiDir);
+  (void)dao_plat_path_join(&stShiDir, stFlowDir.pcData, "shi/private");
+  dao__sg_check_shi_public_root(stShiDir.pcData);
+  dao_sb_free(&stShiDir);
+  dao_sb_free(&stFlowDir);
+  return 0;
+}
+
+static void dao__sg_tc_no_loose_shi_cards(dm_in const char *pcRepoRoot)
+{
+  dao_sb_st stTiShiPub;
+  dao_sb_st stYongDir;
+
+  dao_sb_init(&stTiShiPub);
+  dao_sb_init(&stYongDir);
+  (void)dao_plat_path_join(&stTiShiPub, pcRepoRoot, "ti/shi/public");
+  dao__sg_check_shi_public_root(stTiShiPub.pcData);
+
+  (void)dao_plat_path_join(&stYongDir, pcRepoRoot, "yong");
+  if (DM_TRUE == dao_plat_path_is_dir(stYongDir.pcData))
+  {
+    SG_CHECK(DM_OK == dao_plat_scandir(stYongDir.pcData, dao__sg_scan_yong_flow_cb,
+                                       (void *)stYongDir.pcData),
+             "SG5 scandir yong/ ok");
+  }
+  dao_sb_free(&stYongDir);
+  dao_sb_free(&stTiShiPub);
+  return;
+}
+
+/* ==========================================================================
+ * Guard 6: CLI dao check 端到端偏好包 <= 2 层硬门禁（L2 通过、L3 硬拦截）
+ * ========================================================================== */
+
+static void dao__sg_tc_pack_depth_cli(dm_in const char *pcBin)
+{
+  dao_sb_st stRoot;
+  dao_spawn_cfg_st stCfg;
+  dao_spawn_res_st stRes;
+  const char *apcCheck[7];
+
+  dao_sb_init(&stRoot);
+  dao__sg_mk_tmp("pack_gate", &stRoot);
+  dao__sg_write_file(stRoot.pcData, "ti/config.toml", "[cards]\nwarn_bytes = 10240\n");
+
+  {
+    const char *apcInit[6] = {pcBin, "--root", stRoot.pcData, "init-flow", "pack-demo", NULL};
+    memset(&stCfg, 0, sizeof(stCfg));
+    stCfg.pcFile = pcBin;
+    stCfg.ppcArgv = apcInit;
+    stCfg.u32TimeoutMs = 5000u;
+    SG_CHECK(DM_OK == dao_plat_spawn_sync(&stCfg, &stRes), "SG6 init-flow pack-demo ok");
+    SG_CHECK(0 == stRes.i64ExitCode, "SG6 init-flow pack-demo exits 0");
+    dao_spawn_res_free(&stRes);
+  }
+
+  dao__sg_write_file(
+      stRoot.pcData, "yong/pack-demo/shi/public/common/shi-pack-demo-workflow.md",
+      "---\nid: shi-pack-demo-workflow\nlayer: \xe5\x8a\xbf\nmode: \xe5\x9b\xba\xe5\xae\x9a\n"
+      "title: wf\nparent: []\nuse_when: u\nnot_when: n\nproblem_types: [p]\n"
+      "preconditions: [a, b]\nlifecycle: \xe5\x9c\xa8\xe7\x94\xa8\nversion: 1\n---\n"
+      "## \xe5\x8e\x9f\xe5\x88\x99\nx\n## \xe6\x89\xa7\xe8\xa1\x8c\xe6\xb8\x85\xe5\x8d\x95\n"
+      "1. a\n2. b\n3. c\n## AI \xe5\x81\x9a\xe4\xb8\x8d\xe5\x88\xb0\xe7\x9a\x84\nx\n"
+      "## \xe5\x81\x9a\xe6\xb3\x95\nx\n## \xe5\x81\x9a\xe5\x88\xb0\xe4\xbb\x80\xe4\xb9\x88"
+      "\xe7\xae\x97\xe5\xa5\xbd\nx\n## \xe4\xb8\xba\xe4\xbb\x80\xe4\xb9\x88\xe6\x88\x90\xe7\xab\x8b\nx\n"
+      "## \xe4\xbb\x80\xe4\xb9\x88\xe7\x8e\xb0\xe8\xb1\xa1\xe8\xaf\xb4\xe6\x98\x8e\xe5\xae\x83"
+      "\xe5\x8f\xaf\xe8\x83\xbd\xe9\x94\x99\xe4\xba\x86\nx\n## \xe6\x9d\xa5\xe6\xba\x90\xe4\xb8\x8e"
+      "\xe7\xbb\xa7\xe6\x89\xbf\nx\n");
+  dao__sg_write_file(
+      stRoot.pcData, "yong/pack-demo/shi/public/pack/shi-pack-demo-pack-default.md",
+      "---\nid: shi-pack-demo-pack-default\nlayer: \xe5\x8a\xbf\nmode: \xe5\x9b\xba\xe5\xae\x9a\n"
+      "title: L0\nparent: [shi-pack-demo-workflow]\nuse_when: u\nnot_when: n\nproblem_types: [p]\n"
+      "preconditions: [a, b]\nlifecycle: \xe5\x9c\xa8\xe7\x94\xa8\nversion: 1\n---\n"
+      "## \xe5\x8e\x9f\xe5\x88\x99\nx\n## \xe6\x89\xa7\xe8\xa1\x8c\xe6\xb8\x85\xe5\x8d\x95\n"
+      "1. a\n2. b\n3. c\n## AI \xe5\x81\x9a\xe4\xb8\x8d\xe5\x88\xb0\xe7\x9a\x84\nx\n"
+      "## \xe5\x81\x9a\xe6\xb3\x95\nx\n## \xe5\x81\x9a\xe5\x88\xb0\xe4\xbb\x80\xe4\xb9\x88"
+      "\xe7\xae\x97\xe5\xa5\xbd\nx\n## \xe4\xb8\xba\xe4\xbb\x80\xe4\xb9\x88\xe6\x88\x90\xe7\xab\x8b\nx\n"
+      "## \xe4\xbb\x80\xe4\xb9\x88\xe7\x8e\xb0\xe8\xb1\xa1\xe8\xaf\xb4\xe6\x98\x8e\xe5\xae\x83"
+      "\xe5\x8f\xaf\xe8\x83\xbd\xe9\x94\x99\xe4\xba\x86\nx\n## \xe6\x9d\xa5\xe6\xba\x90\xe4\xb8\x8e"
+      "\xe7\xbb\xa7\xe6\x89\xbf\nx\n");
+  dao__sg_write_file(
+      stRoot.pcData, "yong/pack-demo/shi/private/pack/shi-pack-l1.md",
+      "---\nid: shi-pack-l1\nlayer: \xe5\x8a\xbf\nmode: \xe5\x9b\xba\xe5\xae\x9a\n"
+      "title: L1\nparent: [shi-pack-demo-pack-default]\nuse_when: u\nnot_when: n\nproblem_types: [p]\n"
+      "preconditions: [a, b]\nlifecycle: \xe5\x9c\xa8\xe7\x94\xa8\nversion: 1\n---\n"
+      "## \xe5\x8e\x9f\xe5\x88\x99\nx\n## \xe6\x89\xa7\xe8\xa1\x8c\xe6\xb8\x85\xe5\x8d\x95\n"
+      "1. a\n2. b\n3. c\n## AI \xe5\x81\x9a\xe4\xb8\x8d\xe5\x88\xb0\xe7\x9a\x84\nx\n"
+      "## \xe5\x81\x9a\xe6\xb3\x95\nx\n## \xe5\x81\x9a\xe5\x88\xb0\xe4\xbb\x80\xe4\xb9\x88"
+      "\xe7\xae\x97\xe5\xa5\xbd\nx\n## \xe4\xb8\xba\xe4\xbb\x80\xe4\xb9\x88\xe6\x88\x90\xe7\xab\x8b\nx\n"
+      "## \xe4\xbb\x80\xe4\xb9\x88\xe7\x8e\xb0\xe8\xb1\xa1\xe8\xaf\xb4\xe6\x98\x8e\xe5\xae\x83"
+      "\xe5\x8f\xaf\xe8\x83\xbd\xe9\x94\x99\xe4\xba\x86\nx\n## \xe6\x9d\xa5\xe6\xba\x90\xe4\xb8\x8e"
+      "\xe7\xbb\xa7\xe6\x89\xbf\nx\n");
+  dao__sg_write_file(
+      stRoot.pcData, "yong/pack-demo/shi/private/pack/shi-pack-l2.md",
+      "---\nid: shi-pack-l2\nlayer: \xe5\x8a\xbf\nmode: \xe5\x9b\xba\xe5\xae\x9a\n"
+      "title: L2\nparent: [shi-pack-l1]\nuse_when: u\nnot_when: n\nproblem_types: [p]\n"
+      "preconditions: [a, b]\nlifecycle: \xe5\x9c\xa8\xe7\x94\xa8\nversion: 1\n---\n"
+      "## \xe5\x8e\x9f\xe5\x88\x99\nx\n## \xe6\x89\xa7\xe8\xa1\x8c\xe6\xb8\x85\xe5\x8d\x95\n"
+      "1. a\n2. b\n3. c\n## AI \xe5\x81\x9a\xe4\xb8\x8d\xe5\x88\xb0\xe7\x9a\x84\nx\n"
+      "## \xe5\x81\x9a\xe6\xb3\x95\nx\n## \xe5\x81\x9a\xe5\x88\xb0\xe4\xbb\x80\xe4\xb9\x88"
+      "\xe7\xae\x97\xe5\xa5\xbd\nx\n## \xe4\xb8\xba\xe4\xbb\x80\xe4\xb9\x88\xe6\x88\x90\xe7\xab\x8b\nx\n"
+      "## \xe4\xbb\x80\xe4\xb9\x88\xe7\x8e\xb0\xe8\xb1\xa1\xe8\xaf\xb4\xe6\x98\x8e\xe5\xae\x83"
+      "\xe5\x8f\xaf\xe8\x83\xbd\xe9\x94\x99\xe4\xba\x86\nx\n## \xe6\x9d\xa5\xe6\xba\x90\xe4\xb8\x8e"
+      "\xe7\xbb\xa7\xe6\x89\xbf\nx\n");
+
+  apcCheck[0] = pcBin;
+  apcCheck[1] = "--root";
+  apcCheck[2] = stRoot.pcData;
+  apcCheck[3] = "--flow";
+  apcCheck[4] = "pack-demo";
+  apcCheck[5] = "check";
+  apcCheck[6] = NULL;
+
+  memset(&stCfg, 0, sizeof(stCfg));
+  stCfg.pcFile = pcBin;
+  stCfg.ppcArgv = apcCheck;
+  stCfg.u32TimeoutMs = 5000u;
+  SG_CHECK(DM_OK == dao_plat_spawn_sync(&stCfg, &stRes), "SG6 dao check L2 ok");
+  SG_CHECK(0 == stRes.i64ExitCode, "SG6 L0->L1->L2 pack passes dao check with exit 0");
+  dao_spawn_res_free(&stRes);
+
+  /* 加入 L3 违规包，必须硬拦截返回非 0 */
+  dao__sg_write_file(
+      stRoot.pcData, "yong/pack-demo/shi/private/pack/shi-pack-l3.md",
+      "---\nid: shi-pack-l3\nlayer: \xe5\x8a\xbf\nmode: \xe5\x9b\xba\xe5\xae\x9a\n"
+      "title: L3\nparent: [shi-pack-l2]\nuse_when: u\nnot_when: n\nproblem_types: [p]\n"
+      "preconditions: [a, b]\nlifecycle: \xe5\x9c\xa8\xe7\x94\xa8\nversion: 1\n---\n"
+      "## \xe5\x8e\x9f\xe5\x88\x99\nx\n## \xe6\x89\xa7\xe8\xa1\x8c\xe6\xb8\x85\xe5\x8d\x95\n"
+      "1. a\n2. b\n3. c\n## AI \xe5\x81\x9a\xe4\xb8\x8d\xe5\x88\xb0\xe7\x9a\x84\nx\n"
+      "## \xe5\x81\x9a\xe6\xb3\x95\nx\n## \xe5\x81\x9a\xe5\x88\xb0\xe4\xbb\x80\xe4\xb9\x88"
+      "\xe7\xae\x97\xe5\xa5\xbd\nx\n## \xe4\xb8\xba\xe4\xbb\x80\xe4\xb9\x88\xe6\x88\x90\xe7\xab\x8b\nx\n"
+      "## \xe4\xbb\x80\xe4\xb9\x88\xe7\x8e\xb0\xe8\xb1\xa1\xe8\xaf\xb4\xe6\x98\x8e\xe5\xae\x83"
+      "\xe5\x8f\xaf\xe8\x83\xbd\xe9\x94\x99\xe4\xba\x86\nx\n## \xe6\x9d\xa5\xe6\xba\x90\xe4\xb8\x8e"
+      "\xe7\xbb\xa7\xe6\x89\xbf\nx\n");
+
+  memset(&stCfg, 0, sizeof(stCfg));
+  stCfg.pcFile = pcBin;
+  stCfg.ppcArgv = apcCheck;
+  stCfg.u32TimeoutMs = 5000u;
+  SG_CHECK(DM_OK == dao_plat_spawn_sync(&stCfg, &stRes), "SG6 dao check L3 spawn ok");
+  SG_CHECK(0 != stRes.i64ExitCode, "SG6 L3 pack rejected by dao check with non-zero exit");
+  if (NULL != stRes.stStdout.pcData)
+  {
+    SG_CHECK(NULL != strstr(stRes.stStdout.pcData, "pack inheritance depth 3 exceeds max 2"),
+             "SG6 dao check reports pack inheritance depth 3 exceeds max 2");
+  }
+  dao_spawn_res_free(&stRes);
+
+  (void)dm_fs_rm_rf(stRoot.pcData);
+  dao_sb_free(&stRoot);
+  return;
+}
+
+/* ==========================================================================
+ * Guard 7: agents_inject_template.md 与 dao_inject.c 逐字节 0-diff 同步守卫
+ * ========================================================================== */
+
+static void dao__sg_normalize_lf(dm_in const char *pcBuf, dm_in size_t uLen,
+                                 dm_out dao_sb_st *pstOut)
+{
+  size_t uIdx = 0u;
+
+  dao_sb_clear(pstOut);
+  if ((NULL == pcBuf) || (0u == uLen))
+  {
+    return;
+  }
+  for (uIdx = 0u; uIdx < uLen; uIdx++)
+  {
+    if (('\r' == pcBuf[uIdx]) && ((uIdx + 1u) < uLen) && ('\n' == pcBuf[uIdx + 1u]))
+    {
+      continue;
+    }
+    (void)dao_sb_append_ch(pstOut, pcBuf[uIdx]);
+  }
+  return;
+}
+
+static void dao__sg_tc_agents_inject_sync(dm_in const char *pcRepoRoot)
+{
+  dao_sb_st stTplPath;
+  dao_sb_st stTmpDir;
+  dao_sb_st stGenPath;
+  dao_sb_st stTplNorm;
+  dao_sb_st stGenNorm;
+  dao_inject_res_st stInjRes;
+  dao_error_st stErr;
+  char *pcTplBuf = NULL;
+  size_t uTplLen = 0u;
+  char *pcGenBuf = NULL;
+  size_t uGenLen = 0u;
+  dao_err_code_et eRc = DAO_ERR_OK;
+
+  dao_sb_init(&stTplPath);
+  dao_sb_init(&stTmpDir);
+  dao_sb_init(&stGenPath);
+  dao_sb_init(&stTplNorm);
+  dao_sb_init(&stGenNorm);
+  dao_err_clear(&stErr);
+
+  (void)dao_plat_path_join(&stTplPath, pcRepoRoot, "ti/skill/dao/agents_inject_template.md");
+  SG_CHECK(DM_TRUE == dao_plat_path_is_file(stTplPath.pcData),
+           "SG7 agents_inject_template.md exists");
+
+  dao__sg_mk_tmp("agents_inject", &stTmpDir);
+  (void)dao_plat_path_join(&stGenPath, stTmpDir.pcData, "AGENTS.md");
+
+  eRc = dao_inject_agents(stGenPath.pcData, DM_FALSE, &stInjRes, &stErr);
+  SG_CHECK(DAO_ERR_OK == eRc, "SG7 dao_inject_agents create temp AGENTS.md ok");
+  SG_CHECK((DM_TRUE == stInjRes.bUpToDate) && (0 == strcmp(stInjRes.acAction, "created")),
+           "SG7 dao_inject_agents reports created & up-to-date");
+
+  dao_err_clear(&stErr);
+  eRc = dao_inject_agents(stGenPath.pcData, DM_TRUE, &stInjRes, &stErr);
+  SG_CHECK((DAO_ERR_OK == eRc) && (DM_TRUE == stInjRes.bUpToDate) &&
+               (0 == strcmp(stInjRes.acAction, "unchanged")),
+           "SG7 dao_inject_agents check-only idempotent ok");
+
+  SG_CHECK(DM_OK == dm_fs_read_file(stTplPath.pcData, 0u, &pcTplBuf, &uTplLen),
+           "SG7 read ti/skill/dao/agents_inject_template.md ok");
+  SG_CHECK(DM_OK == dm_fs_read_file(stGenPath.pcData, 0u, &pcGenBuf, &uGenLen),
+           "SG7 read generated AGENTS.md ok");
+
+  if ((NULL != pcTplBuf) && (NULL != pcGenBuf))
+  {
+    bool_t bSame = DM_FALSE;
+
+    dao__sg_normalize_lf(pcTplBuf, uTplLen, &stTplNorm);
+    dao__sg_normalize_lf(pcGenBuf, uGenLen, &stGenNorm);
+    bSame = ((stTplNorm.uLen == stGenNorm.uLen) &&
+             (0 == memcmp(stTplNorm.pcData, stGenNorm.pcData, stTplNorm.uLen)))
+                ? DM_TRUE
+                : DM_FALSE;
+    if (DM_FALSE == bSame)
+    {
+      size_t uMin = (stTplNorm.uLen < stGenNorm.uLen) ? stTplNorm.uLen : stGenNorm.uLen;
+      size_t uPos = 0u;
+      while ((uPos < uMin) && (stTplNorm.pcData[uPos] == stGenNorm.pcData[uPos]))
+      {
+        uPos++;
+      }
+      fprintf(stderr,
+              "  SG7 agents_inject_template.md != dao_inject.c: tpl=%zu gen=%zu first_diff=%zu\n",
+              stTplNorm.uLen, stGenNorm.uLen, uPos);
+    }
+    SG_CHECK(DM_TRUE == bSame,
+             "SG7 agents_inject_template.md is byte-for-byte 0-diff with dao_inject.c");
+  }
+
+  if (NULL != pcGenBuf)
+  {
+    dm_free(pcGenBuf);
+  }
+  if (NULL != pcTplBuf)
+  {
+    dm_free(pcTplBuf);
+  }
+  (void)dm_fs_rm_rf(stTmpDir.pcData);
+  dao_sb_free(&stGenNorm);
+  dao_sb_free(&stTplNorm);
+  dao_sb_free(&stGenPath);
+  dao_sb_free(&stTmpDir);
+  dao_sb_free(&stTplPath);
+  return;
+}
+
+int main(int argc, char **argv)
+{
+  dao_sb_st stRepo;
+  dao_sb_st stBin;
+  const char *pcSelf = (argc > 0) ? argv[0] : NULL;
+
+  dao_mem_init();
+  dao_sb_init(&stRepo);
+  dao_sb_init(&stBin);
+
+  SG_CHECK(DM_TRUE == dao__sg_find_repo_root(&stRepo), "SG0 resolve repo root");
+  SG_CHECK(DM_TRUE == dao__sg_find_bin(pcSelf, &stBin), "SG0 resolve dao binary");
+
+  if ((NULL != stRepo.pcData) && ('\0' != stRepo.pcData[0]))
+  {
+    dao__sg_tc_deprecated_terms(stRepo.pcData);
+    dao__sg_tc_plugin_skill_sync(stRepo.pcData);
+    dao__sg_tc_no_loose_shi_cards(stRepo.pcData);
+    dao__sg_tc_agents_inject_sync(stRepo.pcData);
+    if ((NULL != stBin.pcData) && ('\0' != stBin.pcData[0]))
+    {
+      dao__sg_tc_tool_count(stRepo.pcData, stBin.pcData);
+      dao__sg_tc_view_mixed_args(stBin.pcData);
+      dao__sg_tc_pack_depth_cli(stBin.pcData);
+    }
+  }
+
+  dao_sb_free(&stBin);
+  dao_sb_free(&stRepo);
+
+  printf("test_dao_sync_guard: %d passed, %d failed\n", g_iPass, g_iFail);
+  return (0 == g_iFail) ? 0 : 1;
+}

@@ -1,0 +1,234 @@
+# dao-v5 体层基础配置（全业务流默认共享；业务流专属项在 yong/<flow>/config.toml 中覆盖）
+# 本文件显式列出引擎实际解析的全部体层默认项，保证「单一事实源」透明可审计。
+
+[cards]
+preconditions_min = 2
+preconditions_max = 6
+checklist_min = 3
+checklist_max = 8
+children_warn = 7
+children_error = 10
+# 兜底兼容阈值（未知层或旧配置回退使用）
+warn_bytes = 10240
+split_bytes = 12288
+# 按层体积阈值（DAO-035：单卡按层校验 + 势·流程卡剔除 Mermaid 后纯正文校验）
+dao_warn_bytes = 8192
+dao_split_bytes = 9728
+fa_warn_bytes = 9216
+fa_split_bytes = 11264
+shu_warn_bytes = 11264
+shu_split_bytes = 13312
+qi_warn_bytes = 12288
+qi_split_bytes = 14848
+shi_flow_warn_bytes = 14336
+shi_flow_split_bytes = 18432
+shi_flow_prose_warn_bytes = 10240
+shi_pack_warn_bytes = 8704
+shi_pack_split_bytes = 10240
+cascade_max_bytes = 49152
+
+[gate]
+episode_pattern = ""
+lock_points = []
+max_rework_rounds = 2
+# 体层保持 100% 行业中立，默认守住 U2/做 设计入场门禁（小活可用 scale="small"+brief_design 放行），各业务流可在 yong/<flow>/config.toml 按需覆写
+strict_no_waive = []
+require_artifacts_stages = ["U2", "做"]
+require_review_stages = []
+require_design_review_stages = []
+require_structured_problem_on_fail = false
+
+[context_health]
+yellow_compacts = 3
+red_compacts = 5
+block_red_start = true
+pre_compact_warn_tokens = 400000
+pre_compact_warn_ratio = 0.70
+state_capsule_max_bytes = 2048
+
+[context_health.host_windows]
+antigravity = 524288
+antigravity_cli = 1000000
+opencode = 1000000
+dsh = 1000000
+codex = 272000
+
+# 可选按模型前缀覆写上下文窗口大小，压前阈值按 window * pre_compact_warn_ratio 计算：
+# [context_health.model_windows]
+# "deepseek-v3" = 128000
+
+# 多 Harness 双层宿主适配注册表（外层 orchestrator + 内层 runtime，引擎消费输出 active_harness）
+[harness.default]
+layer = "runtime"
+card = "shi-ti-harness-default"
+optional = false
+event_driven_wake = false
+supports_defer_handoff = false
+role_slice_memory = false
+
+[harness.botflow]
+layer = "orchestrator"
+card = "shi-ti-harness-botflow"
+optional = false
+event_driven_wake = true
+supports_defer_handoff = true
+role_slice_memory = true
+
+[harness.antigravity_cli]
+layer = "runtime"
+card = ""
+optional = false
+event_driven_wake = false
+supports_defer_handoff = false
+role_slice_memory = false
+
+[harness.codex]
+layer = "runtime"
+card = ""
+optional = false
+event_driven_wake = false
+supports_defer_handoff = false
+role_slice_memory = false
+
+[harness.opencode]
+layer = "runtime"
+card = ""
+optional = false
+event_driven_wake = false
+supports_defer_handoff = false
+role_slice_memory = false
+
+[guard]
+locked = false
+
+[model_eval]
+prior = 75.0
+min_green_tasks = 3
+weak_pass_rate = 0.6
+weak_mismatch_rate = 0.35
+weak_score = 55.0
+
+[session]
+min_text_chars = 4
+effect_problem_max = 3
+overdue_hours = 24
+
+[nocard]
+top_n = 3
+method_min_chars = 10
+approve_matching = 0.6
+revoke_after = 2
+window_days = 30
+after_check = 0.55
+after_sure = 0.80
+
+[problems]
+# 通用跨领域底线与四问选项；具体业务流可在 yong/<flow>/config.toml 覆盖
+bottom_line = ["事实错误", "安全或凭证泄漏", "未经授权的越权操作", "绕过必审关口"]
+visible = ["隐蔽", "可复现", "阻断"]
+scope = ["局部", "模块", "全局"]
+medium_at = 2
+severe_at = 4
+confidence = 0.7
+same_low = 0.35
+same_high = 0.65
+attr_match = 0.35
+attr_list_min = 0.15
+attr_margin = 0.10
+
+[score]
+prior = 60.0
+inflate = 0.7
+self_min = 0.2
+clean = 0.5
+check = 0.5
+back = 0.3
+offscript = 0.5
+gap = 0.5
+explore = 0.3
+lambda = 0.95
+hyst = 3.0
+long_unused_days = 60
+good_effect = 4
+
+[score.strength]
+dao = 10.0
+fa = 8.0
+shu = 5.0
+qi = 4.0
+shi = 6.0
+
+[score.min_uses]
+dao = 6.0
+fa = 5.0
+shu = 3.0
+qi = 3.0
+shi = 4.0
+
+[score.source]
+user = 3.0
+meas = 2.0
+qc = 1.5
+down = 1.0
+self = 0.5
+
+[score.level]
+small = 0.5
+medium = 1.5
+severe = 3.0
+
+[score.bands]
+good = 80.0
+ok = 60.0
+doubt = 40.0
+
+[score.revise]
+pos = 0.55
+neg = 0.5
+boost = 1.5
+boost_uses = 3
+
+[score.cost]
+cheap = 0.5
+fair = 0.25
+dear = 0.5
+very_dear = 1.0
+cheap_ratio = 0.8
+fair_ratio = 1.25
+dear_ratio = 2.0
+min_peers = 2
+
+[evolve]
+big_changes_per_episode = 2
+same_problem_escalate = 2
+capability_repeat = 2
+split_min = 3
+sway_rejects = 2
+header_top = 3
+header_listed_min = 10
+header_select_rate = 0.1
+na_window = 6
+na_min_uses = 4
+quiet_triggers = ["上层改了", "试行用够次数", "条目常不适用"]
+
+[approval_settings]
+user_from_level = "中"
+
+[search]
+weight_title = 3.0
+weight_problem_types = 3.0
+weight_use_when = 2.0
+weight_id = 1.0
+weight_not_when = 2.0
+weight_synonym = 0.5
+limit = 10
+default_quality = 60.0
+hide_weak = true
+favorite_boost = 0.2
+
+[storage]
+records_dir = "data/records"
+work_dir = ".dao"
+lock_stale_secs = 30
+git_commit = true
+git_pull = false

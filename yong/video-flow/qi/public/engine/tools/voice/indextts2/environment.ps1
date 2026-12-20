@@ -1,0 +1,22 @@
+$ErrorActionPreference = 'Stop'
+$IndexTtsRoot = $PSScriptRoot
+$env:UV_CACHE_DIR = Join-Path $IndexTtsRoot 'cache\uv'
+$env:UV_PYTHON_INSTALL_DIR = Join-Path $IndexTtsRoot 'runtime\python'
+$env:UV_PYTHON_BIN_DIR = Join-Path $IndexTtsRoot 'runtime\bin'
+$env:HF_HOME = Join-Path $IndexTtsRoot 'cache\huggingface'
+$env:HF_HUB_CACHE = Join-Path $IndexTtsRoot 'trainer\checkpoints\hf_cache'
+$env:TORCH_HOME = Join-Path $IndexTtsRoot 'cache\torch'
+$env:MODELSCOPE_CACHE = Join-Path $IndexTtsRoot 'cache\modelscope'
+$env:NLTK_DATA = Join-Path $IndexTtsRoot 'cache\nltk_data'
+$env:MPLCONFIGDIR = Join-Path $IndexTtsRoot 'cache\matplotlib'
+$env:MPLBACKEND = 'Agg'
+$env:GRADIO_TEMP_DIR = Join-Path $IndexTtsRoot 'cache\gradio'
+$env:PYTHONUTF8 = '1'
+$env:PYTHONIOENCODING = 'utf-8'
+$env:PYTHONPATH = Join-Path $IndexTtsRoot 'trainer'
+$env:HF_HUB_DISABLE_TELEMETRY = '1'
+$env:GRADIO_ANALYTICS_ENABLED = 'False'
+$env:INDEXTTS_USE_DEEPSPEED = '0'
+$env:INDEXTTS_EMOTION_DEVICE = 'cpu'
+# ffmpeg：本机已在 PATH 里就不用管；不在的话设环境变量 INDEXTTS_FFMPEG_DIR 指向 ffmpeg 的 bin 目录
+if ($env:INDEXTTS_FFMPEG_DIR) { $env:PATH = $env:INDEXTTS_FFMPEG_DIR + ';' + $env:PATH }

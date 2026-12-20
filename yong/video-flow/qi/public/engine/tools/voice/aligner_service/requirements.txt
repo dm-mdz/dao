@@ -1,0 +1,2 @@
+# Upstream package, no intermediary runtime. Model licenses are recorded at prepare time by the operator.
+whisperx==3.8.6

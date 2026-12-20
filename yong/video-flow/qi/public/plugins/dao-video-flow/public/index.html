@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>dao · 视频流</title>
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <div class="hub-app">
+      <header class="hub-header">
+        <div class="hub-brand">
+          <svg
+            class="hub-logo"
+            viewBox="0 0 24 24"
+            width="22"
+            height="22"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.6"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+          >
+            <path d="M8.2 2.6v5.2M8.2 6.2a1.6 1.6 0 1 1-3.2 0a1.6 1.6 0 0 1 3.2 0" />
+            <path d="M13.6 4.6v3.2M13.6 6.2a1.6 1.6 0 1 1-3.2 0a1.6 1.6 0 0 1 3.2 0" />
+            <path d="M19 6.2a1.6 1.6 0 1 1-3.2 0a1.6 1.6 0 0 1 3.2 0" />
+            <path d="M5.9 11h12.2a2.4 2.4 0 0 1 2.4 2.4v5.4a2.4 2.4 0 0 1-2.4 2.4H5.9a2.4 2.4 0 0 1-2.4-2.4v-5.4A2.4 2.4 0 0 1 5.9 11Z" />
+            <path d="M10.4 13.9l4.8 2.2l-4.8 2.2Z" />
+          </svg>
+          <span class="hub-title">dao · 视频流</span>
+        </div>
+
+        <nav class="hub-tabs" aria-label="视频流工具切换">
+          <button type="button" class="hub-tab is-active" data-tab="daoCards" id="tab-btn-daoCards">
+            <svg class="tab-ico" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 3l9 4.5l-9 4.5l-9-4.5Z" />
+              <path d="M3 12l9 4.5l9-4.5" />
+              <path d="M3 16.5l9 4.5l9-4.5" />
+            </svg>
+            <span>dao 卡片</span>
+          </button>
+
+          <button type="button" class="hub-tab" data-tab="shijing" id="tab-btn-shijing">
+            <svg class="tab-ico" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M3.5 6.5A2 2 0 0 1 5.5 4.5h9a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2h-9a2 2 0 0 1-2-2Z" />
+              <path d="M16.5 10l4-2.5v9l-4-2.5" />
+            </svg>
+            <span>拾镜</span>
+            <span id="dot-shijing" class="status-dot"></span>
+          </button>
+
+          <button type="button" class="hub-tab" data-tab="cutbuddy" id="tab-btn-cutbuddy">
+            <svg class="tab-ico" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M6 6a2.5 2.5 0 1 0 0 5a2.5 2.5 0 0 0 0-5Z" />
+              <path d="M6 13a2.5 2.5 0 1 0 0 5a2.5 2.5 0 0 0 0-5Z" />
+              <path d="M8.2 9.8L20 18" />
+              <path d="M8.2 14.2L20 6" />
+            </svg>
+            <span>CutBuddy</span>
+            <span id="dot-cutbuddy" class="status-dot"></span>
+          </button>
+
+          <button type="button" class="hub-tab" data-tab="tts" id="tab-btn-tts">
+            <svg class="tab-ico" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 3a3 3 0 0 1 3 3v6a3 3 0 0 1-6 0V6a3 3 0 0 1 3-3Z" />
+              <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
+              <path d="M12 19v2.5" />
+            </svg>
+            <span>配音</span>
+            <span id="dot-tts" class="status-dot"></span>
+          </button>
+        </nav>
+
+        <div class="hub-actions">
+          <button type="button" id="hub-refresh-btn" class="btn btn-ghost">刷新</button>
+          <button type="button" id="hub-theme-btn" class="btn btn-ghost">浅色</button>
+        </div>
+      </header>
+
+      <main class="hub-main">
+        <section id="pane-daoCards" class="hub-pane hub-frame-pane is-active">
+          <iframe
+            id="frame-daoCards"
+            class="hub-iframe"
+            title="dao 卡片"
+            sandbox="allow-scripts allow-same-origin allow-forms"
+          ></iframe>
+        </section>
+
+        <section id="pane-shijing" class="hub-pane hub-frame-pane">
+          <iframe id="frame-shijing" class="hub-iframe hidden" title="拾镜" allow="autoplay; clipboard-read; clipboard-write"></iframe>
+          <div id="offline-shijing" class="offline-panel">
+            <div class="offline-card">
+              <h2 class="offline-title">拾镜（镜头库服务未启动）</h2>
+              <p id="desc-shijing" class="offline-desc"></p>
+              <div id="url-shijing" class="offline-url"></div>
+              <div class="offline-actions">
+                <button type="button" class="btn btn-primary" data-launch="shijing" data-mode="launch">启动拾镜服务</button>
+                <button type="button" class="btn" data-launch="shijing" data-mode="desktop">打开拾镜桌面端</button>
+                <button type="button" class="btn btn-ghost" data-recheck="shijing">重新检测</button>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section id="pane-cutbuddy" class="hub-pane hub-frame-pane">
+          <iframe id="frame-cutbuddy" class="hub-iframe hidden" title="CutBuddy" allow="autoplay; clipboard-read; clipboard-write"></iframe>
+          <div id="offline-cutbuddy" class="offline-panel">
+            <div class="offline-card">
+              <h2 class="offline-title">CutBuddy（审片台未启动）</h2>
+              <p id="desc-cutbuddy" class="offline-desc"></p>
+              <div id="url-cutbuddy" class="offline-url"></div>
+              <div class="offline-actions">
+                <button type="button" class="btn btn-primary" data-launch="cutbuddy" data-mode="desktop">启动 CutBuddy 审片台</button>
+                <button type="button" class="btn btn-ghost" data-recheck="cutbuddy">重新检测</button>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section id="pane-tts" class="hub-pane hub-frame-pane">
+          <iframe id="frame-tts" class="hub-iframe hidden" title="配音" allow="autoplay; microphone; clipboard-read; clipboard-write"></iframe>
+          <div id="offline-tts" class="offline-panel">
+            <div class="offline-card">
+              <h2 class="offline-title">配音（IndexTTS2 未启动）</h2>
+              <p id="desc-tts" class="offline-desc"></p>
+              <div id="url-tts" class="offline-url"></div>
+              <div class="offline-actions">
+                <button type="button" class="btn btn-primary" data-launch="tts" data-mode="launch">启动配音服务</button>
+                <button type="button" class="btn btn-ghost" data-recheck="tts">重新检测</button>
+              </div>
+            </div>
+          </div>
+        </section>
+      </main>
+    </div>
+
+    <div id="hub-toast" class="hub-toast hidden" role="status" aria-live="polite"></div>
+
+    <script src="/app.js"></script>
+  </body>
+</html>

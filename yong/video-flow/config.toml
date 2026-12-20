@@ -1,0 +1,18 @@
+# video-flow 业务流专属配置覆盖（叠加在 ti/config.toml 之上）
+# 覆盖视频制作领域专属严格门禁与问题等级四问选项，保持历史 1,909 条记录 100% 兼容。
+
+[gate]
+strict_no_waive = [
+  "G-vid-direction-pack",
+  "G-vid-no-watermark",
+  "G-vid-material-blacklist",
+  "G-vid-subtitle-diff",
+  "G-vid-loudness-lufs",
+  "G-vid-s4s8-gate",
+  "G-vid-blind-continuity",
+]
+require_artifacts_stages = ["做", "S5"]
+
+[problems]
+visible = ["看不出", "细看才看得出", "一眼看得出"]
+scope = ["一处", "一段", "整期"]

@@ -1,0 +1,21 @@
+# 本机备份、编译产物、锁文件与临时工作目录不进仓库（历史由 git 保管）
+_backup/
+target/
+node_modules/
+__pycache__/
+*.pyc
+*.tmp
+.DS_Store
+.dao/
+**/data/records/lock
+**/data/records/*.lock
+ti/data/dao.lock
+ti/shi/*/tmp/
+yong/*/shi/*/tmp/
+yong/code-flow/data/
+ti/qi/private/
+yong/*/qi/private/
+ti/data/records/
+yong/*/data/
+.dao-oss-export
+

@@ -1,0 +1,299 @@
+{
+  "_说明": "视频流本机配置样例。先复制 ti/qi/public/config/machine.vars.example.json 到 ti/qi/private/config/<电脑名>.vars.json 填好唯一根变量（MEDIA_ROOT/DAO_ROOT/RUNTIME_ROOT/WORK_ROOT），再复制本文件到 yong/video-flow/qi/private/config/<电脑名>.json 按本机补齐应用路径与服务地址；下面所有路径统一引用 ${VAR_NAME}，换盘只改全局 vars 一处。密钥不进这里。",
+  "_版本": 5,
+  "machine": "<电脑名>",
+  "lan_ip": "<本机局域网 IP>",
+  "repository": "${DAO_ROOT}",
+  "vars": {
+    "DAO_ROOT": "<dao_root>",
+    "MEDIA_ROOT": "<media_root>",
+    "RUNTIME_ROOT": "<runtime_root>",
+    "WORK_ROOT": "<work_root>"
+  },
+  "paths": {
+    "library_root": {
+      "名": "制作库根",
+      "必备": true,
+      "用于": "共享素材库和制作库的根（共享盘、NAS 或本机都行）",
+      "值": "${MEDIA_ROOT}"
+    },
+    "projects_root": {
+      "名": "各期工程根",
+      "必备": true,
+      "用于": "各期工程（S0 起）",
+      "值": {
+        "example-channel": "${MEDIA_ROOT}/视频制作库/example-channel/各期工程"
+      }
+    },
+    "asset_library": {
+      "名": "素材库",
+      "必备": true,
+      "用于": "素材库（S4–S7 取素材）",
+      "值": "${MEDIA_ROOT}/素材库"
+    },
+    "raw_material": {
+      "名": "原始素材",
+      "必备": false,
+      "用于": "下载来的原片暂放",
+      "值": "${MEDIA_ROOT}/素材",
+      "说明": "下载来的原片、未整理素材（目录不存在时不报错，用到再建）"
+    },
+    "publish_root": {
+      "名": "发布目录",
+      "必备": true,
+      "用于": "发布目录（S9）",
+      "值": "${MEDIA_ROOT}/发布"
+    },
+    "runtime_root": {
+      "名": "运行目录",
+      "必备": false,
+      "用于": "虚拟环境、模型、缓存（显卡类工具）",
+      "值": "${RUNTIME_ROOT}"
+    },
+    "secrets_dir": {
+      "名": "密钥目录",
+      "必备": false,
+      "用于": "网盘等令牌（S5 网盘取材）",
+      "值": "${RUNTIME_ROOT}/secrets"
+    },
+    "broll_db": {
+      "名": "镜头库数据",
+      "必备": false,
+      "用于": "镜头库索引（S5 选镜）",
+      "值": "${MEDIA_ROOT}/素材库/镜头库索引",
+      "说明": "镜头库索引（sqlite、向量、预览图）。同一份索引同一时间只能由一台设备的镜头库服务写；其他设备只读检索或建库后合并"
+    },
+    "dao_root": {
+      "名": "dao 仓库",
+      "必备": true,
+      "用于": "dao 仓库根",
+      "值": "${DAO_ROOT}"
+    },
+    "tools_root": {
+      "名": "工具链根",
+      "必备": true,
+      "用于": "通用脚本",
+      "值": "${DAO_ROOT}/yong/video-flow/qi/public/tools"
+    },
+    "work_root": {
+      "名": "AI 工作目录",
+      "必备": false,
+      "用于": "AI 工作目录（作业记录、临时文件）",
+      "值": "${WORK_ROOT}"
+    },
+    "ffmpeg_dir": {
+      "名": "FFmpeg",
+      "必备": true,
+      "用于": "几乎所有音视频处理",
+      "值": "<app_dir>/ffmpeg/bin",
+      "说明": "需使用带硬件加速支持的 full build 版本"
+    },
+    "engine_root": {
+      "名": "引擎工具根",
+      "必备": true,
+      "用于": "服务型工具（镜头库、CutBuddy、qa、配音客户端）",
+      "值": "${DAO_ROOT}/yong/video-flow/qi/public/engine"
+    },
+    "broll_cache": {
+      "名": "镜头缓存",
+      "必备": false,
+      "用于": "镜头库建库缓存",
+      "值": "${RUNTIME_ROOT}/broll_cache"
+    },
+    "gpu_python": {
+      "名": "显卡 Python",
+      "必备": false,
+      "用于": "显卡类工具：镜头库、补帧、抠像、二级调色",
+      "值": "${RUNTIME_ROOT}/gpu-tools/.venv/bin/python"
+    },
+    "pron_python": {
+      "名": "读音 Python",
+      "必备": false,
+      "用于": "读音核对（S5 配音后）",
+      "值": "${RUNTIME_ROOT}/venvs/pron/bin/python"
+    },
+    "rife_script": {
+      "名": "补帧脚本",
+      "必备": false,
+      "用于": "补帧",
+      "值": "${RUNTIME_ROOT}/gpu-tools/scripts/rife_fps.py"
+    },
+    "netdisk_module": {
+      "名": "网盘模块",
+      "必备": false,
+      "用于": "网盘取材",
+      "值": "${RUNTIME_ROOT}/netdisk"
+    },
+    "aerender": {
+      "名": "AE 渲染器",
+      "必备": false,
+      "用于": "AE 图形渲染（S5 图形）",
+      "值": "<app_dir>/AfterEffects/aerender"
+    },
+    "resolve_modules": {
+      "名": "达芬奇脚本库",
+      "必备": false,
+      "用于": "达芬奇装配、调色、出片（S6–S8）",
+      "值": "<app_dir>/DaVinciResolve/Scripting/Modules"
+    },
+    "lut_dir": {
+      "名": "LUT 目录",
+      "必备": false,
+      "用于": "达芬奇风格 LUT",
+      "值": "<app_dir>/DaVinciResolve/LUT"
+    },
+    "resolve_dll": {
+      "名": "达芬奇脚本接口库",
+      "必备": false,
+      "用于": "达芬奇脚本接口",
+      "值": "<app_dir>/DaVinciResolve/fusionscript"
+    },
+    "fonts_dir": {
+      "名": "字体目录",
+      "必备": false,
+      "用于": "字幕、关键词、抽帧图",
+      "值": "<system_fonts_dir>",
+      "说明": "字幕、关键词、抽帧图用的字体目录"
+    },
+    "msys_python": {
+      "名": "达芬奇 Python",
+      "必备": false,
+      "用于": "达芬奇脚本接口的 Python",
+      "值": "<app_dir>/python3/bin/python3"
+    },
+    "node_exe": {
+      "名": "Node",
+      "必备": false,
+      "用于": "CutBuddy 命令脚本（S8 审片工程）",
+      "值": "<app_dir>/nodejs/node"
+    },
+    "resolve_exe": {
+      "名": "达芬奇",
+      "必备": false,
+      "用于": "达芬奇",
+      "值": "<app_dir>/DaVinciResolve/Resolve"
+    },
+    "yunet_model": {
+      "名": "人脸检测模型",
+      "必备": false,
+      "用于": "二级调色的肤色项",
+      "值": "${RUNTIME_ROOT}/gpu-tools/models/yunet/face_detection_yunet_2023mar.onnx"
+    },
+    "effectcraft_cli": {
+      "名": "EffectCraft",
+      "必备": false,
+      "用于": "AE 替代实验",
+      "值": "<可选：本机 EffectCraft 可执行路径>"
+    },
+    "notify_dir": {
+      "名": "通知目录",
+      "必备": false,
+      "用于": "出片链通知",
+      "值": "${WORK_ROOT}/notify",
+      "说明": "出片链通知写到这里的 events.txt"
+    },
+    "videos_index": {
+      "名": "源片索引",
+      "必备": false,
+      "用于": "剪辑表用的源片清单（镜头库生成）",
+      "值": "${MEDIA_ROOT}/素材库/镜头库索引/videos.json"
+    },
+    "column_assets": {
+      "名": "栏目共用素材",
+      "必备": false,
+      "用于": "栏目素材（配乐、音效、包装件）",
+      "值": {
+        "example-column": "${MEDIA_ROOT}/素材库/栏目/example-column"
+      }
+    },
+    "channel_assets": {
+      "名": "频道共用素材",
+      "必备": false,
+      "用于": "频道素材（声音绑定、参考音频）",
+      "值": {
+        "example-channel": "${MEDIA_ROOT}/素材库/频道/example-channel"
+      }
+    },
+    "tts_manager": {
+      "名": "配音服务管理",
+      "必备": false,
+      "用于": "配音服务启停（S5 配音）",
+      "值": "${RUNTIME_ROOT}/voxcpm2-local/manager",
+      "说明": "VoxCPM 2 管理端目录（按本机实际部署路径配置）"
+    },
+    "ae_blank": {
+      "名": "AE 空白工程",
+      "必备": false,
+      "用于": "AE 建图形工程的空白模板",
+      "值": "${MEDIA_ROOT}/素材库/模板/AE/blank.aep"
+    }
+  },
+  "services": {
+    "cutbuddy_prod": {
+      "名": "CutBuddy 旧网页版",
+      "必备": false,
+      "用于": "历史在审工程",
+      "地址": "<本机跑这个服务就填 http://127.0.0.1:端口；不跑可删>",
+      "局域网": "<可选：对外地址 https://<本机局域网 IP>:端口>"
+    },
+    "alignment": {
+      "名": "对齐服务",
+      "必备": false,
+      "用于": "配音对齐",
+      "地址": "<本机跑这个服务就填 http://127.0.0.1:端口；不跑可删>",
+      "局域网": "<可选：对外地址 https://<本机局域网 IP>:端口>"
+    },
+    "broll_api": {
+      "名": "镜头库服务",
+      "必备": false,
+      "用于": "镜头库检索（S5 选镜）",
+      "地址": "<本机跑这个服务就填 http://127.0.0.1:端口；不跑可删>",
+      "局域网": "<可选：对外地址 https://<本机局域网 IP>:端口>"
+    },
+    "cutbuddy_review": {
+      "名": "CutBuddy 审片（桌面版）",
+      "必备": false,
+      "用于": "审片（S8）",
+      "地址": "<本机跑这个服务就填 http://127.0.0.1:端口；不跑可删>",
+      "局域网": "<可选：对外地址 https://<本机局域网 IP>:端口>",
+      "配置": "qi/private/config/<电脑名>-cutbuddy-review.json"
+    },
+    "tts": {
+      "名": "配音（VoxCPM 2）",
+      "必备": false,
+      "用于": "配音（S5，VoxCPM 2 默认端口 7862，48kHz）",
+      "地址": "<本机跑这个服务就填 http://127.0.0.1:7862；不跑可删>",
+      "局域网": "<可选：对外地址 http://<本机局域网 IP>:7862>"
+    }
+  },
+  "aliases": {
+    "_说明": "可选：同一位置有两种写法时填，例如 \"${SHARE_ROOT}/\": \"${LOCAL_SHARE_ROOT}/\""
+  },
+  "library_storage": {
+    "library_id": "video-workflow-library-v2",
+    "library_root": "${MEDIA_ROOT}",
+    "shared_unc": "<素材库网络路径，例如 //<主机或 NAS>/<共享名>/video-workflow>",
+    "channels": {
+      "primary": "example-channel"
+    },
+    "shared_assets": {
+      "primary": {}
+    }
+  },
+  "project_storage": {
+    "primary_root": "${MEDIA_ROOT}/视频制作库/example-channel/各期工程",
+    "fallback_root": "${RUNTIME_ROOT}/fallback-projects",
+    "roots": {}
+  },
+  "netdisk": {
+    "secrets_dir": "${RUNTIME_ROOT}/secrets",
+    "data_dir": "${RUNTIME_ROOT}/netdisk",
+    "default_root": "/<netdisk_material_dir>",
+    "python": "${RUNTIME_ROOT}/gpu-tools/.venv/bin/python"
+  },
+  "broll": {
+    "lan_ip": "<本机局域网 IP；仅本机用可删>",
+    "port": 43210,
+    "note": "每台设备可按需运行只读检索服务；仅负责写主索引的设备填写共享索引路径"
+  }
+}

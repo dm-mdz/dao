@@ -1,0 +1,22 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "镜头库",
+  "version": "0.1.0",
+  "identifier": "com.dao.broll",
+  "build": {
+    "frontendDist": "../../web/dist"
+  },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [],
+    "security": { "csp": null }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["nsis"],
+    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.ico"],
+    "windows": { "nsis": { "installMode": "currentUser", "languages": ["SimpChinese"] } },
+    "shortDescription": "B-roll 镜头库",
+    "longDescription": "镜头库桌面端：中文画面检索、百度网盘/本地文件夹建库、显存与让路管理"
+  }
+}

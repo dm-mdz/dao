@@ -1,0 +1,16 @@
+{
+  "_说明": "dao-v5 全局唯一路径根变量样例。复制到 ti/qi/private/config/<电脑名>.vars.json（电脑名大写，Windows 取 COMPUTERNAME，macOS/Linux 取 hostname），填入本机实际根路径；全仓各业务流统一用 ${VAR_NAME} 引用，换盘只改这一处。支持环境变量 DAO_VAR_<NAME> 临时覆盖与 DAO_VARS_FILE 指定本文件。",
+  "vars": {
+    "DAO_ROOT": "<dao_root>",
+    "DEV_ROOT": "<dev_root>",
+    "PROJECTS_ROOT": "<projects_root>",
+    "MEDIA_ROOT": "<media_root>",
+    "SHARE_ROOT": "<share_root>",
+    "RUNTIME_ROOT": "<runtime_root>",
+    "WORK_ROOT": "<work_root>",
+    "BIN_DIR": "<bin_dir>",
+    "TRACKER_HUB_URL": "<tracker_hub_url>",
+    "MSYS_PYTHON": "<msys_python>",
+    "NODE_EXE": "<node_exe>"
+  }
+}

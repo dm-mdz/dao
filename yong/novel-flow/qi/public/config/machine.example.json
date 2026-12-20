@@ -1,0 +1,40 @@
+{
+  "_说明": "长篇小说创作流（novel-flow）本机配置开源样例。复制到 yong/novel-flow/qi/private/config/<电脑名>.json（电脑名取大写主机名）。全仓根路径变量统一定义在体层 ti/qi/private/config/<电脑名>.vars.json（样例见 ti/qi/public/config/machine.vars.example.json），本文件不再重复硬编码根路径，一律以 ${VAR} 派生引用（优先级：DAO_VAR_<NAME> > 本文件局部覆盖 > 全局 .vars.json）。密钥不进本文件。",
+  "_版本": 1,
+  "machine": "<COMPUTER_NAME>",
+  "os": "<macos|windows|linux>",
+  "vars_ref": "ti/qi/private/config/<COMPUTER_NAME>.vars.json",
+  "paths": {
+    "dao_root": {
+      "名": "dao 统一仓库根",
+      "必备": true,
+      "用于": "DAO_ROOT（包含 ti/ 与 yong/）",
+      "值": "${DAO_ROOT}"
+    },
+    "flow_root": {
+      "名": "长篇小说创作流 目录",
+      "必备": true,
+      "用于": "yong/novel-flow 卡片与技能目录",
+      "值": "${DAO_ROOT}/yong/novel-flow"
+    },
+    "dao_bin": {
+      "名": "dao 引擎可执行文件",
+      "必备": true,
+      "用于": "运行 dao check / serve / mcp / export / report",
+      "值": "${BIN_DIR}/dao"
+    },
+    "work_root": {
+      "名": "工作目录",
+      "必备": false,
+      "用于": "本业务流运行产出与临时工作区",
+      "值": "${WORK_ROOT}/novel-flow"
+    },
+    "secrets_dir": {
+      "名": "本机密钥目录（仓库外）",
+      "必备": false,
+      "用于": "存放外部令牌与私钥，绝不入 Git",
+      "值": "${RUNTIME_ROOT}/secrets"
+    }
+  },
+  "services": {}
+}

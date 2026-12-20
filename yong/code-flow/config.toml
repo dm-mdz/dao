@@ -1,0 +1,32 @@
+# 软件研发业务流（code-flow）覆盖配置
+# 与 ti/config.toml 合并生效；覆盖研发底线、研发同义词、素材标记与研发岗位排序
+
+synonyms = [
+  ["架构", "设计", "详设", "原型"],
+  ["底座", "核心", "libdm", "DM", "C11"],
+  ["前端", "壳", "Electron", "Svelte", "插件"],
+  ["移动", "Flutter", "Android", "iOS", "真机"],
+  ["串联集成", "联调", "集成", "端到端", "装配表"],
+  ["测试", "QC", "实测", "回归", "复现单"],
+  ["质检", "红队", "冷盲", "QA", "独立终审"],
+  ["发布", "打包", "签名", "波次合入", "RC"],
+]
+
+[gate]
+strict_no_waive = ["G-no-stub", "G-core-path", "G-live-seam", "G-idle-cpu-1pct", "G-doubt-reconciled"]
+require_artifacts_stages = ["做", "S4"]
+
+[problems]
+bottom_line = [
+  "凭证或密钥泄漏",
+  "绕过安全门禁",
+  "未验证宣称完工",
+  "破坏宿主环境",
+  "未授权推送主干",
+]
+
+[evolve]
+material_markers = ["模板", "脚手架", "boilerplate", "snippet"]
+
+[export]
+role_order = ["架构", "核心", "前端壳", "移动", "串联集成", "测试", "质检", "发布", "总监"]

@@ -1,0 +1,135 @@
+{
+  "schema_version": 1,
+  "card_globs": [
+    "dao/public/cards/*.md",
+    "fa/public/*.md",
+    "shu/public/cards/*.md",
+    "shu/public/methods/*.md",
+    "qi/public/tool-cards/*.md",
+    "qi/public/engine/tools/*/README.md",
+    "shi/public/style-versions/*.md",
+    "shi/public/applications/*.md"
+  ],
+  "skip_names": [
+    "TEMPLATE.md"
+  ],
+  "skip_paths": [
+    "fa/public/README.md",
+    "shu/public/cards/README.md",
+    "shu/public/cards/index.md",
+    "qi/public/tool-cards/README.md",
+    "shi/public/style-versions/README.md"
+  ],
+  "layers": {
+    "道": {
+      "prefix": "dao-",
+      "rank": 0
+    },
+    "法": {
+      "prefix": "fa-",
+      "rank": 1
+    },
+    "术": {
+      "prefix": "shu-",
+      "rank": 2
+    },
+    "器": {
+      "prefix": "qi-",
+      "rank": 3
+    },
+    "势": {
+      "prefix": "shi-",
+      "rank": 4
+    }
+  },
+  "free_uses_layers": [
+    "势"
+  ],
+  "root_ids": [
+    "dao-0"
+  ],
+  "external_prefixes": [
+    "lib:"
+  ],
+  "trial_layers": [
+    "道",
+    "法"
+  ],
+  "required": [
+    "id",
+    "layer",
+    "title",
+    "version",
+    "status",
+    "checked",
+    "use_when"
+  ],
+  "statuses": [
+    "候选",
+    "试行",
+    "可用",
+    "存疑",
+    "待复核",
+    "退役"
+  ],
+  "signals": {
+    "+": "positive",
+    "−": "negative",
+    "-": "negative",
+    "严重": "severe",
+    "测": "measure",
+    "用": "used",
+    "张力": "tension",
+    "驳回": "rejected",
+    "偏差": "deviation"
+  },
+  "review_thresholds": [
+    {
+      "max_dependents": 2,
+      "negative": 2,
+      "pressure": 2,
+      "min_episodes": 1
+    },
+    {
+      "max_dependents": 10,
+      "negative": 3,
+      "pressure": 3,
+      "min_episodes": 1
+    },
+    {
+      "max_dependents": null,
+      "negative": 4,
+      "pressure": 3,
+      "min_episodes": 2
+    }
+  ],
+  "review_route": {
+    "道": "AI 写提案 → 独立会话或模型审核 → 用户决定 → 试行一期",
+    "法": "AI 写提案 → 独立会话或模型审核 → 用户决定 → 试行一期",
+    "术": "小改 AI 直接改；合并、替换、淘汰由用户勾选",
+    "器": "小改 AI 直接改；删除、替换由用户勾选",
+    "势": "合并、替换、淘汰由用户勾选"
+  },
+  "stale_days": {
+    "术": 120,
+    "器": 120,
+    "势": 180
+  },
+  "report_max_items": 8,
+  "gaps_file": "qi/public/reference/TOOL-GAPS.md",
+  "gap_build_min_count": 2,
+  "review_window_days": 60,
+  "repeat_problem": {
+    "chain": 2,
+    "negative": 3
+  },
+  "split_gate": {
+    "descendants": 3,
+    "same_problem": 3,
+    "net_growth": 2,
+    "snapshot": "qi/public/engine/tools/cards/snapshot.json"
+  },
+  "deviation": {
+    "repeat": 2
+  }
+}

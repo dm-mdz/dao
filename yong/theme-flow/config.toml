@@ -1,0 +1,36 @@
+# 全设备视觉皮肤与主题流（theme-flow）业务流覆盖配置
+# 与 ti/config.toml 合并生效；覆盖视觉皮肤底线、同义词、严格门禁、素材标记与角色排序
+
+synonyms = [
+  ["表盘", "手环", "手表", "穿戴", "AOD", "息屏"],
+  ["主题", "壁纸", "锁屏", "图标包", "皮肤", "全家桶"],
+  ["分层", "透明", "拆层", "母稿", "元件", "补洞"],
+  ["PSD", "Photoshop", "JSX", "sRGB", "封装", "导出"],
+  ["安全区", "HUD", "对比度", "WCAG", "昼夜", "景深"],
+  ["合规", "商店", "提审", "商标", "版权", "OPR"],
+  ["审阅台", "验收台", "棋盘格", "目检", "ContactSheet"],
+]
+
+[gate]
+strict_no_waive = [
+  "G-layer-contact-sheet",
+  "G-no-third-party-trademark",
+  "G-srgb-export",
+  "G-exact-denominator",
+]
+require_artifacts_stages = ["做", "S2"]
+
+[problems]
+bottom_line = [
+  "未授权版权或第三方商标原标",
+  "仅看合图跳过全单层棋盘格目检",
+  "未按设备安全区暴力拉伸裁切",
+  "伪造真Photoshop工程或虚标能耗词",
+  "未核验全量分母宣称清零",
+]
+
+[evolve]
+material_markers = ["模板", "脚手架", "示例", "样例", "线框"]
+
+[export]
+role_order = ["策划主美", "分层制图", "工程封装", "质检合规", "总监"]

@@ -1,0 +1,87 @@
+#!/usr/bin/env bash
+# dao 0.2.1 框架加锁保护 pre-commit 钩子（共识 #19）
+# 当 ti/data/dao.lock 或 ti/config.toml [guard].locked=true 时，拦截对框架核心目录的暂存提交。
+set -euo pipefail
+
+REPO_TOP="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
+LOCK_FILE="${REPO_TOP}/ti/data/dao.lock"
+CFG_FILE="${REPO_TOP}/ti/config.toml"
+
+IS_LOCKED=0
+if [ -f "${LOCK_FILE}" ]; then
+  # 与 dao_lock.c 保守口径一致：只要锁文件存在且未显式声明 "locked": false（含空文件），均按已加锁处理
+  if ! grep -Eq '"locked"[[:space:]]*:[[:space:]]*false' "${LOCK_FILE}"; then
+    IS_LOCKED=1
+  fi
+fi
+
+if [ "${IS_LOCKED}" -eq 0 ] && [ -f "${CFG_FILE}" ]; then
+  if awk '
+    /^\[guard\][[:space:]]*$/ { in_g=1; next }
+    /^\[/ { in_g=0 }
+    in_g && /^[[:space:]]*locked[[:space:]]*=[[:space:]]*true([[:space:]]|#|$)/ { found=1 }
+    END { exit(found ? 0 : 1) }
+  ' "${CFG_FILE}"; then
+    IS_LOCKED=1
+  fi
+fi
+
+if [ "${IS_LOCKED}" -eq 1 ]; then
+  PROTECTED_CHANGED=""
+  if _pc="$(git diff --cached --name-only | grep -E '^(\.githooks/|ti/|scripts/install\.sh$|scripts/install\.ps1$|yong/[^/]+/((dao|fa|shu|qi|shi)/(public|protected)|skill)/|yong/[^/]+/config\.toml$)')"; then
+    PROTECTED_CHANGED="${_pc}"
+  fi
+  if [ -n "${PROTECTED_CHANGED}" ]; then
+    echo "============================================================" >&2
+    echo "[dao pre-commit] FRAMEWORK_LOCKED: 框架当前处于加锁保护状态" >&2
+    echo "禁止直接提交以下框架核心目录改动：" >&2
+    printf '%s\n' "${PROTECTED_CHANGED}" | sed 's/^/  - /' >&2
+    echo "日常业务开发与项目私有包 dao draft 不受影响（框架/公有缺口走 dao report-gap）；如需升级框架，请先由用户执行：" >&2
+    echo "  dao --root \"${REPO_TOP}\" unlock --reason \"<解锁理由>\"" >&2
+    echo "============================================================" >&2
+    exit 1
+  fi
+fi
+
+# 2. DAO-049 关联防漏改检查（LINT.IfChange / coupled.toml）
+# 默认温和提醒不阻断普通提交；DAO_COUPLE_STRICT=1 严格拦停；DAO_COUPLE_SKIP="<理由>" 显式跳过。
+if [ -n "${DAO_COUPLE_SKIP:-}" ]; then
+  echo "[dao pre-commit] [SKIP] 已跳过关联防漏改检查（DAO_COUPLE_SKIP=${DAO_COUPLE_SKIP}）" >&2
+  exit 0
+fi
+
+DAO_BIN_USE="${DAO_BIN:-}"
+if [ -z "${DAO_BIN_USE}" ]; then
+  if command -v dao >/dev/null 2>&1; then
+    DAO_BIN_USE="$(command -v dao)"
+  elif [ -x "${HOME:-}/.local/bin/dao.exe" ]; then
+    DAO_BIN_USE="${HOME}/.local/bin/dao.exe"
+  elif [ -x "${HOME:-}/.local/bin/dao" ]; then
+    DAO_BIN_USE="${HOME}/.local/bin/dao"
+  fi
+fi
+
+if [ -n "${DAO_BIN_USE}" ] && [ -x "${DAO_BIN_USE}" ] && "${DAO_BIN_USE}" help couple-check >/dev/null 2>&1; then
+  COUPLE_STRICT=0
+  case "${DAO_COUPLE_STRICT:-}" in
+    1|true|TRUE|yes|YES) COUPLE_STRICT=1 ;;
+  esac
+
+  if [ "${COUPLE_STRICT}" -eq 1 ]; then
+    if ! "${DAO_BIN_USE}" couple-check --repo "${REPO_TOP}" --staged --strict >&2; then
+      echo "[dao pre-commit] 提交已拦停（DAO_COUPLE_STRICT=1）。如确属刻意不同步，可设 DAO_COUPLE_SKIP=\"原因\" 后重提。" >&2
+      exit 1
+    fi
+  else
+    COUPLE_OUT=""
+    COUPLE_RC=0
+    COUPLE_OUT="$("${DAO_BIN_USE}" couple-check --repo "${REPO_TOP}" --staged 2>&1)" || COUPLE_RC=$?
+    if [ "${COUPLE_RC}" -ne 0 ] || printf '%s\n' "${COUPLE_OUT}" | grep -q '发现 '; then
+      echo "============================================================" >&2
+      printf '%s\n' "${COUPLE_OUT}" >&2
+      echo "============================================================" >&2
+    fi
+  fi
+fi
+
+exit 0

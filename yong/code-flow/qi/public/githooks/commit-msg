@@ -1,0 +1,437 @@
+#!/usr/bin/env bash
+# dao code-flow standard Git hook: commit-msg
+# Enforces fa-code-branch-issue-merge + DAO-052 code-flow task/issue binding:
+#   1. Top-level exemptions (no Python required): DAO_HOOK_INTERNAL=1, dao@localhost, Merge / Revert.
+#   2. Safe Python probe (skips Windows Store python3 stub via `import sys`).
+#   3. In code-flow context, requires either a real Dao-Task: T... present in local *.jsonl records
+#      OR a valid non-placeholder [PROJ-NUM] + Issue: header (rejects [TMP-0]/[TEST-0]/none/TBD).
+#   4. Requires non-empty Summary: and Verify: headers (Python & pure bash fallback consistent).
+#   5. Warns (non-blocking, exit 0) when body omits a non-empty Branch: header (DAO-061).
+set -euo pipefail
+
+MSG_FILE="${1:-}"
+if [ -z "$MSG_FILE" ] || [ ! -f "$MSG_FILE" ]; then
+  echo "[dao commit-msg] ERROR: missing commit message file argument." >&2
+  exit 1
+fi
+
+# 1. Top-level exemptions (before probing Python so dao write / auto-commits never break)
+if [ "${DAO_HOOK_INTERNAL:-0}" = "1" ]; then
+  exit 0
+fi
+if [ "${GIT_AUTHOR_EMAIL:-}" = "dao@localhost" ]; then
+  exit 0
+fi
+if git var GIT_AUTHOR_IDENT 2>/dev/null | grep -Fq '<dao@localhost>'; then
+  exit 0
+fi
+
+FIRST_SUBJECT=""
+while IFS= read -r _ln || [ -n "$_ln" ]; do
+  _ln="${_ln%$'\r'}"
+  case "$_ln" in
+    \#*) continue ;;
+    "diff --git "*) break ;;
+  esac
+  _trimmed="${_ln#"${_ln%%[![:space:]]*}"}"
+  if [ -n "$_trimmed" ]; then
+    FIRST_SUBJECT="$_trimmed"
+    break
+  fi
+done < "$MSG_FILE"
+
+case "$FIRST_SUBJECT" in
+  "Merge "*|"Revert "*) exit 0 ;;
+esac
+
+# 2. Detect code-flow context and task policy
+REPO_TOP="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
+DAO_ROOT_CFG="${DAO_ROOT:-}"
+if [ -z "${DAO_ROOT_CFG}" ]; then
+  if _root_cfg="$(git config --get dao.root 2>/dev/null)"; then
+    DAO_ROOT_CFG="${_root_cfg}"
+  fi
+fi
+GIT_DAO_FLOW=""
+if _flow_cfg="$(git config --get dao.flow 2>/dev/null)"; then
+  GIT_DAO_FLOW="$_flow_cfg"
+fi
+IS_CODE_FLOW=0
+if [ "$GIT_DAO_FLOW" = "code-flow" ] || [ "${DAO_FLOW:-}" = "code-flow" ] || \
+   [ -d "${REPO_TOP}/yong/code-flow/data/records" ] || [ -n "${DAO_RECORDS_DIR:-}" ]; then
+  IS_CODE_FLOW=1
+fi
+REQUIRE_TASK=0
+GIT_REQ_TASK=""
+if _req_cfg="$(git config --get dao.require-task 2>/dev/null)"; then
+  GIT_REQ_TASK="$_req_cfg"
+fi
+if [ "$GIT_REQ_TASK" = "true" ]; then
+  REQUIRE_TASK=1
+fi
+SKIP_TASK="${DAO_HOOK_SKIP_TASK:-0}"
+
+# 3. Probe real Python (verify `import sys` to skip WindowsApps python3.exe stub)
+PY_BIN=""
+for _c in python3 python; do
+  if command -v "$_c" >/dev/null 2>&1 && "$_c" -c "import sys" >/dev/null 2>&1; then
+    PY_BIN="$_c"
+    break
+  fi
+done
+
+if [ -n "$PY_BIN" ]; then
+  export REPO_TOP IS_CODE_FLOW REQUIRE_TASK SKIP_TASK DAO_ROOT_CFG
+  exec "$PY_BIN" - "$MSG_FILE" <<'PYEOF'
+import glob
+import os
+import re
+import sys
+
+msg_path = sys.argv[1]
+repo_top = os.environ.get("REPO_TOP", os.getcwd())
+is_code_flow = os.environ.get("IS_CODE_FLOW", "0") == "1"
+require_task = os.environ.get("REQUIRE_TASK", "0") == "1"
+skip_task = os.environ.get("SKIP_TASK", "0") == "1"
+records_dir_env = os.environ.get("DAO_RECORDS_DIR", "").strip()
+dao_root_cfg = os.environ.get("DAO_ROOT_CFG", "").strip()
+
+with open(msg_path, "r", encoding="utf-8", errors="replace") as fh:
+    raw = fh.read()
+
+cut_markers = ("\n# ------------------------ >8 ------------------------", "\ndiff --git ")
+for marker in cut_markers:
+    idx = raw.find(marker)
+    if idx != -1:
+        raw = raw[:idx]
+
+lines = [ln.rstrip("\r") for ln in raw.splitlines() if not ln.startswith("#")]
+
+subj_idx = None
+for i, ln in enumerate(lines):
+    if ln.strip():
+        subj_idx = i
+        break
+
+if subj_idx is None:
+    print("[dao commit-msg] REJECTED: empty commit message.", file=sys.stderr)
+    sys.exit(1)
+
+subject = lines[subj_idx].strip()
+if subject.startswith("Merge ") or subject.startswith("Revert "):
+    sys.exit(0)
+
+body_lines = lines[subj_idx + 1 :]
+errors = []
+
+key_re = re.compile(r"\[([A-Z][A-Z0-9_]*-[0-9]+)\]")
+placeholder_key_re = re.compile(r"^(TMP|TEST|DEMO|FAKE|DUMMY|TBD|NONE)-0$", re.IGNORECASE)
+placeholder_val_re = re.compile(r"^(none|null|tbd|n/a|na|todo|-|tmp-0|test-0)$", re.IGNORECASE)
+task_re = re.compile(r"^T[0-9]{4}-[0-9]{6}-[A-Za-z0-9_-]+$")
+
+subj_match = key_re.search(subject)
+subj_key = subj_match.group(1) if subj_match else None
+
+found_headers = {}
+header_re = re.compile(r"^(Issue|Summary|Verify|Dao-Task|Branch|Parent-Issue)\s*:\s*(.*)$")
+for ln in body_lines:
+    m = header_re.match(ln.strip())
+    if m:
+        name, val = m.group(1), m.group(2).strip()
+        if val:
+            found_headers[name] = val
+
+
+def collect_record_files():
+    files = []
+    if records_dir_env and os.path.isdir(records_dir_env):
+        files.extend(glob.glob(os.path.join(records_dir_env, "*.jsonl")))
+    files.extend(glob.glob(os.path.join(repo_top, "ti", "data", "records", "*.jsonl")))
+    files.extend(glob.glob(os.path.join(repo_top, "yong", "*", "data", "records", "*.jsonl")))
+    if dao_root_cfg and os.path.isdir(dao_root_cfg):
+        files.extend(glob.glob(os.path.join(dao_root_cfg, "ti", "data", "records", "*.jsonl")))
+        files.extend(glob.glob(os.path.join(dao_root_cfg, "yong", "*", "data", "records", "*.jsonl")))
+    return sorted(set(files))
+
+
+def task_exists_in_records(task_id):
+    needle1 = f'"task":"{task_id}"'
+    needle2 = f'"task": "{task_id}"'
+    for path in collect_record_files():
+        try:
+            with open(path, "r", encoding="utf-8", errors="replace") as rf:
+                text = rf.read()
+                if needle1 in text or needle2 in text:
+                    return True
+        except OSError:
+            continue
+    return False
+
+
+def issue_is_placeholder(val):
+    if placeholder_val_re.match(val.strip()):
+        return True
+    if re.search(r"\b(TMP|TEST|DEMO|FAKE|DUMMY|TBD|NONE)-0\b", val, re.IGNORECASE):
+        return True
+    if re.search(r"\b(TBD|NONE)\b", val, re.IGNORECASE):
+        return True
+    return False
+
+
+has_valid_task = False
+if "Dao-Task" in found_headers:
+    tid = found_headers["Dao-Task"].strip()
+    if not task_re.match(tid):
+        errors.append(
+            f"Header 'Dao-Task:' invalid format (expected T<MMDD>-<HHMMSS>-<HOST>), got: {tid}"
+        )
+    elif not task_exists_in_records(tid):
+        errors.append(
+            f"Header 'Dao-Task: {tid}' not found in local dao records "
+            "(scanned DAO_RECORDS_DIR, repo/DAO_ROOT ti/data/records/*.jsonl, yong/*/data/records/*.jsonl)"
+        )
+    else:
+        has_valid_task = True
+
+if is_code_flow and not skip_task:
+    if subj_key and placeholder_key_re.match(subj_key):
+        errors.append(f"Placeholder issue key '[{subj_key}]' is forbidden in code-flow commits.")
+    if "Issue" in found_headers and issue_is_placeholder(found_headers["Issue"]):
+        errors.append(
+            f"Placeholder 'Issue: {found_headers['Issue']}' is forbidden in code-flow commits."
+        )
+
+    issue_ok = (
+        subj_key is not None
+        and not placeholder_key_re.match(subj_key)
+        and "Issue" in found_headers
+        and not issue_is_placeholder(found_headers["Issue"])
+        and bool(re.search(r"\b[A-Z][A-Z0-9_]*-[0-9]+\b", found_headers["Issue"]))
+    )
+
+    if require_task:
+        if not has_valid_task:
+            errors.append(
+                "dao.require-task=true: commit body must include a real 'Dao-Task: T...' "
+                "present in local dao records."
+            )
+    else:
+        if not has_valid_task and not issue_ok:
+            errors.append(
+                "code-flow commit must bind either a real 'Dao-Task: T...' in local records "
+                "OR a valid non-placeholder [PROJ-NUM] in subject with matching 'Issue:' header."
+            )
+
+    for hdr in ("Summary", "Verify"):
+        if hdr not in found_headers:
+            errors.append(f"Commit body missing required non-empty header: {hdr}:")
+else:
+    if subj_key and placeholder_key_re.match(subj_key):
+        errors.append(f"Placeholder issue key '[{subj_key}]' is forbidden.")
+    if "Issue" in found_headers and issue_is_placeholder(found_headers["Issue"]):
+        errors.append(f"Placeholder 'Issue: {found_headers['Issue']}' is forbidden.")
+    if not subj_key:
+        errors.append(
+            "Subject line must contain a valid issue key in brackets, e.g. [PROJ-123]\n"
+            f"  Got: {subject}"
+        )
+    for hdr in ("Issue", "Summary", "Verify"):
+        if hdr not in found_headers:
+            errors.append(f"Commit body missing required non-empty header: {hdr}:")
+    if "Issue" in found_headers:
+        if not re.search(r"\b[A-Z][A-Z0-9_]*-[0-9]+\b", found_headers["Issue"]):
+            errors.append(
+                f"Header 'Issue:' must reference a valid issue key (e.g. PROJ-123), got: {found_headers['Issue']}"
+            )
+
+if errors:
+    print("============================================================", file=sys.stderr)
+    print("[dao commit-msg] COMMIT REJECTED (fa-code-branch-issue-merge)", file=sys.stderr)
+    print("============================================================", file=sys.stderr)
+    for err in errors:
+        print(f"  - {err}", file=sys.stderr)
+    print("", file=sys.stderr)
+    print("Required commit message format (Path A: Dao-Task, or Path B: Issue Key):", file=sys.stderr)
+    print("  <type>(<scope>): [<PROJ>-<NUM>] <concise description>", file=sys.stderr)
+    print("", file=sys.stderr)
+    print("  Dao-Task: T<MMDD>-<HHMMSS>-<HOST>   (real task in records/*.jsonl)", file=sys.stderr)
+    print("  Issue: <PROJ>-<NUM>                 (non-placeholder issue key)", file=sys.stderr)
+    print("  Branch: <main | release-tag | dev-branch> (recommended)", file=sys.stderr)
+    print("  Parent-Issue: <PROJ>-<NUM>          (optional; for branch child/bug)", file=sys.stderr)
+    print("  Summary: <what changed>", file=sys.stderr)
+    print("  Verify: <commands run, exit codes, and evidence>", file=sys.stderr)
+    print("============================================================", file=sys.stderr)
+    sys.exit(1)
+
+if "Branch" not in found_headers:
+    print(
+        "[dao commit-msg] WARN: missing 'Branch:' header "
+        "(recommended: main / <release-tag> / <dev-branch>)",
+        file=sys.stderr,
+    )
+
+sys.exit(0)
+PYEOF
+fi
+
+# 4. Pure bash fallback when python is unavailable (identical semantics to Python path)
+SUBJECT=""
+BODY=""
+while IFS= read -r line || [ -n "$line" ]; do
+  line="${line%$'\r'}"
+  case "$line" in
+    \#*) continue ;;
+    "diff --git "*) break ;;
+  esac
+  if [ -z "$SUBJECT" ]; then
+    [ -z "${line// }" ] && continue
+    SUBJECT="$line"
+  else
+    BODY+="$line"$'\n'
+  fi
+done < "$MSG_FILE"
+
+if [ -z "$SUBJECT" ]; then
+  echo "[dao commit-msg] REJECTED: empty commit message." >&2
+  exit 1
+fi
+
+case "$SUBJECT" in
+  "Merge "*|"Revert "*) exit 0 ;;
+esac
+
+task_exists_bash() {
+  local tid="$1"
+  local f=""
+  if [ -n "${DAO_RECORDS_DIR:-}" ] && [ -d "${DAO_RECORDS_DIR}" ]; then
+    for f in "${DAO_RECORDS_DIR}"/*.jsonl; do
+      [ -f "$f" ] || continue
+      if grep -Fq "\"task\":\"${tid}\"" "$f" || grep -Fq "\"task\": \"${tid}\"" "$f"; then
+        return 0
+      fi
+    done
+  fi
+  for f in "${REPO_TOP}"/ti/data/records/*.jsonl "${REPO_TOP}"/yong/*/data/records/*.jsonl; do
+    [ -f "$f" ] || continue
+    if grep -Fq "\"task\":\"${tid}\"" "$f" || grep -Fq "\"task\": \"${tid}\"" "$f"; then
+      return 0
+    fi
+  done
+  if [ -n "${DAO_ROOT_CFG:-}" ] && [ -d "${DAO_ROOT_CFG}" ]; then
+    for f in "${DAO_ROOT_CFG}"/ti/data/records/*.jsonl "${DAO_ROOT_CFG}"/yong/*/data/records/*.jsonl; do
+      [ -f "$f" ] || continue
+      if grep -Fq "\"task\":\"${tid}\"" "$f" || grep -Fq "\"task\": \"${tid}\"" "$f"; then
+        return 0
+      fi
+    done
+  fi
+  return 1
+}
+
+FAIL=0
+HAS_VALID_TASK=0
+DAO_TASK_LINE=""
+if _dtl="$(printf '%s\n' "$BODY" | grep -E '^[[:space:]]*Dao-Task[[:space:]]*:' | head -n 1)"; then
+  DAO_TASK_LINE="$_dtl"
+fi
+if [ -n "$DAO_TASK_LINE" ]; then
+  DAO_TASK_VAL="$(printf '%s' "$DAO_TASK_LINE" | sed -E 's/^[[:space:]]*Dao-Task[[:space:]]*:[[:space:]]*//; s/[[:space:]]*$//')"
+  if ! printf '%s\n' "$DAO_TASK_VAL" | grep -Eq '^T[0-9]{4}-[0-9]{6}-[A-Za-z0-9_-]+$'; then
+    echo "[dao commit-msg] REJECTED: invalid Dao-Task format: $DAO_TASK_VAL" >&2
+    FAIL=1
+  elif task_exists_bash "$DAO_TASK_VAL"; then
+    HAS_VALID_TASK=1
+  else
+    echo "[dao commit-msg] REJECTED: Dao-Task '$DAO_TASK_VAL' not found in local dao records." >&2
+    FAIL=1
+  fi
+fi
+
+SUBJ_KEY=""
+if _sk="$(printf '%s\n' "$SUBJECT" | grep -Eo '\[[A-Z][A-Z0-9_]*-[0-9]+\]' | head -n 1 | tr -d '[]')"; then
+  SUBJ_KEY="$_sk"
+fi
+ISSUE_LINE=""
+if _il="$(printf '%s\n' "$BODY" | grep -E '^[[:space:]]*Issue[[:space:]]*:' | head -n 1)"; then
+  ISSUE_LINE="$_il"
+fi
+ISSUE_VAL=""
+if [ -n "$ISSUE_LINE" ]; then
+  ISSUE_VAL="$(printf '%s' "$ISSUE_LINE" | sed -E 's/^[[:space:]]*Issue[[:space:]]*:[[:space:]]*//; s/[[:space:]]*$//')"
+fi
+
+if [ "$IS_CODE_FLOW" -eq 1 ] && [ "$SKIP_TASK" != "1" ]; then
+  SUBJ_PLACEHOLDER=0
+  if [ -n "$SUBJ_KEY" ] && printf '%s\n' "$SUBJ_KEY" | grep -Eiq '^(TMP|TEST|DEMO|FAKE|DUMMY|TBD|NONE)-0$'; then
+    echo "[dao commit-msg] REJECTED: placeholder issue key [$SUBJ_KEY] is forbidden." >&2
+    SUBJ_PLACEHOLDER=1
+    FAIL=1
+  fi
+  ISSUE_PLACEHOLDER=0
+  if [ -n "$ISSUE_VAL" ]; then
+    if printf '%s\n' "$ISSUE_VAL" | grep -Eiq '^(none|null|tbd|n/a|na|todo|-|tmp-0|test-0)$' || \
+       printf '%s\n' "$ISSUE_VAL" | grep -Eiq '(^|[^A-Za-z0-9_])((TMP|TEST|DEMO|FAKE|DUMMY|TBD|NONE)-0|TBD|NONE)([^A-Za-z0-9_]|$)'; then
+      echo "[dao commit-msg] REJECTED: placeholder Issue '$ISSUE_VAL' is forbidden." >&2
+      ISSUE_PLACEHOLDER=1
+      FAIL=1
+    fi
+  fi
+  ISSUE_OK=0
+  if [ -n "$SUBJ_KEY" ] && [ "$SUBJ_PLACEHOLDER" -eq 0 ] && [ -n "$ISSUE_VAL" ] && [ "$ISSUE_PLACEHOLDER" -eq 0 ]; then
+    if printf '%s\n' "$ISSUE_VAL" | grep -Eq '(^|[^A-Za-z0-9_])[A-Z][A-Z0-9_]*-[0-9]+([^A-Za-z0-9_]|$)'; then
+      ISSUE_OK=1
+    fi
+  fi
+  if [ "$REQUIRE_TASK" -eq 1 ]; then
+    if [ "$HAS_VALID_TASK" -ne 1 ]; then
+      echo "[dao commit-msg] REJECTED: dao.require-task=true requires real Dao-Task: T... in local records." >&2
+      FAIL=1
+    fi
+  else
+    if [ "$HAS_VALID_TASK" -ne 1 ] && [ "$ISSUE_OK" -ne 1 ]; then
+      echo "[dao commit-msg] REJECTED: code-flow commit requires real Dao-Task: T... OR valid non-placeholder [PROJ-NUM] + Issue:." >&2
+      FAIL=1
+    fi
+  fi
+  for hdr in Summary Verify; do
+    if ! printf '%s\n' "$BODY" | grep -Eq "^[[:space:]]*${hdr}[[:space:]]*:[[:space:]]*[^[:space:]]+"; then
+      echo "[dao commit-msg] REJECTED: body missing non-empty '${hdr}:' header." >&2
+      FAIL=1
+    fi
+  done
+else
+  if [ -n "$SUBJ_KEY" ] && printf '%s\n' "$SUBJ_KEY" | grep -Eiq '^(TMP|TEST|DEMO|FAKE|DUMMY|TBD|NONE)-0$'; then
+    echo "[dao commit-msg] REJECTED: placeholder issue key [$SUBJ_KEY] is forbidden." >&2
+    FAIL=1
+  fi
+  if [ -n "$ISSUE_VAL" ]; then
+    if printf '%s\n' "$ISSUE_VAL" | grep -Eiq '^(none|null|tbd|n/a|na|todo|-|tmp-0|test-0)$' || \
+       printf '%s\n' "$ISSUE_VAL" | grep -Eiq '(^|[^A-Za-z0-9_])((TMP|TEST|DEMO|FAKE|DUMMY|TBD|NONE)-0|TBD|NONE)([^A-Za-z0-9_]|$)'; then
+      echo "[dao commit-msg] REJECTED: placeholder Issue '$ISSUE_VAL' is forbidden." >&2
+      FAIL=1
+    fi
+  fi
+  if [ -z "$SUBJ_KEY" ]; then
+    echo "[dao commit-msg] REJECTED: subject missing [PROJ-NUM]: $SUBJECT" >&2
+    FAIL=1
+  fi
+  for hdr in Issue Summary Verify; do
+    if ! printf '%s\n' "$BODY" | grep -Eq "^[[:space:]]*${hdr}[[:space:]]*:[[:space:]]*[^[:space:]]+"; then
+      echo "[dao commit-msg] REJECTED: body missing non-empty '${hdr}:' header." >&2
+      FAIL=1
+    fi
+  done
+  if [ -n "$ISSUE_VAL" ] && ! printf '%s\n' "$ISSUE_VAL" | grep -Eq '(^|[^A-Za-z0-9_])[A-Z][A-Z0-9_]*-[0-9]+([^A-Za-z0-9_]|$)'; then
+    echo "[dao commit-msg] REJECTED: Issue header must reference [PROJ-NUM], got: $ISSUE_VAL" >&2
+    FAIL=1
+  fi
+fi
+
+if [ "$FAIL" -ne 0 ]; then
+  echo "[dao commit-msg] Required: Dao-Task: T... (real task) OR [PROJ-NUM] + Issue: + Summary:/Verify: (recommended: Branch:, optional: Parent-Issue:)." >&2
+  exit 1
+fi
+if ! printf '%s\n' "$BODY" | grep -Eq '^[[:space:]]*Branch[[:space:]]*:[[:space:]]*[^[:space:]]+'; then
+  echo "[dao commit-msg] WARN: missing 'Branch:' header (recommended: main / <release-tag> / <dev-branch>)" >&2
+fi
+exit 0

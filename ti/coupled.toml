@@ -1,0 +1,152 @@
+# dao 关联文件防漏改配置（ti/coupled.toml）
+# 由 `dao couple-check` 与代码/卡片内的 Google 式 `LINT.IfChange(<label>)` /
+# `LINT.ThenChange(<path>[:<label>])` 注释锚点配合使用：
+# - 单向规则（trigger -> targets）：正本配置或总流程改动时，提醒核对下游同步文档/脚本，避免反向误报；
+# - 双向规则（files）：必须成对维护的文档或入口，改任一方即提醒核对另一方；
+# - 段落级互锁统一用行内 `LINT.IfChange / LINT.ThenChange` 精确到行号，做到低噪声零「狼来了」。
+# 语法严格遵循 dao_toml.c 原生支持的 `[couple.<id>]` 命名表结构，全仓仅使用仓库相对路径。
+
+[couple.config_and_docs]
+name = "体层全局配置阈值 -> 文档同步"
+trigger = [
+  "ti/config.toml",
+]
+targets = [
+  "ti/qi/public/qi-ti-dao-engine.md",
+  "README.md",
+  "README.en.md",
+]
+
+[couple.code_flow_workflow_sync]
+name = "code-flow 总路由 -> 团队总纲与技能同步"
+trigger = [
+  "yong/code-flow/shi/public/workflow/shi-code-workflow.md",
+]
+targets = [
+  "yong/code-flow/shi/public/workflow/roles/shi-code-team.md",
+  "yong/code-flow/skill/code-flow/SKILL.md",
+  "yong/code-flow/README.md",
+]
+
+[couple.ti_update_and_skill]
+name = "体层自升级流程 -> 体层总技能与 6 张升级角色卡"
+trigger = [
+  "ti/shi/public/update/shi-ti-update-flow.md",
+]
+targets = [
+  "ti/skill/dao/SKILL.md",
+  "ti/shi/public/update/roles/shi-ti-update-common.md",
+  "ti/shi/public/update/roles/shi-ti-update-design.md",
+  "ti/shi/public/update/roles/shi-ti-update-dev.md",
+  "ti/shi/public/update/roles/shi-ti-update-qa.md",
+  "ti/shi/public/update/roles/shi-ti-update-roles.md",
+  "ti/shi/public/update/roles/shi-ti-update-test.md",
+]
+
+[couple.opencode_probe_install]
+name = "OpenCode 只读探针脚本 -> 安装脚本"
+trigger = [
+  "ti/qi/public/tools/dao_probe_opencode.py",
+]
+targets = [
+  "scripts/install.sh",
+  "scripts/install.ps1",
+]
+
+[couple.readme_bilingual]
+name = "中英文总纲 README 同步"
+files = [
+  "README.md",
+  "README.en.md",
+]
+
+[couple.agents_inject_template_sync]
+name = "全局规则注入模板 <-> 引擎内置模板同步"
+files = [
+  "ti/skill/dao/agents_inject_template.md",
+  "ti/qi/public/dao-c/src/lib/dao_inject.c",
+]
+
+[couple.install_scripts_sync]
+name = "Windows 与 POSIX 安装脚本同步"
+files = [
+  "scripts/install.ps1",
+  "scripts/install.sh",
+]
+
+[couple.githooks_commit_msg_sync]
+name = "仓库与模板 commit-msg 钩子同步"
+files = [
+  ".githooks/commit-msg",
+  "yong/code-flow/qi/public/githooks/commit-msg",
+]
+
+[couple.githooks_pre_push_sync]
+name = "仓库与模板 pre-push 钩子同步"
+files = [
+  ".githooks/pre-push",
+  "yong/code-flow/qi/public/githooks/pre-push",
+]
+
+[couple.githooks_pre_commit_sync]
+name = "仓库与模板 pre-commit 钩子同步"
+files = [
+  ".githooks/pre-commit",
+  "yong/code-flow/qi/public/githooks/pre-commit",
+]
+
+[couple.theme_flow_workflow_sync]
+name = "theme-flow 总路由 -> 团队总纲与技能同步"
+trigger = [
+  "yong/theme-flow/shi/public/workflow/shi-theme-workflow.md",
+]
+targets = [
+  "yong/theme-flow/shi/public/workflow/roles/shi-theme-team.md",
+  "yong/theme-flow/skill/theme-flow/SKILL.md",
+  "yong/theme-flow/README.md",
+]
+
+[couple.ops_flow_workflow_sync]
+name = "ops-flow 总路由 -> 团队总纲与技能同步"
+trigger = [
+  "yong/ops-flow/shi/public/workflow/shi-ops-workflow.md",
+]
+targets = [
+  "yong/ops-flow/shi/public/workflow/roles/shi-ops-team.md",
+  "yong/ops-flow/skill/ops-flow/SKILL.md",
+  "yong/ops-flow/README.md",
+]
+
+[couple.code_flow_qa_verify_skill_sync]
+name = "code-flow 质检与验收法卡 -> code-flow 技能同步"
+trigger = [
+  "yong/code-flow/shi/public/workflow/roles/shi-code-team-qa.md",
+  "yong/code-flow/fa/public/fa-code-verify.md",
+]
+targets = [
+  "yong/code-flow/skill/code-flow/SKILL.md",
+]
+
+[couple.ti_handoff_sync]
+name = "交接与工头换班术正本 -> 入口势卡/一线基线/技能/注入模板同步"
+trigger = [
+  "ti/shu/public/shu-ti-handoff.md",
+  "ti/shu/public/shu-ti-wave-foreman.md",
+]
+targets = [
+  "ti/shi/public/shi-ti-lead.md",
+  "ti/shi/public/base/shi-ti-base-common.md",
+  "ti/skill/dao/SKILL.md",
+  "ti/skill/dao/agents_inject_template.md",
+]
+
+[couple.ti_harness_sync]
+name = "体层 Harness L0 兜底契约 -> L1 平台包、冷启路由与引擎卡同步"
+trigger = [
+  "ti/shi/public/harness/shi-ti-harness-default.md",
+]
+targets = [
+  "ti/shi/public/harness/shi-ti-harness-botflow.md",
+  "ti/shi/public/entry/shi-ti-entry-flow.md",
+  "ti/qi/public/qi-ti-dao-engine.md",
+]

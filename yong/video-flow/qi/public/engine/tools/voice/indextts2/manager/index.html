@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>IndexTTS · 局域网管理</title><link rel="stylesheet" href="/style.css"><script src="/app.js" defer></script></head>
+<body><main>
+<header><div><p class="eyebrow">本机声音工作站 / 局域网管理</p><h1>IndexTTS 控制台</h1><p class="sub">查看状态，按需启动，完成后释放显存。</p></div><span class="badge">管理端独立运行</span></header>
+<section id="login" class="panel login"><div><h2>连接管理接口</h2><p>输入本机提供的访问密钥。密钥仅在当前标签页保存。</p></div><form id="login-form"><label for="key">访问密钥</label><div class="input-row"><input id="key" type="password" autocomplete="off" required placeholder="粘贴访问密钥"><button type="submit">连接</button></div></form></section>
+<div id="message" role="status" aria-live="polite"></div>
+<section id="dashboard" hidden>
+<div class="status-line"><span id="checked">等待状态</span><button class="link-button" id="logout">断开管理会话</button></div>
+<div class="grid"><article class="panel"><p class="label">语音服务</p><h2 id="service-state">—</h2><p id="service-detail">—</p></article><article class="panel"><p class="label">NVIDIA 驱动显存 · 整张显卡</p><h2 id="gpu-memory">—</h2><progress id="gpu-bar" max="100" value="0"></progress><p id="gpu-detail">—</p></article><article class="panel"><p class="label">系统内存</p><h2 id="ram">—</h2><p id="ram-detail">—</p></article></div>
+<section id="extended-resources" hidden>
+<p id="resource-sampling" class="foot"></p>
+<div class="grid">
+<article class="panel"><p class="label">共享 GPU 内存 · 系统 RAM</p><h2 id="shared-gpu">—</h2><p id="shared-detail">—</p></article>
+<article class="panel"><p class="label">CPU 与设备运行时间</p><h2 id="cpu-load">—</h2><p id="cpu-detail">—</p></article>
+<article class="panel"><p class="label">IndexTTS 进程内存</p><h2 id="process-memory">—</h2><p id="process-memory-detail">—</p><p id="process-gpu-detail">—</p></article>
+</div>
+<section class="panel resource-table"><h2>Windows GPU 内存视图</h2><p>专用显存与共享系统内存分开统计；不同来源的容量口径可能略有差异。</p><div class="table-scroll"><table><thead><tr><th>GPU 适配器</th><th>专用显存：已用 / 容量</th><th>共享内存：已用 / 上限</th></tr></thead><tbody id="gpu-adapters"></tbody></table></div></section>
+<div class="grid resource-pair"><article class="panel"><p class="label">系统提交内存 · RAM 与页面文件支持</p><h2 id="commit-memory">—</h2><p id="commit-detail">—</p></article>
+<article class="panel"><p class="label">磁盘空间</p><div id="disk-detail"></div></article></div>
+<p class="foot">共享 GPU 内存已经属于系统内存，不能重复相加。GPU 进程计数器仅供定位占用，不能按进程相加作为整卡总量。模型显存和 PyTorch 缓存需要由推理进程单独上报；当前管理接口不会把它们猜成具体数值。</p>
+</section>
+<section class="panel actions"><div><h2>服务操作</h2><p>停止或重启会中断正在生成的请求，请先确认任务已经结束。关闭语音服务后，此管理页面仍然可用。</p></div><div class="buttons"><button data-action="start">启动服务</button><button class="secondary" data-action="restart">重启服务</button><button class="danger" data-action="stop">停止服务</button></div><a id="voice-link" href="http://127.0.0.1:7860/" target="_blank" rel="noopener">打开语音生成页面 ↗</a></section>
+<section class="panel"><p class="label">最近一次管理操作</p><p id="operation">暂无操作</p><code id="operation-id"></code></section>
+<p class="foot">此接口只管理已绑定的 IndexTTS 服务。网页可访问不等于推理已验证；队列为 0 也不代表没有正在执行的生成任务。电脑关机或网络断开时，管理页面无法远程恢复。</p>
+</section></main></body></html>

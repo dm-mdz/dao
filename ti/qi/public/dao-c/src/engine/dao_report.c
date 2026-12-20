@@ -1,0 +1,1797 @@
+/**
+ ******************************************************************************
+ * @file    dao_report.c
+ * @author  dao
+ * @version 0.2.0
+ * @brief   汇报（dao_report 含 OVERWEIGHT）、离线大表汇出（dao_export MD/HTML
+ *          与 --out 防误覆校验）、配置回放（dao_replay）与卡库体检（dao_check）。
+ ******************************************************************************
+ */
+
+#include "engine/dao_engine_internal.h"
+
+#include <dm/fs_util.h>
+#include <dm/mem.h>
+
+#include <math.h>   /* fabs */
+#include <stdio.h>  /* snprintf */
+#include <string.h> /* strcmp / strstr / strlen */
+
+#define DAO__EXPORT_MARKER "<!-- dao-export -->"
+
+/* ==========================================================================
+ * 漏填与停工清单（原属 dao_evolve，汇报与队列共用）
+ * ========================================================================== */
+
+dao_json_st *dao_evolve_missing_json(dm_in const dao_call_ctx_st *pstC)
+{
+  dao_json_st *pstArr = dao_json_new_arr();
+  int64 i64Now = dao_cctx_now(pstC);
+  int64 i64Lim = (int64)pstC->pstCfg->stSession.u64OverdueHours * 3600000LL;
+  size_t uIdx = 0u;
+
+  for (uIdx = 0u; uIdx < pstC->pstState->uTasksLen; uIdx++)
+  {
+    const dao_task_st *pstT = &pstC->pstState->pstTasks[uIdx];
+    const char *pcWhat = NULL;
+    dao_json_st *pstRow = NULL;
+    char acStart[32];
+    if (DM_FALSE == dao_state_task_is_open(pstT))
+    {
+      continue;
+    }
+    if (NULL != pstT->pcWaiting)
+    {
+      pcWhat = "\xe7\xad\x89\xe4\xb8\x8a\xe6\xb8\xb8";
+    }
+    else if (DM_TRUE == pstT->bHasBackfill)
+    {
+      pcWhat = "\xe5\x9b\x9e\xe5\xa1\xab\xe4\xba\x86\xe6\xb2\xa1\xe4\xba\xa4\xe5\x9b\x9e";
+    }
+    else if ((i64Now - pstT->i64Started) > i64Lim)
+    {
+      pcWhat =
+          "\xe5\xbc\x80\xe4\xba\x86\xe5\xbe\x88\xe4\xb9\x85\xe6\xb2\xa1\xe5\x9b\x9e\xe5\xa1\xab";
+    }
+    else
+    {
+      continue;
+    }
+    dao_plat_format_local_time(pstT->i64Started, acStart, sizeof(acStart));
+    pstRow = dao_json_new_obj();
+    dao_jset_str(pstRow, "task", pstT->pcId);
+    dao_jset_str(pstRow, "post", pstT->pcPost);
+    dao_jset_str(pstRow, "subtask", pstT->pcSubtask);
+    dao_jset_str(pstRow, "started", acStart);
+    dao_jset_str(pstRow, "what", pcWhat);
+    dao_jset_opt_str(pstRow, "waiting", pstT->pcWaiting);
+    (void)dao_json_arr_push(pstArr, pstRow);
+  }
+  return pstArr;
+}
+
+dao_json_st *dao_evolve_stop_items_json(dm_in const dao_call_ctx_st *pstC)
+{
+  dao_json_st *pstArr = dao_json_new_arr();
+  size_t uIdx = 0u;
+
+  for (uIdx = 0u; uIdx < pstC->pstState->uDraftsLen; uIdx++)
+  {
+    const dao_draft_st *pstD = &pstC->pstState->pstDrafts[uIdx];
+    dao_draft_status_st stSt;
+    dao_evolve_draft_status(pstC, pstD, &stSt);
+    if ((DAO_DST_AWAIT_USER == stSt.eKind) && (DM_TRUE == stSt.bStop))
+    {
+      dao_json_st *pstRow = dao_json_new_obj();
+      dao_jset_str(pstRow, "id", pstD->pcId);
+      dao_jset_opt_str(pstRow, "card", pstD->pcCard);
+      dao_jset_str(pstRow, "why", "await user approval (stop work)");
+      (void)dao_json_arr_push(pstArr, pstRow);
+    }
+  }
+  return pstArr;
+}
+
+/* ==========================================================================
+ * 汇报：变更 / 总账 / 漏填 / 不再过问 / 自动处理 + OVERWEIGHT 预警
+ * ========================================================================== */
+
+static dao_json_st *dao__overweight_tasks_json(dm_in const dao_state_st *pstState,
+                                               dm_in const char *pcEpisode)
+{
+  dao_json_st *pstArr = dao_json_new_arr();
+  size_t uIdx = 0u;
+
+  for (uIdx = 0u; uIdx < pstState->uTasksLen; uIdx++)
+  {
+    const dao_task_st *pstT = &pstState->pstTasks[uIdx];
+    dao_json_st *pstRow = NULL;
+    if (pstT->stUsage.u32CompactCount < 1u)
+    {
+      continue;
+    }
+    if ((NULL != pcEpisode) &&
+        ((NULL == pstT->pcEpisode) || (0 != strcmp(pstT->pcEpisode, pcEpisode))))
+    {
+      continue;
+    }
+    pstRow = dao_json_new_obj();
+    dao_jset_str(pstRow, "task", pstT->pcId);
+    dao_jset_str(pstRow, "post", pstT->pcPost);
+    dao_jset_str(pstRow, "subtask", pstT->pcSubtask);
+    dao_jset_int(pstRow, "compact_count", (int64)pstT->stUsage.u32CompactCount);
+    dao_jset_int(pstRow, "peak_context", (int64)pstT->stUsage.u64PeakContext);
+    dao_jset_str(pstRow, "warning", "OVERWEIGHT");
+    (void)dao_json_arr_push(pstArr, pstRow);
+  }
+  return pstArr;
+}
+
+static dao_json_st *dao__report_changes(dm_io dao_call_ctx_st *pstC, dm_in const char *pcEp)
+{
+  dao_json_st *pstOut = dao_json_new_obj();
+  dao_json_st *pstRows = dao_json_new_arr();
+  dao_json_st *pstVoided = dao_json_new_arr();
+  dao_json_st *pstLoud = NULL;
+  dao_json_st *pstQuiet = NULL;
+  dao_sb_st stMd;
+  size_t uIdx = 0u;
+
+  dao_sb_init(&stMd);
+  (void)dao_sb_append(&stMd,
+                      "| 时间 | 卡 | 改动 | 版本 | 改了什么 |\n| --- | --- | --- | --- | --- |\n");
+  for (uIdx = 0u; uIdx < pstC->pstState->uWritesLen; uIdx++)
+  {
+    const dao_written_st *pstW = &pstC->pstState->pstWrites[uIdx];
+    const dao_draft_st *pstD = dao_state_find_draft(pstC->pstState, pstW->pcDraft);
+    const char *pcWhat = (NULL != pstD) ? dao_kv_get(&pstD->stFields, "what") : "";
+    const char *pcDep = (NULL != pstD) ? dao_kv_get(&pstD->stFields, "episode") : NULL;
+    char acTime[32];
+    dao_json_st *pstRow = NULL;
+    if ((NULL != pcEp) && ((NULL == pcDep) || (0 != strcmp(pcDep, pcEp))))
+    {
+      continue;
+    }
+    dao_plat_format_local_time(pstW->i64At, acTime, sizeof(acTime));
+    pstRow = dao_json_new_obj();
+    dao_jset_str(pstRow, "time", acTime);
+    dao_jset_str(pstRow, "card", pstW->pcCard);
+    dao_jset_str(pstRow, "change", pstW->pcChange);
+    dao_jset_int(pstRow, "from", (int64)pstW->u32FromVer);
+    dao_jset_int(pstRow, "to", (int64)pstW->u32ToVer);
+    dao_jset_str(pstRow, "what", (NULL != pcWhat) ? pcWhat : "");
+    dao_jset_opt_str(pstRow, "commit", pstW->pcCommit);
+    (void)dao_json_arr_push(pstRows, pstRow);
+    (void)dao_sb_appendf(&stMd, "| %s | %s | %s | v%u->v%u | %s |\n", acTime, pstW->pcCard,
+                         pstW->pcChange, (unsigned)pstW->u32FromVer, (unsigned)pstW->u32ToVer,
+                         (NULL != pcWhat) ? pcWhat : "");
+  }
+  for (uIdx = 0u; uIdx < pstC->pstState->uDraftsLen; uIdx++)
+  {
+    const dao_draft_st *pstD = &pstC->pstState->pstDrafts[uIdx];
+    const char *pcDep = dao_kv_get(&pstD->stFields, "episode");
+    char acTime[32];
+    dao_json_st *pstRow = NULL;
+    if ((NULL == pstD->pcVoided) || (NULL == pstD->pcVoidedWas) ||
+        (0 != strcmp(pstD->pcVoidedWas, "\xe7\xad\x89\xe7\x94\xa8\xe6\x88\xb7\xe6\x89\xb9")) ||
+        (DM_FALSE == pstD->bHasVoidedBy) || (DAO_ROLE_DIRECTOR != pstD->stVoidedBy.eRole))
+    {
+      continue;
+    }
+    if ((NULL != pcEp) && ((NULL == pcDep) || (0 != strcmp(pcDep, pcEp))))
+    {
+      continue;
+    }
+    dao_plat_format_local_time((DM_TRUE == pstD->bHasVoidedAt) ? pstD->i64VoidedAt : pstD->i64At,
+                               acTime, sizeof(acTime));
+    pstRow = dao_json_new_obj();
+    dao_jset_str(pstRow, "draft", pstD->pcId);
+    dao_jset_opt_str(pstRow, "card", pstD->pcCard);
+    dao_jset_str(pstRow, "kind", pstD->pcKind);
+    dao_jset_str(pstRow, "reason", pstD->pcVoided);
+    dao_jset_opt_str(pstRow, "by", pstD->stVoidedBy.pcName);
+    dao_jset_str(pstRow, "time", acTime);
+    (void)dao_json_arr_push(pstVoided, pstRow);
+  }
+  if (pstVoided->u.stArr.uLen > 0u)
+  {
+    (void)dao_sb_append(&stMd, "\n### \xe4\xbd\x9c\xe5\xba\x9f\xef\xbc\x88\xe7\xad\x89\xe4\xbd\xa0"
+                               "\xe6\x89\xb9\xe7\x9a\x84\xef\xbc\x89\n");
+    for (uIdx = 0u; uIdx < pstVoided->u.stArr.uLen; uIdx++)
+    {
+      const dao_json_st *pstV = pstVoided->u.stArr.ppstItems[uIdx];
+      (void)dao_sb_appendf(&stMd, "- %s (%s) by %s: %s\n", dao_st_jstr(pstV, "draft"),
+                           (NULL != dao_st_jstr(pstV, "card")) ? dao_st_jstr(pstV, "card") : "-",
+                           (NULL != dao_st_jstr(pstV, "by")) ? dao_st_jstr(pstV, "by") : "director",
+                           dao_st_jstr(pstV, "reason"));
+    }
+  }
+  dao_evolve_triggers_split(pstC, &pstLoud, &pstQuiet);
+  dao_json_free(pstLoud);
+  dao_jset_str(pstOut, "title", "dao \xe5\x8f\x98\xe6\x9b\xb4\xe6\xb1\x87\xe6\x8a\xa5");
+  (void)dao_json_obj_set(pstOut, "rows", pstRows);
+  (void)dao_json_obj_set(pstOut, "voided_await_user", pstVoided);
+  (void)dao_json_obj_set(pstOut, "quiet_triggers", pstQuiet);
+  (void)dao_json_obj_set(pstOut, "overweight", dao__overweight_tasks_json(pstC->pstState, pcEp));
+  {
+    dao_problem_list_st stProbs;
+    dao_sv_st stTopIds;
+    size_t uOpenProbs = 0u;
+    size_t uP = 0u;
+    dao_prob_compute(pstC->pstLib, pstC->pstState, pstC->pstCfg, &stProbs);
+    dao_sv_init(&stTopIds);
+    for (uP = 0u; uP < stProbs.uLen; uP++)
+    {
+      if ((NULL != stProbs.pstItems[uP].pcStatus) &&
+          (0 != strcmp(stProbs.pstItems[uP].pcStatus, "\xe5\xb7\xb2\xe8\xa7\xa3\xe5\x86\xb3")))
+      {
+        uOpenProbs++;
+        if (stTopIds.uLen < 5u)
+        {
+          (void)dao_sv_push(&stTopIds, stProbs.pstItems[uP].pcId);
+        }
+      }
+    }
+    dao_jset_int(pstOut, "open_problems_count", (int64)uOpenProbs);
+    dao_jset_sv(pstOut, "open_problems_top", &stTopIds);
+    dao_sv_free(&stTopIds);
+    dao_prob_list_free(&stProbs);
+  }
+  dao_jset_str(pstOut, "markdown", stMd.pcData);
+  dao_sb_free(&stMd);
+  return pstOut;
+}
+
+static void dao__ledger_overturn_stats(dm_in const dao_state_st *pstSt, dm_in const char *pcEp,
+                                       dm_out size_t *puJudged, dm_out size_t *puOverturned)
+{
+  size_t uIdx = 0u;
+
+  *puJudged = 0u;
+  *puOverturned = 0u;
+  for (uIdx = 0u; uIdx < pstSt->uJudgsLen; uIdx++)
+  {
+    const dao_judgment_st *pstJ = &pstSt->pstJudgs[uIdx];
+    const dao_task_st *pstT =
+        (NULL != pstJ->pcTask) ? dao_state_find_task(pstSt, pstJ->pcTask) : NULL;
+    const char *pcJep = (NULL != pstT) ? pstT->pcEpisode : dao_st_jstr(pstJ->pstSubject, "episode");
+    bool_t bNonUserPrev = DM_FALSE;
+    size_t uR = 0u;
+    if ((0u == pstJ->uResLen) || ((NULL != pcJep) && (0 != strcmp(pcJep, pcEp))) ||
+        ((NULL != pstJ->pcTask) && (NULL == pstT)))
+    {
+      continue;
+    }
+    (*puJudged)++;
+    if ((pstJ->uResLen < 2u) || (DM_FALSE == pstJ->pstResList[pstJ->uResLen - 1u].bHasActor) ||
+        (DAO_ROLE_USER != pstJ->pstResList[pstJ->uResLen - 1u].stActor.eRole))
+    {
+      continue;
+    }
+    for (uR = 0u; uR + 1u < pstJ->uResLen; uR++)
+    {
+      if ((DM_FALSE == pstJ->pstResList[uR].bHasActor) ||
+          (DAO_ROLE_USER != pstJ->pstResList[uR].stActor.eRole))
+      {
+        bNonUserPrev = DM_TRUE;
+        break;
+      }
+    }
+    if (DM_TRUE == bNonUserPrev)
+    {
+      (*puOverturned)++;
+    }
+  }
+  return;
+}
+
+static dao_json_st *dao__report_ledger(dm_io dao_call_ctx_st *pstC, dm_in const char *pcEp)
+{
+  dao_json_st *pstOut = dao_json_new_obj();
+  dao_json_st *pstData = dao_json_new_obj();
+  dao_json_st *pstOver = dao__overweight_tasks_json(pstC->pstState, pcEp);
+  size_t uTasks = 0u;
+  size_t uFin = 0u;
+  size_t uAband = 0u;
+  size_t uBacks = 0u;
+  size_t uRet = 0u;
+  size_t uAuto = 0u;
+  size_t uJudged = 0u;
+  size_t uOverturned = 0u;
+  double dOverturnRate = 0.0;
+  size_t uIdx = 0u;
+  dao_sb_st stConc;
+
+  for (uIdx = 0u; uIdx < pstC->pstState->uTasksLen; uIdx++)
+  {
+    const dao_task_st *pstT = &pstC->pstState->pstTasks[uIdx];
+    if ((NULL == pstT->pcEpisode) || (0 != strcmp(pstT->pcEpisode, pcEp)))
+    {
+      continue;
+    }
+    uTasks++;
+    if (DM_TRUE == pstT->bHasFinish)
+    {
+      uFin++;
+    }
+    if (NULL != pstT->pcAbandoned)
+    {
+      uAband++;
+    }
+    uBacks += pstT->uVoidedLen;
+  }
+  for (uIdx = 0u; uIdx < pstC->pstState->uReviewsLen; uIdx++)
+  {
+    const dao_review_st *pstR = &pstC->pstState->pstReviews[uIdx];
+    const dao_task_st *pstT = dao_state_find_task(pstC->pstState, pstR->pcTask);
+    if ((NULL != pstT) && (NULL != pstT->pcEpisode) && (0 == strcmp(pstT->pcEpisode, pcEp)) &&
+        (DM_FALSE == pstR->bPass))
+    {
+      uRet++;
+    }
+  }
+  for (uIdx = 0u; uIdx < pstC->pstState->uSettledLen; uIdx++)
+  {
+    size_t uK = 0u;
+    for (uK = 0u; uK < pstC->pstState->pstSettled[uIdx].uAppliedLen; uK++)
+    {
+      const char *pcAep = pstC->pstState->pstSettled[uIdx].pstApplied[uK].pcEpisode;
+      if ((NULL != pcAep) && (0 == strcmp(pcAep, pcEp)))
+      {
+        uAuto++;
+      }
+    }
+  }
+  dao__ledger_overturn_stats(pstC->pstState, pcEp, &uJudged, &uOverturned);
+  dOverturnRate = (uJudged > 0u) ? ((double)uOverturned / (double)uJudged) : 0.0;
+  dao_sb_init(&stConc);
+  (void)dao_sb_appendf(&stConc,
+                       "%s: tasks=%zu (finished=%zu, abandoned=%zu), returned=%zu, "
+                       "overweight=%zu, user_overturn=%zu/%zu (%.1f%%)",
+                       pcEp, uTasks, uFin, uAband, uRet, pstOver->u.stArr.uLen, uOverturned,
+                       uJudged, dOverturnRate * 100.0);
+  dao_jset_str(pstOut, "title", "\xe6\xaf\x8f\xe6\x9c\x9f\xe6\x80\xbb\xe8\xb4\xa6");
+  dao_jset_str(pstOut, "conclusion", stConc.pcData);
+  dao_jset_int(pstData, "tasks", (int64)uTasks);
+  dao_jset_int(pstData, "finished", (int64)uFin);
+  dao_jset_int(pstData, "abandoned", (int64)uAband);
+  dao_jset_int(pstData, "returned", (int64)uRet);
+  dao_jset_int(pstData, "backs", (int64)uBacks);
+  dao_jset_int(pstData, "auto_handled", (int64)uAuto);
+  dao_jset_int(pstData, "overweight_count", (int64)pstOver->u.stArr.uLen);
+  dao_jset_int(pstData, "judged_total", (int64)uJudged);
+  dao_jset_int(pstData, "user_overturned", (int64)uOverturned);
+  dao_jset_num(pstData, "user_overturn_rate", dOverturnRate);
+  {
+    dao_problem_list_st stProbs;
+    size_t uOpenProbs = 0u;
+    size_t uP = 0u;
+    dao_prob_compute(pstC->pstLib, pstC->pstState, pstC->pstCfg, &stProbs);
+    for (uP = 0u; uP < stProbs.uLen; uP++)
+    {
+      if ((NULL != stProbs.pstItems[uP].pcStatus) &&
+          (0 != strcmp(stProbs.pstItems[uP].pcStatus, "\xe5\xb7\xb2\xe8\xa7\xa3\xe5\x86\xb3")))
+      {
+        uOpenProbs++;
+      }
+    }
+    dao_jset_int(pstData, "open_problems_count", (int64)uOpenProbs);
+    dao_jset_int(pstOut, "open_problems_count", (int64)uOpenProbs);
+    dao_prob_list_free(&stProbs);
+  }
+  (void)dao_json_obj_set(pstOut, "data", pstData);
+  (void)dao_json_obj_set(pstOut, "overweight", pstOver);
+  dao_jset_str(pstOut, "markdown", stConc.pcData);
+  dao_sb_free(&stConc);
+  return pstOut;
+}
+
+static dao_err_code_et dao__eng_report_extra(dm_io dao_call_ctx_st *pstC, dm_in const char *pcKind,
+                                             dm_out dao_json_st **ppstOut,
+                                             dm_out dao_error_st *pstErr);
+
+dao_err_code_et dao_eng_report(dm_io dao_call_ctx_st *pstC, dm_in const dao_json_st *pstArgs,
+                               dm_out dao_json_st **ppstOut, dm_out dao_error_st *pstErr)
+{
+  const char *pcKind = NULL;
+  const char *pcEp = dao_arg_opt_str(pstArgs, "episode");
+  dao_err_code_et eRc = dao_arg_req_str(pstArgs, "kind", "report kind", &pcKind, pstErr);
+
+  if (DAO_ERR_OK != eRc)
+  {
+    return eRc;
+  }
+  if (0 == strcmp(pcKind, "\xe5\x8f\x98\xe6\x9b\xb4"))
+  {
+    *ppstOut = dao__report_changes(pstC, pcEp);
+    return DAO_ERR_OK;
+  }
+  if (0 == strcmp(pcKind, "\xe6\x80\xbb\xe8\xb4\xa6"))
+  {
+    if (NULL == pcEp)
+    {
+      return dao_err_set(pstErr, DAO_ERR_ARGS, "ledger report requires episode");
+    }
+    *ppstOut = dao__report_ledger(pstC, pcEp);
+    return DAO_ERR_OK;
+  }
+  if (0 == strcmp(pcKind, "\xe6\xbc\x8f\xe5\xa1\xab"))
+  {
+    dao_json_st *pstOut = dao_json_new_obj();
+    dao_jset_str(pstOut, "title", "\xe6\xbc\x8f\xe5\xa1\xab\xe6\xb8\x85\xe5\x8d\x95");
+    (void)dao_json_obj_set(pstOut, "rows", dao_evolve_missing_json(pstC));
+    (void)dao_json_obj_set(pstOut, "overweight", dao__overweight_tasks_json(pstC->pstState, pcEp));
+    *ppstOut = pstOut;
+    return DAO_ERR_OK;
+  }
+  if (0 == strcmp(pcKind, "\xe4\xb8\x8d\xe5\x86\x8d\xe8\xbf\x87\xe9\x97\xae"))
+  {
+    dao_json_st *pstOut = dao_json_new_obj();
+    dao_json_st *pstRows = dao_json_new_arr();
+    size_t uIdx = 0u;
+    for (uIdx = 0u; uIdx < pstC->pstState->uSettledLen; uIdx++)
+    {
+      const dao_settled_st *pstS = &pstC->pstState->pstSettled[uIdx];
+      dao_json_st *pstRow = NULL;
+      if (NULL != pstS->pcRevoked)
+      {
+        continue;
+      }
+      pstRow = dao_json_new_obj();
+      dao_jset_str(pstRow, "id", pstS->pcId);
+      dao_jset_str(pstRow, "content", pstS->pcContent);
+      dao_jset_str(pstRow, "quote", pstS->pcQuote);
+      dao_jset_str(pstRow, "scope", pstS->pcScope);
+      dao_jset_str(pstRow, "scope_value", pstS->pcScopeValue);
+      dao_jset_int(pstRow, "applied", (int64)pstS->uAppliedLen);
+      (void)dao_json_arr_push(pstRows, pstRow);
+    }
+    dao_jset_str(pstOut, "title",
+                 "\xe4\xb8\x8d\xe5\x86\x8d\xe8\xbf\x87\xe9\x97\xae\xe6\xb8\x85\xe5\x8d\x95");
+    (void)dao_json_obj_set(pstOut, "rows", pstRows);
+    *ppstOut = pstOut;
+    return DAO_ERR_OK;
+  }
+  if (0 == strcmp(pcKind, "\xe8\x87\xaa\xe5\x8a\xa8\xe5\xa4\x84\xe7\x90\x86"))
+  {
+    dao_json_st *pstOut = dao_json_new_obj();
+    dao_json_st *pstRows = dao_json_new_arr();
+    size_t uIdx = 0u;
+    if (NULL == pcEp)
+    {
+      dao_json_free(pstOut);
+      dao_json_free(pstRows);
+      return dao_err_set(pstErr, DAO_ERR_ARGS, "auto-handled report requires episode");
+    }
+    for (uIdx = 0u; uIdx < pstC->pstState->uSettledLen; uIdx++)
+    {
+      const dao_settled_st *pstS = &pstC->pstState->pstSettled[uIdx];
+      size_t uK = 0u;
+      for (uK = 0u; uK < pstS->uAppliedLen; uK++)
+      {
+        const dao_settled_apply_st *pstA = &pstS->pstApplied[uK];
+        dao_json_st *pstRow = NULL;
+        if ((NULL == pstA->pcEpisode) || (0 != strcmp(pstA->pcEpisode, pcEp)))
+        {
+          continue;
+        }
+        pstRow = dao_json_new_obj();
+        dao_jset_str(pstRow, "settled", pstS->pcId);
+        dao_jset_str(pstRow, "what", pstA->pcWhat);
+        dao_jset_opt_str(pstRow, "by", pstA->pcBy);
+        (void)dao_json_arr_push(pstRows, pstRow);
+      }
+    }
+    dao_jset_str(pstOut, "title",
+                 "\xe6\x9c\xac\xe6\x9c\x9f\xe8\x87\xaa\xe5\x8a\xa8\xe5\xa4\x84\xe7\x90\x86\xe8\xae"
+                 "\xb0\xe5\xbd\x95");
+    (void)dao_json_obj_set(pstOut, "rows", pstRows);
+    *ppstOut = pstOut;
+    return DAO_ERR_OK;
+  }
+  return dao__eng_report_extra(pstC, pcKind, ppstOut, pstErr);
+}
+
+/* ==========================================================================
+ * 汇出大表（MD 与零外链离线 HTML）+ --out 防误覆非 dao 汇出文件校验
+ * ========================================================================== */
+
+static int dao__rep_collect_flows_cb(dm_in const char *pcName, dm_in int iType, dm_io void *pvUser)
+{
+  if ((DAO_DIRENT_DIR == iType) && ('.' != pcName[0]))
+  {
+    (void)dao_sv_push((dao_sv_st *)pvUser, pcName);
+  }
+  return 0;
+}
+
+typedef struct dao__ti_stat
+{
+  const dao_card_st *pstCard;
+  uint32 u32Hits;
+  uint32 u32Problems;
+  dao_sv_st stFlows;
+} dao__ti_stat_st;
+
+static void dao__ti_tally_dir(dm_in const char *pcRecDir, dm_in const char *pcFlowName,
+                              dm_io dao__ti_stat_st *pstStats, dm_in size_t uStatLen)
+{
+  dao_record_store_st stStore;
+  dao_event_list_st stEvs;
+  dao_load_report_st stRep;
+  dao_state_st stState;
+  dao_error_st stIgn;
+  size_t uT = 0u;
+  size_t uR = 0u;
+
+  if (DM_FALSE == dao_plat_path_is_dir(pcRecDir))
+  {
+    return;
+  }
+  dao_err_clear(&stIgn);
+  if (DAO_ERR_OK != dao_records_store_init(pcRecDir, "local", &stStore))
+  {
+    return;
+  }
+  if (DAO_ERR_OK != dao_records_load(&stStore, &stEvs, &stRep, &stIgn))
+  {
+    dao_records_store_free(&stStore);
+    return;
+  }
+  memset(&stState, 0, sizeof(stState));
+  if (DAO_ERR_OK == dao_state_fold(&stEvs, &stState))
+  {
+    for (uT = 0u; uT < stState.uTasksLen; uT++)
+    {
+      dao_sv_st stChosen;
+      size_t uC = 0u;
+      dao_sv_init(&stChosen);
+      (void)dao_state_task_chosen_cards(&stState.pstTasks[uT], &stChosen);
+      for (uC = 0u; uC < stChosen.uLen; uC++)
+      {
+        size_t uS = 0u;
+        for (uS = 0u; uS < uStatLen; uS++)
+        {
+          if (0 == strcmp(pstStats[uS].pstCard->pcId, stChosen.ppcItems[uC]))
+          {
+            pstStats[uS].u32Hits++;
+            if (DM_FALSE == dao_sv_contains(&pstStats[uS].stFlows, pcFlowName))
+            {
+              (void)dao_sv_push(&pstStats[uS].stFlows, pcFlowName);
+            }
+            break;
+          }
+        }
+      }
+      dao_sv_free(&stChosen);
+    }
+    for (uR = 0u; uR < stState.uReviewsLen; uR++)
+    {
+      const dao_review_st *pstRev = &stState.pstReviews[uR];
+      if ((DM_FALSE == pstRev->bPass) && (DM_TRUE == pstRev->bHasProblem) &&
+          (NULL != pstRev->stProblem.pcCard))
+      {
+        size_t uS = 0u;
+        for (uS = 0u; uS < uStatLen; uS++)
+        {
+          if (0 == strcmp(pstStats[uS].pstCard->pcId, pstRev->stProblem.pcCard))
+          {
+            pstStats[uS].u32Problems++;
+            break;
+          }
+        }
+      }
+    }
+    dao_state_free(&stState);
+  }
+  dao_event_list_free(&stEvs);
+  dao_load_report_free(&stRep);
+  dao_records_store_free(&stStore);
+  return;
+}
+
+static dao_json_st *dao__report_ti_rollup(dm_io dao_call_ctx_st *pstC)
+{
+  dao_json_st *pstOut = dao_json_new_obj();
+  dao_json_st *pstRows = dao_json_new_arr();
+  dao__ti_stat_st *pstStats = NULL;
+  size_t uStatLen = 0u;
+  dao_sv_st stFlows;
+  dao_sb_st stDir;
+  size_t uIdx = 0u;
+
+  pstStats = (dao__ti_stat_st *)dao_mem_calloc(pstC->pstLib->uLen + 1u, sizeof(dao__ti_stat_st),
+                                               DAO_MEM_TAG_SERVICE);
+  if (NULL != pstStats)
+  {
+    for (uIdx = 0u; uIdx < pstC->pstLib->uLen; uIdx++)
+    {
+      if (DAO_DOMAIN_TI == pstC->pstLib->pstCards[uIdx].u8Domain)
+      {
+        pstStats[uStatLen].pstCard = &pstC->pstLib->pstCards[uIdx];
+        dao_sv_init(&pstStats[uStatLen].stFlows);
+        uStatLen++;
+      }
+    }
+  }
+  dao_sb_init(&stDir);
+  dao_sv_init(&stFlows);
+  (void)dao_sb_appendf(&stDir, "%s/ti/data/records", pstC->pcRoot);
+  dao__ti_tally_dir(stDir.pcData, "ti", pstStats, uStatLen);
+  dao_sb_clear(&stDir);
+  (void)dao_sb_appendf(&stDir, "%s/yong", pstC->pcRoot);
+  if (DM_TRUE == dao_plat_path_is_dir(stDir.pcData))
+  {
+    (void)dao_plat_scandir(stDir.pcData, dao__rep_collect_flows_cb, &stFlows);
+    dao_sv_sort(&stFlows);
+    for (uIdx = 0u; uIdx < stFlows.uLen; uIdx++)
+    {
+      dao_sb_clear(&stDir);
+      (void)dao_sb_appendf(&stDir, "%s/yong/%s/data/records", pstC->pcRoot,
+                           stFlows.ppcItems[uIdx]);
+      dao__ti_tally_dir(stDir.pcData, stFlows.ppcItems[uIdx], pstStats, uStatLen);
+    }
+  }
+  for (uIdx = 0u; uIdx < uStatLen; uIdx++)
+  {
+    const dao_card_score_st *pstSc =
+        dao_scores_find(dao_cctx_scores(pstC), pstStats[uIdx].pstCard->pcId);
+    dao_json_st *pstRow = dao_json_new_obj();
+    dao_jset_str(pstRow, "id", pstStats[uIdx].pstCard->pcId);
+    dao_jset_str(pstRow, "layer", dao_layer_zh(pstStats[uIdx].pstCard->eLayer));
+    dao_jset_str(pstRow, "title", pstStats[uIdx].pstCard->pcTitle);
+    dao_jset_int(pstRow, "cross_flow_hits", (int64)pstStats[uIdx].u32Hits);
+    dao_jset_int(pstRow, "cross_flow_problems", (int64)pstStats[uIdx].u32Problems);
+    dao_jset_sv(pstRow, "flows_seen", &pstStats[uIdx].stFlows);
+    if (NULL != pstSc)
+    {
+      dao_jset_num(pstRow, "score", pstSc->dScore);
+      dao_jset_str(pstRow, "state", dao_card_grade_zh(pstSc->eState));
+    }
+    (void)dao_json_arr_push(pstRows, pstRow);
+    dao_sv_free(&pstStats[uIdx].stFlows);
+  }
+  dao_mem_free(pstStats);
+  dao_sv_free(&stFlows);
+  dao_sb_free(&stDir);
+  dao_jset_str(pstOut, "title",
+               "dao \xe4\xbd\x93\xe5\x8d\xa1\xe8\xb7\xa8\xe6\xb5\x81\xe7\xbb\x9f\xe8\xae\xa1");
+  dao_jset_int(pstOut, "ti_cards_count", (int64)uStatLen);
+  (void)dao_json_obj_set(pstOut, "rows", pstRows);
+  return pstOut;
+}
+
+static dao_err_code_et dao__eng_report_extra(dm_io dao_call_ctx_st *pstC, dm_in const char *pcKind,
+                                             dm_out dao_json_st **ppstOut,
+                                             dm_out dao_error_st *pstErr)
+{
+  if ((0 == strcmp(pcKind, "\xe4\xbd\x93\xe5\x8d\xa1\xe7\xbb\x9f\xe8\xae\xa1")) ||
+      (0 == dao_strcasecmp(pcKind, "ti_cards")))
+  {
+    *ppstOut = dao__report_ti_rollup(pstC);
+    return DAO_ERR_OK;
+  }
+  return dao_err_set(pstErr, DAO_ERR_ARGS, "unknown report kind: %s", pcKind);
+}
+
+static bool_t dao__path_has_seg(dm_in const char *pcNorm, dm_in const char *pcSeg)
+{
+  size_t uSLen = strlen(pcSeg);
+  const char *pcCur = pcNorm;
+
+  while ('\0' != *pcCur)
+  {
+    const char *pcSl = strchr(pcCur, '/');
+    size_t uPart = (NULL != pcSl) ? (size_t)(pcSl - pcCur) : strlen(pcCur);
+    if ((uPart == uSLen) && (0 == strncmp(pcCur, pcSeg, uSLen)))
+    {
+      return DM_TRUE;
+    }
+    if (NULL == pcSl)
+    {
+      break;
+    }
+    pcCur = pcSl + 1;
+  }
+  return DM_FALSE;
+}
+
+static void dao__canon_path(dm_in const char *pcPath, dm_out dao_sb_st *pstOut)
+{
+  dao_sb_st stAbs;
+  size_t uEnd = 0u;
+
+  dao_sb_init(pstOut);
+  if ((NULL == pcPath) || ('\0' == pcPath[0]))
+  {
+    return;
+  }
+  dao_sb_init(&stAbs);
+  if (('/' == pcPath[0]) || ('\\' == pcPath[0]) || (('\0' != pcPath[1]) && (':' == pcPath[1])))
+  {
+    (void)dao_sb_append(&stAbs, pcPath);
+  }
+  else
+  {
+    dao_sb_st stCwd;
+    dao_sb_init(&stCwd);
+    if (DAO_ERR_OK == dao_plat_path_getcwd(&stCwd))
+    {
+      (void)dao_plat_path_join(&stAbs, stCwd.pcData, pcPath);
+    }
+    else
+    {
+      (void)dao_sb_append(&stAbs, pcPath);
+    }
+    dao_sb_free(&stCwd);
+  }
+  dao_path_norm_slashes(stAbs.pcData);
+  while ((stAbs.uLen > 1u) && ('/' == stAbs.pcData[stAbs.uLen - 1u]))
+  {
+    stAbs.pcData[--stAbs.uLen] = '\0';
+  }
+  if ((DM_TRUE == dao_plat_path_exists(stAbs.pcData)) &&
+      (DAO_ERR_OK == dao_plat_path_realpath(stAbs.pcData, pstOut)) && (pstOut->uLen > 0u))
+  {
+    dao_path_norm_slashes(pstOut->pcData);
+    dao_sb_free(&stAbs);
+    return;
+  }
+  uEnd = stAbs.uLen;
+  while (uEnd > 1u)
+  {
+    dao_sb_st stPrefix;
+    dao_sb_st stReal;
+    size_t uSlash = uEnd - 1u;
+
+    while ((uSlash > 0u) && ('/' != stAbs.pcData[uSlash]))
+    {
+      uSlash--;
+    }
+    if ((0u == uSlash) && ('/' != stAbs.pcData[0]))
+    {
+      break;
+    }
+    dao_sb_init(&stPrefix);
+    (void)dao_sb_append_n(&stPrefix, stAbs.pcData, (0u == uSlash) ? 1u : uSlash);
+    dao_sb_init(&stReal);
+    if ((DM_TRUE == dao_plat_path_exists(stPrefix.pcData)) &&
+        (DAO_ERR_OK == dao_plat_path_realpath(stPrefix.pcData, &stReal)) && (stReal.uLen > 0u))
+    {
+      dao_path_norm_slashes(stReal.pcData);
+      while ((stReal.uLen > 1u) && ('/' == stReal.pcData[stReal.uLen - 1u]))
+      {
+        stReal.pcData[--stReal.uLen] = '\0';
+      }
+      (void)dao_sb_append(pstOut, stReal.pcData);
+      (void)dao_sb_append(pstOut, stAbs.pcData + uSlash);
+      dao_sb_free(&stReal);
+      dao_sb_free(&stPrefix);
+      dao_sb_free(&stAbs);
+      return;
+    }
+    dao_sb_free(&stReal);
+    dao_sb_free(&stPrefix);
+    uEnd = uSlash;
+  }
+  (void)dao_sb_append(pstOut, stAbs.pcData);
+  dao_sb_free(&stAbs);
+  return;
+}
+
+dao_err_code_et dao_export_check_out_path(dm_in const char *pcRoot, dm_in const char *pcOutPath,
+                                          dm_out dao_error_st *pstErr)
+{
+  static const char *const apcBlock[5] = {"src", "ti", "yong", "data", ".dao"};
+  char *pcRaw = NULL;
+  size_t uLen = 0u;
+  dao_sb_st stNorm;
+  dao_sb_st stRealOut;
+  const char *pcDot = NULL;
+
+  if ((NULL == pcOutPath) || ('\0' == pcOutPath[0]))
+  {
+    return dao_err_set(pstErr, DAO_ERR_ARGS, "missing export out path");
+  }
+  dao_sb_init(&stNorm);
+  (void)dao_sb_append(&stNorm, pcOutPath);
+  dao_path_norm_slashes(stNorm.pcData);
+  if (DM_TRUE == dao__path_has_seg(stNorm.pcData, ".."))
+  {
+    dao_sb_free(&stNorm);
+    return dao_err_set(pstErr, DAO_ERR_GATE, "export --out path cannot contain '..': %s",
+                       pcOutPath);
+  }
+  pcDot = strrchr(stNorm.pcData, '.');
+  if ((NULL == pcDot) ||
+      ((0 != dao_strcasecmp(pcDot, ".md")) && (0 != dao_strcasecmp(pcDot, ".html"))))
+  {
+    dao_sb_free(&stNorm);
+    return dao_err_set(pstErr, DAO_ERR_ARGS, "export --out must end with .md or .html: %s",
+                       pcOutPath);
+  }
+  dao_sb_free(&stNorm);
+  dao__canon_path(pcOutPath, &stRealOut);
+  if ((NULL != pcRoot) && ('\0' != pcRoot[0]))
+  {
+    dao_sb_st stRealRoot;
+    size_t uIdx = 0u;
+
+    dao__canon_path(pcRoot, &stRealRoot);
+    for (uIdx = 0u; uIdx < 5u; uIdx++)
+    {
+      dao_sb_st stBlk;
+      dao_sb_init(&stBlk);
+      (void)dao_plat_path_join(&stBlk, stRealRoot.pcData, apcBlock[uIdx]);
+      dao_path_norm_slashes(stBlk.pcData);
+      if (DM_TRUE == dao_path_inside_dir(stBlk.pcData, stRealOut.pcData))
+      {
+        dao_sb_free(&stBlk);
+        dao_sb_free(&stRealRoot);
+        dao_sb_free(&stRealOut);
+        return dao_err_set(pstErr, DAO_ERR_GATE, "export --out cannot write inside '%s/': %s",
+                           apcBlock[uIdx], pcOutPath);
+      }
+      dao_sb_free(&stBlk);
+    }
+    dao_sb_free(&stRealRoot);
+  }
+  if (DM_FALSE == dao_plat_path_exists(stRealOut.pcData))
+  {
+    dao_sb_free(&stRealOut);
+    return DAO_ERR_OK;
+  }
+  if (DM_TRUE == dao_plat_path_is_dir(stRealOut.pcData))
+  {
+    dao_sb_free(&stRealOut);
+    return dao_err_set(pstErr, DAO_ERR_GATE, "export --out target is a directory: %s", pcOutPath);
+  }
+  if (DM_OK != dm_fs_read_file(stRealOut.pcData, 0u, &pcRaw, &uLen))
+  {
+    dao_sb_free(&stRealOut);
+    return dao_err_set(pstErr, DAO_ERR_IO, "cannot inspect existing file: %s", pcOutPath);
+  }
+  dao_sb_free(&stRealOut);
+  if (NULL == strstr(pcRaw, DAO__EXPORT_MARKER))
+  {
+    dm_free(pcRaw);
+    return dao_err_set(pstErr, DAO_ERR_GATE, "refusing to overwrite non-dao export file: %s",
+                       pcOutPath);
+  }
+  dm_free(pcRaw);
+  return DAO_ERR_OK;
+}
+
+static void dao__html_esc_append(dm_io dao_sb_st *pstSb, dm_in const char *pcStr)
+{
+  size_t uIdx = 0u;
+
+  if (NULL == pcStr)
+  {
+    return;
+  }
+  for (uIdx = 0u; '\0' != pcStr[uIdx]; uIdx++)
+  {
+    char cCh = pcStr[uIdx];
+    if ('&' == cCh)
+    {
+      (void)dao_sb_append(pstSb, "&amp;");
+    }
+    else if ('<' == cCh)
+    {
+      (void)dao_sb_append(pstSb, "&lt;");
+    }
+    else if ('>' == cCh)
+    {
+      (void)dao_sb_append(pstSb, "&gt;");
+    }
+    else if ('"' == cCh)
+    {
+      (void)dao_sb_append(pstSb, "&quot;");
+    }
+    else if ('\'' == cCh)
+    {
+      (void)dao_sb_append(pstSb, "&#39;");
+    }
+    else
+    {
+      (void)dao_sb_append_ch(pstSb, cCh);
+    }
+  }
+  return;
+}
+
+static void dao__md_cell_append(dm_io dao_sb_st *pstSb, dm_in const char *pcStr)
+{
+  size_t uIdx = 0u;
+
+  if ((NULL == pcStr) || ('\0' == pcStr[0]))
+  {
+    (void)dao_sb_append_ch(pstSb, '-');
+    return;
+  }
+  for (uIdx = 0u; '\0' != pcStr[uIdx]; uIdx++)
+  {
+    char cCh = pcStr[uIdx];
+    if ('|' == cCh)
+    {
+      (void)dao_sb_append(pstSb, "\\|");
+    }
+    else if (('\n' == cCh) || ('\r' == cCh))
+    {
+      (void)dao_sb_append_ch(pstSb, ' ');
+    }
+    else
+    {
+      (void)dao_sb_append_ch(pstSb, cCh);
+    }
+  }
+  return;
+}
+
+static void dao__export_append_refs(dm_in const dao_file_ref_st *pstRefs, dm_in size_t uLen,
+                                    dm_io dao_sb_st *pstCol)
+{
+  size_t uK = 0u;
+
+  for (uK = 0u; uK < uLen; uK++)
+  {
+    if (pstCol->uLen > 0u)
+    {
+      (void)dao_sb_append(pstCol, "; ");
+    }
+    (void)dao_sb_append(pstCol, (NULL != pstRefs[uK].pcPath) ? pstRefs[uK].pcPath : "");
+    if ((NULL != pstRefs[uK].pcSha) && ('\0' != pstRefs[uK].pcSha[0]))
+    {
+      (void)dao_sb_appendf(pstCol, "(%.12s)", pstRefs[uK].pcSha);
+    }
+  }
+  return;
+}
+
+static void dao__export_build_cols(dm_in const dao_call_ctx_st *pstC, dm_in const dao_task_st *pstT,
+                                   dm_in const dao_attr_list_st *pstAtts,
+                                   dm_out dao_sb_st astCols[6])
+{
+  size_t uK = 0u;
+
+  /* 0: 选卡理由与预期摘要 */
+  for (uK = 0u; uK < pstT->uStepsLen; uK++)
+  {
+    const dao_step_st *pstS = &pstT->pstSteps[uK];
+    if ((DAO_STEP_SELECTED != pstS->eHow) || (NULL != pstS->pcAutoBy))
+    {
+      continue;
+    }
+    if (astCols[0].uLen > 0u)
+    {
+      (void)dao_sb_append(&astCols[0], "; ");
+    }
+    (void)dao_sb_appendf(&astCols[0], "%s:%s", (NULL != pstS->pcCard) ? pstS->pcCard : "",
+                         (NULL != pstS->pcReason) ? pstS->pcReason : "");
+    if ((NULL != pstS->pcExpected) && ('\0' != pstS->pcExpected[0]))
+    {
+      (void)dao_sb_appendf(&astCols[0], " -> %s", pstS->pcExpected);
+    }
+  }
+  /* 1: 回填结果、效果分与执行清单勾选比 */
+  if (DM_TRUE == pstT->bHasBackfill)
+  {
+    size_t uTick = 0u;
+    size_t uApp = 0u;
+    (void)dao_sb_appendf(&astCols[1], "%s(%u/5)",
+                         (NULL != pstT->stBackfill.pcAchieved) ? pstT->stBackfill.pcAchieved : "-",
+                         (unsigned)pstT->stBackfill.u8Effect);
+    for (uK = 0u; uK < pstT->uStepsLen; uK++)
+    {
+      const dao_step_st *pstS = &pstT->pstSteps[uK];
+      const dao_card_st *pstCard = NULL;
+      dao_marks_stat_st stMs;
+      if ((DAO_STEP_SELECTED != pstS->eHow) || (NULL != pstS->pcAutoBy) || (NULL == pstS->pcCard))
+      {
+        continue;
+      }
+      pstCard = dao_lib_get(pstC->pstLib, pstS->pcCard);
+      if (NULL != pstCard)
+      {
+        dao_prob_marks_stat(pstCard, &pstT->stBackfill, &stMs);
+        uTick += stMs.uTicked;
+        uApp += stMs.uApplicable;
+      }
+    }
+    if (uApp > 0u)
+    {
+      (void)dao_sb_appendf(&astCols[1], " \xe6\xb8\x85\xe5\x8d\x95%zu/%zu", uTick, uApp);
+    }
+    if ((NULL != pstT->stBackfill.pcResult) && ('\0' != pstT->stBackfill.pcResult[0]))
+    {
+      (void)dao_sb_appendf(&astCols[1], " %s", pstT->stBackfill.pcResult);
+    }
+  }
+  /* 2: 证据/产出路径（含 sha12） */
+  if (DM_TRUE == pstT->bHasBackfill)
+  {
+    dao__export_append_refs(pstT->stBackfill.pstEvidence, pstT->stBackfill.uEvidenceLen,
+                            &astCols[2]);
+  }
+  if (DM_TRUE == pstT->bHasFinish)
+  {
+    dao__export_append_refs(pstT->stFinish.pstOutputs, pstT->stFinish.uOutputsLen, &astCols[2]);
+  }
+  /* 3: 质检/用户评价 */
+  for (uK = 0u; uK < pstC->pstState->uReviewsLen; uK++)
+  {
+    const dao_review_st *pstR = &pstC->pstState->pstReviews[uK];
+    if ((NULL == pstR->pcTask) || (0 != strcmp(pstR->pcTask, pstT->pcId)))
+    {
+      continue;
+    }
+    if (astCols[3].uLen > 0u)
+    {
+      (void)dao_sb_append(&astCols[3], "; ");
+    }
+    (void)dao_sb_appendf(&astCols[3], "%s:%s", (NULL != pstR->pcSrc) ? pstR->pcSrc : "qc",
+                         (DM_TRUE == pstR->bPass) ? "\xe9\x80\x9a\xe8\xbf\x87"
+                                                  : "\xe9\x80\x80\xe5\x9b\x9e");
+    if (DM_TRUE == pstR->bHasRating)
+    {
+      (void)dao_sb_appendf(&astCols[3], "(%u)", (unsigned)pstR->u8Rating);
+    }
+    if ((NULL != pstR->pcNote) && ('\0' != pstR->pcNote[0]))
+    {
+      (void)dao_sb_appendf(&astCols[3], " %s", pstR->pcNote);
+    }
+  }
+  /* 4: 问题归因与等级 + 本任务待判断 */
+  for (uK = 0u; uK < pstAtts->uLen; uK++)
+  {
+    const dao_attribution_st *pstA = &pstAtts->pstItems[uK];
+    if ((NULL == pstA->pcTask) || (0 != strcmp(pstA->pcTask, pstT->pcId)))
+    {
+      continue;
+    }
+    if (astCols[4].uLen > 0u)
+    {
+      (void)dao_sb_append(&astCols[4], "; ");
+    }
+    (void)dao_sb_appendf(&astCols[4], "[%s]%s:%s", dao_prob_level_zh(pstA->eLevel),
+                         dao_reason_zh(pstA->eReason),
+                         (NULL != pstA->pcPhenomenon) ? pstA->pcPhenomenon : "");
+    if ((NULL != pstA->pcCard) && ('\0' != pstA->pcCard[0]))
+    {
+      (void)dao_sb_appendf(&astCols[4], "(%s)", pstA->pcCard);
+    }
+  }
+  for (uK = 0u; uK < pstC->pstState->uJudgsLen; uK++)
+  {
+    const dao_judgment_st *pstJ = &pstC->pstState->pstJudgs[uK];
+    if ((NULL == pstJ->pcTask) || (0 != strcmp(pstJ->pcTask, pstT->pcId)) || (pstJ->uResLen > 0u) ||
+        (DM_TRUE == dao_review_judg_moot(pstC->pstState, pstJ)))
+    {
+      continue;
+    }
+    if (astCols[4].uLen > 0u)
+    {
+      (void)dao_sb_append(&astCols[4], "; ");
+    }
+    (void)dao_sb_appendf(&astCols[4], "[\xe5\xbe\x85\xe5\x88\xa4:%s:%s]", pstJ->pcId,
+                         (NULL != pstJ->pcKind) ? pstJ->pcKind : "");
+  }
+  /* 5: 上下文状态（OVERWEIGHT / peak_context / compact_count） */
+  (void)dao_sb_appendf(&astCols[5], "%s (peak=%llu, compact=%u)",
+                       (pstT->stUsage.u32CompactCount >= 1u) ? "OVERWEIGHT" : "OK",
+                       (unsigned long long)pstT->stUsage.u64PeakContext,
+                       (unsigned)pstT->stUsage.u32CompactCount);
+  return;
+}
+
+typedef struct dao__exp_row
+{
+  const dao_task_st *pstTask;
+  int iStageRank;
+  int iRoleRank;
+  char acStage[64];
+  char acRole[64];
+} dao__exp_row_st;
+
+typedef struct dao__exp_ctx
+{
+  const dao_call_ctx_st *pstC;
+  const dao_attr_list_st *pstAtts;
+  const dao__exp_row_st *pstRows;
+  size_t uRowsLen;
+  bool_t bHtml;
+} dao__exp_ctx_st;
+
+static int dao__export_role_rank(dm_in const dao_config_st *pstCfg, dm_in const char *pcRole)
+{
+  size_t uIdx = 0u;
+
+  if ((NULL == pstCfg) || (NULL == pcRole))
+  {
+    return 999;
+  }
+  for (uIdx = 0u; uIdx < pstCfg->stRoleOrder.uLen; uIdx++)
+  {
+    if (0 == strcmp(pstCfg->stRoleOrder.ppcItems[uIdx], pcRole))
+    {
+      return (int)uIdx;
+    }
+  }
+  return 999;
+}
+
+static int64 dao__export_net_ms(dm_in const dao_call_ctx_st *pstC, dm_in const dao_task_st *pstT,
+                                dm_out int64 *pi64OutHoldMs)
+{
+  int64 i64End = 0;
+  int64 i64Raw = 0;
+  int64 i64Hold = 0;
+  size_t uIdx = 0u;
+
+  *pi64OutHoldMs = 0;
+  if (pstT->i64Started <= 0)
+  {
+    return 0;
+  }
+  if ((DM_TRUE == pstT->bHasEnded) && (pstT->i64Ended >= pstT->i64Started))
+  {
+    i64End = pstT->i64Ended;
+  }
+  else if (pstT->i64LastActivity >= pstT->i64Started)
+  {
+    i64End = pstT->i64LastActivity;
+  }
+  else
+  {
+    i64End = dao_cctx_now(pstC);
+  }
+  i64Raw = (i64End > pstT->i64Started) ? (i64End - pstT->i64Started) : 0;
+  for (uIdx = 0u; uIdx < pstT->uHoldsLen; uIdx++)
+  {
+    int64 i64From = pstT->pstHolds[uIdx].i64From;
+    int64 i64To = (DM_TRUE == pstT->pstHolds[uIdx].bClosed) ? pstT->pstHolds[uIdx].i64To : i64End;
+    if (i64From < pstT->i64Started)
+    {
+      i64From = pstT->i64Started;
+    }
+    if (i64To > i64End)
+    {
+      i64To = i64End;
+    }
+    if (i64To > i64From)
+    {
+      i64Hold += (i64To - i64From);
+    }
+  }
+  *pi64OutHoldMs = i64Hold;
+  return (i64Raw > i64Hold) ? (i64Raw - i64Hold) : 0;
+}
+
+static void dao__export_fmt_dur(dm_in int64 i64Ms, dm_io dao_sb_st *pstOut)
+{
+  int64 i64Sec = i64Ms / 1000;
+
+  if (i64Sec < 60)
+  {
+    (void)dao_sb_appendf(pstOut, "%llds", (long long)i64Sec);
+  }
+  else if (i64Sec < 3600)
+  {
+    (void)dao_sb_appendf(pstOut, "%lldm%llds", (long long)(i64Sec / 60), (long long)(i64Sec % 60));
+  }
+  else
+  {
+    (void)dao_sb_appendf(pstOut, "%lldh%lldm", (long long)(i64Sec / 3600),
+                         (long long)((i64Sec % 3600) / 60));
+  }
+  return;
+}
+
+static int dao__export_row_cmp(dm_in const dao__exp_row_st *pstA, dm_in const dao__exp_row_st *pstB)
+{
+  int iCmp = 0;
+
+  if (pstA->iStageRank != pstB->iStageRank)
+  {
+    return (pstA->iStageRank < pstB->iStageRank) ? -1 : 1;
+  }
+  iCmp = strcmp(pstA->acStage, pstB->acStage);
+  if (0 != iCmp)
+  {
+    return iCmp;
+  }
+  if (pstA->iRoleRank != pstB->iRoleRank)
+  {
+    return (pstA->iRoleRank < pstB->iRoleRank) ? -1 : 1;
+  }
+  iCmp = strcmp(pstA->acRole, pstB->acRole);
+  if (0 != iCmp)
+  {
+    return iCmp;
+  }
+  if (pstA->pstTask->i64Started != pstB->pstTask->i64Started)
+  {
+    return (pstA->pstTask->i64Started < pstB->pstTask->i64Started) ? -1 : 1;
+  }
+  return 0;
+}
+
+static void dao__export_sort_rows(dm_io dao__exp_row_st *pstRows, dm_in size_t uLen)
+{
+  size_t uI = 1u;
+
+  for (uI = 1u; uI < uLen; uI++)
+  {
+    dao__exp_row_st stKey = pstRows[uI];
+    size_t uJ = uI;
+    while ((uJ > 0u) && (dao__export_row_cmp(&pstRows[uJ - 1u], &stKey) > 0))
+    {
+      pstRows[uJ] = pstRows[uJ - 1u];
+      uJ--;
+    }
+    pstRows[uJ] = stKey;
+  }
+  return;
+}
+
+static void dao__export_append_table_open(dm_in bool_t bHtml, dm_in const char *pcStage,
+                                          dm_in const char *pcRole, dm_in size_t uCount,
+                                          dm_io dao_sb_st *pstDoc)
+{
+  if (DM_TRUE == bHtml)
+  {
+    if (NULL != pcStage)
+    {
+      (void)dao_sb_append(pstDoc, "<h2>");
+      dao__html_esc_append(pstDoc, pcStage);
+      (void)dao_sb_append(pstDoc, " \xc2\xb7 ");
+      dao__html_esc_append(pstDoc, (NULL != pcRole) ? pcRole : "-");
+      (void)dao_sb_appendf(pstDoc, " (%zu)</h2>\n", uCount);
+    }
+    (void)dao_sb_append(pstDoc,
+                        "<table><thead><tr><th>任务</th><th>岗位</th><th>阶段</th>"
+                        "<th>状态</th><th>选卡</th><th>选卡理由与预期</th><th>回填与效果</th>"
+                        "<th>证据(sha12)</th><th>质检/用户评价</th><th>问题归因与等级</th>"
+                        "<th>上下文状态</th></tr></thead><tbody>\n");
+  }
+  else
+  {
+    if (NULL != pcStage)
+    {
+      (void)dao_sb_appendf(pstDoc, "\n## %s \xc2\xb7 %s (%zu)\n\n", pcStage,
+                           (NULL != pcRole) ? pcRole : "-", uCount);
+    }
+    (void)dao_sb_append(pstDoc,
+                        "| 任务 | 岗位 | 阶段 | 状态 | 选卡 | 选卡理由与预期 | "
+                        "回填与效果 | 证据(sha12) | 质检/用户评价 | 问题归因与等级 | 上下文状态 |\n"
+                        "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |\n");
+  }
+  return;
+}
+
+static void dao__export_append_chain(dm_in const dao_lib_st *pstLib, dm_in const dao_task_st *pstT,
+                                     dm_io dao_sb_st *pstChain)
+{
+  size_t uK = 0u;
+
+  for (uK = 0u; uK < pstT->uStepsLen; uK++)
+  {
+    const dao_step_st *pstS = &pstT->pstSteps[uK];
+    if (pstChain->uLen > 0u)
+    {
+      (void)dao_sb_append(pstChain, ", ");
+    }
+    if ((DAO_STEP_SELECTED == pstS->eHow) && (NULL != pstS->pcCard))
+    {
+      const dao_card_st *pstCur = dao_lib_get(pstLib, pstS->pcCard);
+      (void)dao_sb_append(pstChain, pstS->pcCard);
+      if (DM_TRUE == pstS->bHasVersion)
+      {
+        (void)dao_sb_appendf(pstChain, " v%u", (unsigned)pstS->u32Version);
+        if ((NULL != pstCur) && (DM_TRUE == pstCur->bHasVersion) &&
+            (pstCur->u32Version != pstS->u32Version))
+        {
+          (void)dao_sb_appendf(pstChain, "(\xe7\x8e\xb0v%u)", (unsigned)pstCur->u32Version);
+        }
+      }
+    }
+    else if (DAO_STEP_SKIPPED == pstS->eHow)
+    {
+      (void)dao_sb_appendf(pstChain, "[\xe8\xb7\xb3:%s]", dao_layer_zh(pstS->eLayer));
+    }
+    else if (DAO_STEP_NOCARD == pstS->eHow)
+    {
+      (void)dao_sb_appendf(pstChain, "[\xe6\x97\xa0\xe5\x8d\xa1:%s]", dao_layer_zh(pstS->eLayer));
+    }
+  }
+  return;
+}
+
+static void dao__export_append_row(dm_in const dao_call_ctx_st *pstC, dm_in const dao_task_st *pstT,
+                                   dm_in const dao_attr_list_st *pstAtts, dm_in bool_t bHtml,
+                                   dm_io dao_sb_st *pstDoc)
+{
+  dao_sb_st stChain;
+  dao_sb_st stStatus;
+  dao_sb_st astCols[6];
+  int64 i64HoldMs = 0;
+  int64 i64NetMs = 0;
+  size_t uK = 0u;
+  const char *apcCells[11];
+
+  dao_sb_init(&stChain);
+  dao__export_append_chain(pstC->pstLib, pstT, &stChain);
+  dao_sb_init(&stStatus);
+  (void)dao_sb_append(&stStatus, dao_session_phase_zh(pstC, pstT));
+  if (pstT->i64Started > 0)
+  {
+    i64NetMs = dao__export_net_ms(pstC, pstT, &i64HoldMs);
+    (void)dao_sb_append(&stStatus, " (\xe5\x87\x80\xe8\x80\x97\xe6\x97\xb6 ");
+    dao__export_fmt_dur(i64NetMs, &stStatus);
+    if (i64HoldMs > 0)
+    {
+      (void)dao_sb_append(&stStatus, ", \xe6\x89\xa3\xe6\x8c\x82\xe8\xb5\xb7 ");
+      dao__export_fmt_dur(i64HoldMs, &stStatus);
+    }
+    (void)dao_sb_append_ch(&stStatus, ')');
+  }
+  for (uK = 0u; uK < 6u; uK++)
+  {
+    dao_sb_init(&astCols[uK]);
+  }
+  dao__export_build_cols(pstC, pstT, pstAtts, astCols);
+  apcCells[0] = pstT->pcId;
+  apcCells[1] = pstT->pcPost;
+  apcCells[2] = (NULL != pstT->pcStage) ? pstT->pcStage : "-";
+  apcCells[3] = stStatus.pcData;
+  apcCells[4] = (stChain.uLen > 0u) ? stChain.pcData : "-";
+  apcCells[5] = (astCols[0].uLen > 0u) ? astCols[0].pcData : "-";
+  apcCells[6] = (astCols[1].uLen > 0u) ? astCols[1].pcData : "-";
+  apcCells[7] = (astCols[2].uLen > 0u) ? astCols[2].pcData : "-";
+  apcCells[8] = (astCols[3].uLen > 0u) ? astCols[3].pcData : "-";
+  apcCells[9] = (astCols[4].uLen > 0u) ? astCols[4].pcData : "-";
+  apcCells[10] = astCols[5].pcData;
+
+  if (DM_TRUE == bHtml)
+  {
+    (void)dao_sb_append(pstDoc, "<tr>");
+    for (uK = 0u; uK < 11u; uK++)
+    {
+      if ((10u == uK) && (pstT->stUsage.u32CompactCount >= 1u))
+      {
+        (void)dao_sb_append(pstDoc, "<td class=\"ow\">");
+      }
+      else
+      {
+        (void)dao_sb_append(pstDoc, "<td>");
+      }
+      dao__html_esc_append(pstDoc, apcCells[uK]);
+      (void)dao_sb_append(pstDoc, "</td>");
+    }
+    (void)dao_sb_append(pstDoc, "</tr>\n");
+  }
+  else
+  {
+    (void)dao_sb_append_ch(pstDoc, '|');
+    for (uK = 0u; uK < 11u; uK++)
+    {
+      (void)dao_sb_append_ch(pstDoc, ' ');
+      dao__md_cell_append(pstDoc, apcCells[uK]);
+      (void)dao_sb_append(pstDoc, " |");
+    }
+    (void)dao_sb_append_ch(pstDoc, '\n');
+  }
+  for (uK = 0u; uK < 6u; uK++)
+  {
+    dao_sb_free(&astCols[uK]);
+  }
+  dao_sb_free(&stStatus);
+  dao_sb_free(&stChain);
+  return;
+}
+
+static void dao__export_append_rework(dm_in const dao__exp_ctx_st *pstExp, dm_io dao_sb_st *pstDoc)
+{
+  dao_sv_st stItems;
+  size_t uI = 0u;
+  size_t uK = 0u;
+
+  dao_sv_init(&stItems);
+  for (uI = 0u; uI < pstExp->uRowsLen; uI++)
+  {
+    const dao_task_st *pstT = pstExp->pstRows[uI].pstTask;
+    dao_sb_st stLine;
+    if (NULL != pstT->pcReworkOf)
+    {
+      dao_sb_init(&stLine);
+      (void)dao_sb_appendf(&stLine, "\xe8\xbf\x94\xe5\xb7\xa5 %s (<- %s) [%s/%s] %s", pstT->pcId,
+                           pstT->pcReworkOf, pstExp->pstRows[uI].acStage,
+                           pstExp->pstRows[uI].acRole,
+                           (NULL != pstT->pcSubtask) ? pstT->pcSubtask : "");
+      (void)dao_sv_push(&stItems, stLine.pcData);
+      dao_sb_free(&stLine);
+    }
+    if ((DM_TRUE == pstT->bHasBackfill) &&
+        (pstT->stBackfill.u8Effect <= pstExp->pstC->pstCfg->stSession.u8EffectProblemMax))
+    {
+      dao_sb_init(&stLine);
+      (void)dao_sb_appendf(&stLine, "\xe4\xbd\x8e\xe6\x95\x88\xe5\xbe\x85\xe6\x94\xb9 %s (%u/5) %s",
+                           pstT->pcId, (unsigned)pstT->stBackfill.u8Effect,
+                           (NULL != pstT->stBackfill.pcResult) ? pstT->stBackfill.pcResult : "");
+      (void)dao_sv_push(&stItems, stLine.pcData);
+      dao_sb_free(&stLine);
+    }
+    for (uK = 0u; uK < pstExp->pstAtts->uLen; uK++)
+    {
+      const dao_attribution_st *pstA = &pstExp->pstAtts->pstItems[uK];
+      if ((NULL != pstA->pcTask) && (0 == strcmp(pstA->pcTask, pstT->pcId)) &&
+          (NULL != pstA->pcCard) && (DM_TRUE == dao_reason_deducts(pstA->eReason)))
+      {
+        dao_sb_init(&stLine);
+        (void)dao_sb_appendf(&stLine,
+                             "\xe5\x8e\x9f\xe5\x9c\xb0\xe6\x94\xb9\xe5\x8d\xa1 %s "
+                             "[%s/%s] (%s): %s",
+                             pstA->pcCard, dao_prob_level_zh(pstA->eLevel),
+                             dao_reason_zh(pstA->eReason), pstT->pcId,
+                             (NULL != pstA->pcPhenomenon) ? pstA->pcPhenomenon : "");
+        (void)dao_sv_push(&stItems, stLine.pcData);
+        dao_sb_free(&stLine);
+      }
+    }
+  }
+  if (0u == stItems.uLen)
+  {
+    dao_sv_free(&stItems);
+    return;
+  }
+  if (DM_TRUE == pstExp->bHtml)
+  {
+    (void)dao_sb_append(pstDoc, "<section class=\"rework\"><h2>"
+                                "\xe6\x9c\xac\xe6\x9c\x9f\xe5\x8e\x9f\xe5\x9c\xb0\xe6\x94\xb9\xe5"
+                                "\x8d\xa1 / \xe8\xbf\x94\xe5\xb7\xa5\xe5\x80\x99\xe9\x80\x89"
+                                "</h2><ul>\n");
+    for (uI = 0u; uI < stItems.uLen; uI++)
+    {
+      (void)dao_sb_append(pstDoc, "<li>");
+      dao__html_esc_append(pstDoc, stItems.ppcItems[uI]);
+      (void)dao_sb_append(pstDoc, "</li>\n");
+    }
+    (void)dao_sb_append(pstDoc, "</ul></section>\n");
+  }
+  else
+  {
+    (void)dao_sb_append(pstDoc, "\n## \xe6\x9c\xac\xe6\x9c\x9f\xe5\x8e\x9f\xe5\x9c\xb0\xe6\x94\xb9"
+                                "\xe5\x8d\xa1 / \xe8\xbf\x94\xe5\xb7\xa5\xe5\x80\x99\xe9\x80\x89"
+                                "\n\n");
+    for (uI = 0u; uI < stItems.uLen; uI++)
+    {
+      (void)dao_sb_appendf(pstDoc, "- %s\n", stItems.ppcItems[uI]);
+    }
+  }
+  dao_sv_free(&stItems);
+  return;
+}
+
+static void dao__export_render_groups(dm_in const dao__exp_ctx_st *pstExp, dm_io dao_sb_st *pstDoc)
+{
+  size_t uI = 0u;
+
+  if (0u == pstExp->uRowsLen)
+  {
+    dao__export_append_table_open(pstExp->bHtml, NULL, NULL, 0u, pstDoc);
+    if (DM_TRUE == pstExp->bHtml)
+    {
+      (void)dao_sb_append(pstDoc, "</tbody></table>\n");
+    }
+    return;
+  }
+  while (uI < pstExp->uRowsLen)
+  {
+    size_t uEnd = uI + 1u;
+    size_t uK = 0u;
+    while ((uEnd < pstExp->uRowsLen) &&
+           (0 == strcmp(pstExp->pstRows[uEnd].acStage, pstExp->pstRows[uI].acStage)) &&
+           (0 == strcmp(pstExp->pstRows[uEnd].acRole, pstExp->pstRows[uI].acRole)))
+    {
+      uEnd++;
+    }
+    dao__export_append_table_open(pstExp->bHtml, pstExp->pstRows[uI].acStage,
+                                  pstExp->pstRows[uI].acRole, uEnd - uI, pstDoc);
+    for (uK = uI; uK < uEnd; uK++)
+    {
+      dao__export_append_row(pstExp->pstC, pstExp->pstRows[uK].pstTask, pstExp->pstAtts,
+                             pstExp->bHtml, pstDoc);
+    }
+    if (DM_TRUE == pstExp->bHtml)
+    {
+      (void)dao_sb_append(pstDoc, "</tbody></table>\n");
+    }
+    uI = uEnd;
+  }
+  dao__export_append_rework(pstExp, pstDoc);
+  return;
+}
+
+dao_err_code_et dao_eng_export(dm_io dao_call_ctx_st *pstC, dm_in const dao_json_st *pstArgs,
+                               dm_out dao_json_st **ppstOut, dm_out dao_error_st *pstErr)
+{
+  const char *pcEp = NULL;
+  const char *pcRole = dao_arg_opt_str(pstArgs, "role");
+  const char *pcFmt = dao_arg_opt_str(pstArgs, "format");
+  bool_t bHtml = DM_FALSE;
+  dao_sb_st stDoc;
+  dao_sb_st stWantRole;
+  dao_attr_list_st stAtts;
+  dao__exp_row_st *pstRows = NULL;
+  dao__exp_ctx_st stExp;
+  dao_json_st *pstOut = NULL;
+  dao_json_st *pstSum = NULL;
+  size_t uRows = 0u;
+  size_t uFinished = 0u;
+  size_t uOpen = 0u;
+  size_t uAbandoned = 0u;
+  size_t uIdx = 0u;
+  dao_err_code_et eRc = DAO_ERR_OK;
+
+  eRc = dao_arg_req_str(pstArgs, "episode", "episode", &pcEp, pstErr);
+  if (DAO_ERR_OK != eRc)
+  {
+    return eRc;
+  }
+  if (DM_TRUE == dao_arg_has(pstArgs, "out"))
+  {
+    return dao_err_set(pstErr, DAO_ERR_ARGS,
+                       "dao_export is read-only; use CLI --out <.md|.html> to write file");
+  }
+  if ((NULL != pcFmt) && (0 != dao_strcasecmp(pcFmt, "md")) &&
+      (0 != dao_strcasecmp(pcFmt, "markdown")) && (0 != dao_strcasecmp(pcFmt, "html")))
+  {
+    return dao_err_set(pstErr, DAO_ERR_ARGS, "format must be md or html");
+  }
+  bHtml = ((NULL != pcFmt) && (0 == dao_strcasecmp(pcFmt, "html"))) ? DM_TRUE : DM_FALSE;
+  dao_sb_init(&stWantRole);
+  if (NULL != pcRole)
+  {
+    (void)dao_actor_post(pcRole, &stWantRole);
+  }
+  if (pstC->pstState->uTasksLen > 0u)
+  {
+    pstRows = (dao__exp_row_st *)dao_mem_calloc(pstC->pstState->uTasksLen, sizeof(dao__exp_row_st),
+                                                DAO_MEM_TAG_SERVICE);
+  }
+  for (uIdx = 0u; uIdx < pstC->pstState->uTasksLen; uIdx++)
+  {
+    const dao_task_st *pstT = &pstC->pstState->pstTasks[uIdx];
+    dao_sb_st stTr;
+    const char *pcStg =
+        ((NULL != pstT->pcStage) && ('\0' != pstT->pcStage[0])) ? pstT->pcStage : "-";
+    if ((NULL == pstT->pcEpisode) || (0 != strcmp(pstT->pcEpisode, pcEp)))
+    {
+      continue;
+    }
+    dao_sb_init(&stTr);
+    (void)dao_actor_post(pstT->pcPost, &stTr);
+    if ((stWantRole.uLen > 0u) && (0 != strcmp(stTr.pcData, stWantRole.pcData)))
+    {
+      dao_sb_free(&stTr);
+      continue;
+    }
+    if (NULL != pstRows)
+    {
+      pstRows[uRows].pstTask = pstT;
+      pstRows[uRows].iStageRank = dao_stage_rank(pcStg);
+      pstRows[uRows].iRoleRank = dao__export_role_rank(pstC->pstCfg, stTr.pcData);
+      (void)snprintf(pstRows[uRows].acStage, sizeof(pstRows[uRows].acStage), "%s", pcStg);
+      (void)snprintf(pstRows[uRows].acRole, sizeof(pstRows[uRows].acRole), "%s",
+                     (stTr.uLen > 0u) ? stTr.pcData : "-");
+    }
+    dao_sb_free(&stTr);
+    if (DM_TRUE == pstT->bHasFinish)
+    {
+      uFinished++;
+    }
+    else if (NULL != pstT->pcAbandoned)
+    {
+      uAbandoned++;
+    }
+    else
+    {
+      uOpen++;
+    }
+    uRows++;
+  }
+  if ((NULL != pstRows) && (uRows > 1u))
+  {
+    dao__export_sort_rows(pstRows, uRows);
+  }
+  dao_prob_all_attributions(pstC->pstLib, pstC->pstState, pstC->pstCfg, &stAtts);
+  dao_sb_init(&stDoc);
+  if (DM_TRUE == bHtml)
+  {
+    (void)dao_sb_appendf(&stDoc,
+                         "%s\n<!doctype html><html lang=\"zh-CN\"><head><meta charset=\"utf-8\">"
+                         "<title>",
+                         DAO__EXPORT_MARKER);
+    dao__html_esc_append(&stDoc, pcEp);
+    (void)dao_sb_append(
+        &stDoc, "</title><style>body{font-family:system-ui,sans-serif;margin:20px}"
+                "h2{margin:20px 0 8px;font-size:15px}"
+                "table{border-collapse:collapse;width:100%;font-size:13px;margin-bottom:12px}"
+                "th,td{border:1px solid #ccc;padding:6px;text-align:left;vertical-align:top}"
+                ".ow{color:#b00020;font-weight:700}"
+                ".rework{margin-top:20px;padding:12px;border:1px solid #e0c290;background:#fffaf0}"
+                "@media (prefers-color-scheme:dark){body{background:#121212;color:#e6e6e6}"
+                "th,td{border-color:#444}th{background:#1e1e1e}.ow{color:#ff6b6b}"
+                ".rework{background:#2a2214;border-color:#665028}}</style></head><body><h1>");
+    dao__html_esc_append(&stDoc, pcEp);
+    (void)dao_sb_append(&stDoc, "</h1>\n");
+  }
+  else
+  {
+    (void)dao_sb_appendf(&stDoc, "%s\n# %s\n", DAO__EXPORT_MARKER, pcEp);
+  }
+  stExp.pstC = pstC;
+  stExp.pstAtts = &stAtts;
+  stExp.pstRows = pstRows;
+  stExp.uRowsLen = (NULL != pstRows) ? uRows : 0u;
+  stExp.bHtml = bHtml;
+  dao__export_render_groups(&stExp, &stDoc);
+  dao_mem_free(pstRows);
+  dao_prob_attr_list_free(&stAtts);
+  if (DM_TRUE == bHtml)
+  {
+    (void)dao_sb_append(&stDoc, "</body></html>\n");
+  }
+  dao_sb_free(&stWantRole);
+  pstSum = dao_json_new_obj();
+  dao_jset_int(pstSum, "tasks", (int64)uRows);
+  dao_jset_int(pstSum, "finished", (int64)uFinished);
+  dao_jset_int(pstSum, "open", (int64)uOpen);
+  dao_jset_int(pstSum, "abandoned", (int64)uAbandoned);
+  pstOut = dao_json_new_obj();
+  dao_jset_str(pstOut, "episode", pcEp);
+  dao_jset_str(pstOut, "format", (DM_TRUE == bHtml) ? "html" : "md");
+  dao_jset_int(pstOut, "rows", (int64)uRows);
+  (void)dao_json_obj_set(pstOut, "summary", pstSum);
+  dao_jset_str(pstOut, "content", stDoc.pcData);
+  dao_sb_free(&stDoc);
+  *ppstOut = pstOut;
+  return DAO_ERR_OK;
+}
+
+/* ==========================================================================
+ * dao_replay（配置重算对比）与 dao_check（卡库体检）
+ * ========================================================================== */
+
+dao_err_code_et dao_eng_replay(dm_io dao_call_ctx_st *pstC, dm_in const dao_json_st *pstArgs,
+                               dm_out dao_json_st **ppstOut, dm_out dao_error_st *pstErr)
+{
+  const char *pcCfgArg = NULL;
+  char *pcFileText = NULL;
+  size_t uFileLen = 0u;
+  const char *pcToml = NULL;
+  dao_config_st stProposed;
+  dao_scores_st stAfter;
+  const dao_scores_st *pstBefore = dao_cctx_scores(pstC);
+  dao_json_st *pstOut = NULL;
+  dao_json_st *pstRows = NULL;
+  size_t uStateChanges = 0u;
+  size_t uIdx = 0u;
+  dao_err_code_et eRc = DAO_ERR_OK;
+
+  eRc = dao_arg_req_str(pstArgs, "config", "config TOML or path", &pcCfgArg, pstErr);
+  if (DAO_ERR_OK != eRc)
+  {
+    return eRc;
+  }
+  if ((NULL != strchr(pcCfgArg, '=')) || (NULL != strchr(pcCfgArg, '[')))
+  {
+    pcToml = pcCfgArg;
+  }
+  else
+  {
+    dao_sb_st stAbs;
+    dao_sb_init(&stAbs);
+    (void)dao_cctx_resolve(pstC, pcCfgArg, &stAbs);
+    if (DM_OK != dm_fs_read_file(stAbs.pcData, 0u, &pcFileText, &uFileLen))
+    {
+      dao_sb_free(&stAbs);
+      return dao_err_set(pstErr, DAO_ERR_IO, "cannot read replay config: %s", pcCfgArg);
+    }
+    dao_sb_free(&stAbs);
+    pcToml = pcFileText;
+  }
+  eRc = dao_config_parse_text(pcToml, &stProposed, pstErr);
+  if (NULL != pcFileText)
+  {
+    dm_free(pcFileText);
+  }
+  if (DAO_ERR_OK != eRc)
+  {
+    return eRc;
+  }
+  eRc = dao_score_compute(pstC->pstLib, pstC->pstState, &stProposed, &stAfter);
+  dao_config_free(&stProposed);
+  if (DAO_ERR_OK != eRc)
+  {
+    return dao_err_set(pstErr, eRc, "replay score compute failed");
+  }
+  pstOut = dao_json_new_obj();
+  pstRows = dao_json_new_arr();
+  for (uIdx = 0u; uIdx < stAfter.uLen; uIdx++)
+  {
+    const dao_card_score_st *pstA = &stAfter.pstItems[uIdx];
+    const dao_card_score_st *pstB = dao_scores_find(pstBefore, pstA->pcId);
+    if ((NULL != pstB) &&
+        ((fabs(pstA->dScore - pstB->dScore) >= 0.1) || (pstA->eState != pstB->eState)))
+    {
+      dao_json_st *pstRow = dao_json_new_obj();
+      dao_jset_str(pstRow, "card", pstA->pcId);
+      dao_jset_num(pstRow, "before", pstB->dScore);
+      dao_jset_num(pstRow, "after", pstA->dScore);
+      dao_jset_str(pstRow, "state_before", dao_card_grade_zh(pstB->eState));
+      dao_jset_str(pstRow, "state_after", dao_card_grade_zh(pstA->eState));
+      if (pstA->eState != pstB->eState)
+      {
+        uStateChanges++;
+      }
+      (void)dao_json_arr_push(pstRows, pstRow);
+    }
+  }
+  dao_jset_int(pstOut, "changed", (int64)pstRows->u.stArr.uLen);
+  dao_jset_int(pstOut, "state_changes", (int64)uStateChanges);
+  (void)dao_json_obj_set(pstOut, "rows", pstRows);
+  dao_scores_free(&stAfter);
+  *ppstOut = pstOut;
+  return DAO_ERR_OK;
+}
+
+dao_err_code_et dao_eng_check(dm_io dao_call_ctx_st *pstC, dm_in const dao_json_st *pstArgs,
+                              dm_out dao_json_st **ppstOut, dm_out dao_error_st *pstErr)
+{
+  dao_check_report_st stRep;
+  bool_t bAll = dao_arg_bool(pstArgs, "all");
+  dao_json_st *pstOut = NULL;
+  dao_json_st *pstIssues = NULL;
+  size_t uIdx = 0u;
+
+  (void)pstErr;
+  (void)dao_check_library(pstC->pstLib, pstC->pstCfg, &stRep);
+  pstOut = dao_json_new_obj();
+  pstIssues = dao_json_new_arr();
+  for (uIdx = 0u; uIdx < stRep.uLen; uIdx++)
+  {
+    const dao_issue_st *pstIt = &stRep.pstItems[uIdx];
+    dao_json_st *pstRow = NULL;
+    if ((DM_FALSE == bAll) && (DAO_LVL_IMPORT == pstIt->eLevel))
+    {
+      continue;
+    }
+    pstRow = dao_json_new_obj();
+    dao_jset_str(pstRow, "level",
+                 (DAO_LVL_ERROR == pstIt->eLevel)
+                     ? "ERROR"
+                     : ((DAO_LVL_WARN == pstIt->eLevel)
+                            ? "WARN"
+                            : ((DAO_LVL_INFO == pstIt->eLevel) ? "INFO" : "IMPORT")));
+    dao_jset_opt_str(pstRow, "card", pstIt->pcCardId);
+    dao_jset_opt_str(pstRow, "path", pstIt->pcPath);
+    dao_jset_str(pstRow, "message", pstIt->pcMessage);
+    (void)dao_json_arr_push(pstIssues, pstRow);
+  }
+  dao_jset_bool(pstOut, "ok", (0u == stRep.uErrors) ? DM_TRUE : DM_FALSE);
+  dao_jset_int(pstOut, "files", (int64)stRep.uFiles);
+  dao_jset_int(pstOut, "cards", (int64)stRep.uCards);
+  dao_jset_int(pstOut, "legacy_cards", (int64)stRep.uLegacyCards);
+  dao_jset_int(pstOut, "errors", (int64)stRep.uErrors);
+  dao_jset_int(pstOut, "warnings", (int64)stRep.uWarns);
+  dao_jset_int(pstOut, "import_todo", (int64)stRep.uImports);
+  dao_jset_int(pstOut, "infos", (int64)stRep.uInfos);
+  dao_jset_int(pstOut, "missed", (int64)stRep.uMissed);
+  (void)dao_json_obj_set(pstOut, "issues", pstIssues);
+  dao_jset_sv(pstOut, "records_bad_lines", &pstC->pstState->stBadLines);
+  dao_check_report_free(&stRep);
+  *ppstOut = pstOut;
+  return DAO_ERR_OK;
+}

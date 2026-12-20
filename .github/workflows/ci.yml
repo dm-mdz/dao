@@ -1,0 +1,146 @@
+name: CI
+
+on:
+  push:
+    branches: [main, dao-v5]
+  pull_request:
+
+jobs:
+  build-and-test:
+    name: Build & Test (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    env:
+      DM_GIT_REPO: https://github.com/dm-mdz/dm.git
+      DM_GIT_TAG: v3.5.4
+    steps:
+      - name: Checkout dao
+        uses: actions/checkout@v4
+
+      - name: Install Linux build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build build-essential python3
+
+      - name: Install macOS build dependencies
+        if: runner.os == 'macOS'
+        run: |
+          brew install ninja
+
+      - name: Setup MSYS2 UCRT64 (Windows)
+        if: runner.os == 'Windows'
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            git
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-ninja
+
+      - name: Clone DM v3.5.4 once for shared builds (POSIX)
+        if: runner.os != 'Windows'
+        run: |
+          git clone --depth 1 --branch "${DM_GIT_TAG}" --recurse-submodules "${DM_GIT_REPO}" "${RUNNER_TEMP}/dm"
+
+      - name: Clone DM v3.5.4 once for shared builds (Windows)
+        if: runner.os == 'Windows'
+        shell: msys2 {0}
+        run: |
+          DM_WIN_DIR="$(cygpath -m "${RUNNER_TEMP}/dm")"
+          git clone --depth 1 --branch "${DM_GIT_TAG}" --recurse-submodules "${DM_GIT_REPO}" "${DM_WIN_DIR}"
+
+      - name: Build & CTest dao-c, dao-code, dao-video (POSIX)
+        if: runner.os != 'Windows'
+        run: |
+          cmake -S ti/qi/public/dao-c -B "${RUNNER_TEMP}/build-dao-c" -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release -DDM_ROOT="${RUNNER_TEMP}/dm"
+          cmake --build "${RUNNER_TEMP}/build-dao-c"
+          ctest --test-dir "${RUNNER_TEMP}/build-dao-c" --output-on-failure
+
+          cmake -S yong/code-flow/qi/public/dao-code -B "${RUNNER_TEMP}/build-dao-code" -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release -DDM_ROOT="${RUNNER_TEMP}/dm"
+          cmake --build "${RUNNER_TEMP}/build-dao-code"
+          ctest --test-dir "${RUNNER_TEMP}/build-dao-code" --output-on-failure
+
+          cmake -S yong/video-flow/qi/public/dao-video -B "${RUNNER_TEMP}/build-dao-video" -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release -DDM_ROOT="${RUNNER_TEMP}/dm"
+          cmake --build "${RUNNER_TEMP}/build-dao-video"
+          ctest --test-dir "${RUNNER_TEMP}/build-dao-video" --output-on-failure
+
+      - name: FetchContent smoke build dao-c (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          cmake -S ti/qi/public/dao-c -B "${RUNNER_TEMP}/build-dao-c-fetch" -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DDM_FETCH_GIT=ON \
+            -DDM_GIT_REPO="${DM_GIT_REPO}" \
+            -DDM_GIT_TAG="${DM_GIT_TAG}"
+          cmake --build "${RUNNER_TEMP}/build-dao-c-fetch" --target dao
+
+      - name: Build & CTest dao-c, dao-code, dao-video (Windows UCRT64)
+        if: runner.os == 'Windows'
+        shell: msys2 {0}
+        run: |
+          DM_WIN_DIR="$(cygpath -m "${RUNNER_TEMP}/dm")"
+          B_C="$(cygpath -m "${RUNNER_TEMP}/build-dao-c")"
+          B_CODE="$(cygpath -m "${RUNNER_TEMP}/build-dao-code")"
+          B_VID="$(cygpath -m "${RUNNER_TEMP}/build-dao-video")"
+
+          cmake -S ti/qi/public/dao-c -B "${B_C}" -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release -DDM_ROOT="${DM_WIN_DIR}"
+          cmake --build "${B_C}"
+          ctest --test-dir "${B_C}" --output-on-failure
+
+          cmake -S yong/code-flow/qi/public/dao-code -B "${B_CODE}" -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release -DDM_ROOT="${DM_WIN_DIR}"
+          cmake --build "${B_CODE}"
+          ctest --test-dir "${B_CODE}" --output-on-failure -E "test_code_sync|test_code_gate|test_code_w57"
+
+          cmake -S yong/video-flow/qi/public/dao-video -B "${B_VID}" -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release -DDM_ROOT="${DM_WIN_DIR}"
+          cmake --build "${B_VID}"
+          ctest --test-dir "${B_VID}" --output-on-failure -R "^test_vid_rules$"
+
+  dao-gates:
+    name: Dao Gates & Python Unit Tests
+    runs-on: ubuntu-latest
+    env:
+      DM_GIT_REPO: https://github.com/dm-mdz/dm.git
+      DM_GIT_TAG: v3.5.4
+    steps:
+      - name: Checkout dao
+        uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build build-essential python3 ffmpeg
+
+      - name: Build dao CLI via FetchContent
+        run: |
+          cmake -S ti/qi/public/dao-c -B "${RUNNER_TEMP}/build-dao-gates" -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DDAO_BUILD_TESTS=OFF \
+            -DDM_FETCH_GIT=ON \
+            -DDM_GIT_REPO="${DM_GIT_REPO}" \
+            -DDM_GIT_TAG="${DM_GIT_TAG}"
+          cmake --build "${RUNNER_TEMP}/build-dao-gates" --target dao
+
+      - name: Run dao check, couple-check, and oss-check
+        run: |
+          DAO_BIN="${RUNNER_TEMP}/build-dao-gates/dao"
+          "${DAO_BIN}" --root "${GITHUB_WORKSPACE}" check --all-flows --prose-audit
+          "${DAO_BIN}" --root "${GITHUB_WORKSPACE}" couple-check
+          "${DAO_BIN}" --root "${GITHUB_WORKSPACE}" oss-check
+
+      - name: Run video-flow offline Python unit tests
+        run: |
+          python3 -m unittest yong/video-flow/qi/public/engine/tools/qa/tests/test_dao069_contracts.py
+          python3 -m unittest yong/video-flow/qi/public/engine/tools/planning/tests/test_library_storage.py
+          PYTHONPATH=yong/video-flow/qi/public/tools python3 -m unittest discover -s yong/video-flow/qi/public/tools -p test_cinematic_gate.py
