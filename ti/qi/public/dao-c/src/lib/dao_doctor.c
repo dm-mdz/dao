@@ -112,18 +112,8 @@ static void dao__doc_check_cross_host_records(dm_in const char *pcRoot,
   }
   memset(&stScan, 0, sizeof(stScan));
   dao_sb_init(&stSelf);
-  if (DAO_ERR_OK == dao_plat_hostname_raw(&stSelf))
-  {
-    for (uIdx = 0u; uIdx < stSelf.uLen; uIdx++)
-    {
-      if (('.' == stSelf.pcData[uIdx]) || (' ' == stSelf.pcData[uIdx]) ||
-          ('/' == stSelf.pcData[uIdx]) || ('\\' == stSelf.pcData[uIdx]))
-      {
-        stSelf.pcData[uIdx] = '_';
-      }
-    }
-  }
-  stScan.pcSelfDev = (stSelf.uLen > 0u) ? stSelf.pcData : "";
+  (void)dao_records_device_name(&stSelf);
+  stScan.pcSelfDev = ((NULL != stSelf.pcData) && (stSelf.uLen > 0u)) ? stSelf.pcData : "";
   stScan.i64NowMs = dao_plat_now_ms();
   dao_sb_init(&stScan.stFirstStaleFlow);
   dao_sb_init(&stScan.stFirstStaleFile);

@@ -253,11 +253,86 @@ static bool_t dao__env_nonempty(dm_in const char *pcKey, dm_out dao_sb_st *pstOu
   return (DAO_ERR_OK == dao_sb_append_n(pstOut, pcS, uLen)) ? DM_TRUE : DM_FALSE;
 }
 
+#define DAO__DEVICE_NAME_MAX 32u
+#define DAO__DEVICE_PREFIX_LEN 25u
+
+static uint32 dao__fnv1a_32(dm_in const char *pcData, dm_in size_t uLen)
+{
+  uint32 u32H = 2166136261u;
+  size_t uIdx = 0u;
+
+  for (uIdx = 0u; uIdx < uLen; uIdx++)
+  {
+    u32H ^= (uint32)(unsigned char)pcData[uIdx];
+    u32H *= 16777619u;
+  }
+  return u32H;
+}
+
+static dao_err_code_et dao__sanitize_device_name(dm_in const char *pcRaw, dm_in size_t uRawLen,
+                                                 dm_out dao_sb_st *pstOut)
+{
+  dao_sb_st stClean;
+  size_t uIdx = 0u;
+  dao_err_code_et eRc = DAO_ERR_OK;
+
+  if (NULL == pstOut)
+  {
+    return DAO_ERR_ARGS;
+  }
+  dao_sb_clear(pstOut);
+  if ((NULL == pcRaw) || (0u == uRawLen))
+  {
+    return dao_sb_append(pstOut, "local");
+  }
+  dao_sb_init(&stClean);
+  for (uIdx = 0u; uIdx < uRawLen; uIdx++)
+  {
+    unsigned char uc = (unsigned char)pcRaw[uIdx];
+    bool_t bOk = ((('A' <= uc) && (uc <= 'Z')) || (('a' <= uc) && (uc <= 'z')) ||
+                  (('0' <= uc) && (uc <= '9')) || ('-' == uc) || ('_' == uc))
+                     ? DM_TRUE
+                     : DM_FALSE;
+    char cClean = (DM_TRUE == bOk) ? (char)uc : '_';
+    eRc = dao_sb_append_ch(&stClean, cClean);
+    if (DAO_ERR_OK != eRc)
+    {
+      dao_sb_free(&stClean);
+      return eRc;
+    }
+  }
+  if (0u == stClean.uLen)
+  {
+    dao_sb_free(&stClean);
+    return dao_sb_append(pstOut, "local");
+  }
+  if (stClean.uLen > DAO__DEVICE_NAME_MAX)
+  {
+    uint32 u32Hash = dao__fnv1a_32(stClean.pcData, stClean.uLen);
+    uint32 u32Tag24 = (u32Hash ^ (u32Hash >> 24u)) & 0x00FFFFFFu;
+    eRc = dao_sb_append_n(pstOut, stClean.pcData, DAO__DEVICE_PREFIX_LEN);
+    if (DAO_ERR_OK == eRc)
+    {
+      eRc = dao_sb_appendf(pstOut, "_%06x", (unsigned)u32Tag24);
+    }
+  }
+  else
+  {
+    eRc = dao_sb_append_n(pstOut, stClean.pcData, stClean.uLen);
+  }
+  dao_sb_free(&stClean);
+  return eRc;
+}
+
 dao_err_code_et dao_records_device_name(dm_out dao_sb_st *pstOut)
 {
   dao_sb_st stRaw;
-  size_t uIdx = 0u;
+  dao_err_code_et eRc = DAO_ERR_OK;
 
+  if (NULL == pstOut)
+  {
+    return DAO_ERR_ARGS;
+  }
   dao_sb_clear(pstOut);
   dao_sb_init(&stRaw);
   if ((DM_FALSE == dao__env_nonempty("DAO_DEVICE", &stRaw)) &&
@@ -281,18 +356,9 @@ dao_err_code_et dao_records_device_name(dm_out dao_sb_st *pstOut)
       dm_free(pcEtc);
     }
   }
-  for (uIdx = 0u; uIdx < stRaw.uLen; uIdx++)
-  {
-    unsigned char uc = (unsigned char)stRaw.pcData[uIdx];
-    char cClean = ((0 != isalnum(uc)) || ('-' == uc) || ('_' == uc)) ? (char)uc : '_';
-    (void)dao_sb_append_ch(pstOut, cClean);
-  }
+  eRc = dao__sanitize_device_name(stRaw.pcData, stRaw.uLen, pstOut);
   dao_sb_free(&stRaw);
-  if (0u == pstOut->uLen)
-  {
-    return dao_sb_append(pstOut, "local");
-  }
-  return DAO_ERR_OK;
+  return eRc;
 }
 
 dao_err_code_et dao_records_store_init(dm_in const char *pcDir, dm_in const char *pcDevice,
@@ -306,17 +372,18 @@ dao_err_code_et dao_records_store_init(dm_in const char *pcDir, dm_in const char
     return DAO_ERR_ARGS;
   }
   pstStore->pcDir = dao_strdup_tag(pcDir, DAO_MEM_TAG_STATE);
+  dao_sb_init(&stDev);
   if ((NULL != pcDevice) && ('\0' != pcDevice[0]))
   {
-    pstStore->pcDevice = dao_strdup_tag(pcDevice, DAO_MEM_TAG_STATE);
+    (void)dao__sanitize_device_name(pcDevice, strlen(pcDevice), &stDev);
   }
   else
   {
-    dao_sb_init(&stDev);
     (void)dao_records_device_name(&stDev);
-    pstStore->pcDevice = dao_strdup_tag(stDev.pcData, DAO_MEM_TAG_STATE);
-    dao_sb_free(&stDev);
   }
+  pstStore->pcDevice =
+      dao_strdup_tag((NULL != stDev.pcData) ? stDev.pcData : "local", DAO_MEM_TAG_STATE);
+  dao_sb_free(&stDev);
   if ((NULL == pstStore->pcDir) || (NULL == pstStore->pcDevice))
   {
     dao_records_store_free(pstStore);

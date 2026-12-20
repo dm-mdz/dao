@@ -1263,7 +1263,8 @@ static void dao__test_p1_gates(dm_io dao_ctx_st *pstCtx, dm_in const char *pcRoo
     {
       const dao_json_st *pstArr = dao_json_obj_get(pstList, "drafts");
       size_t uD = 0u;
-      for (uD = 0u; (NULL != pstArr) && (uD < pstArr->u.stArr.uLen); uD++)
+      for (uD = 0u;
+           (NULL != pstArr) && (DAO_JSON_ARR == pstArr->eType) && (uD < pstArr->u.stArr.uLen); uD++)
       {
         const dao_json_st *pstItem = pstArr->u.stArr.ppstItems[uD];
         const dao_json_st *pstK = dao_json_obj_get(pstItem, "kind");
@@ -1668,7 +1669,7 @@ static void dao__test_dao052_lock3_hard_gates(void)
     (void)dao_sb_appendf(&stArgs, "{\"task\":\"%s\"}", acTask1);
     CHECK(DAO_ERR_OK == dao__call(pstCtx, &stQc, "dao_status", stArgs.pcData, &stOut, &stErr),
           "TC-08 status query after rejections ok");
-    CHECK(NULL == strstr(stOut.pcData, "\"已完成\""),
+    CHECK((NULL == stOut.pcData) || (NULL == strstr(stOut.pcData, "\"已完成\"")),
           "TC-08 rejected finish attempts left zero finished event in ledger");
 
     /* TC-09 Path 1: 补 dao_view + 真实证据 -> 成功闭环 */
@@ -1968,7 +1969,7 @@ static void dao__test_dao054_finish_coverage_tier_loopback(void)
     (void)dao_sb_appendf(&stArgs, "{\"task\":\"%s\"}", acTask);
     CHECK(DAO_ERR_OK == dao__call(pstPlain, &stPost, "dao_status", stArgs.pcData, &stOut, &stErr),
           "DAO-054 status after coverage blocks ok");
-    CHECK(NULL == strstr(stOut.pcData, "\"已完成\""),
+    CHECK((NULL == stOut.pcData) || (NULL == strstr(stOut.pcData, "\"已完成\"")),
           "DAO-054 rejected coverage attempts leave zero finished event in ledger");
 
     /* coverage="6/40" + achieved="部分" + effect=4 -> 合法放行并留痕 */
@@ -1981,7 +1982,7 @@ static void dao__test_dao054_finish_coverage_tier_loopback(void)
         acTask, stArt.pcData, stArt.pcData);
     CHECK(DAO_ERR_OK == dao__call(pstPlain, &stPost, "dao_finish", stArgs.pcData, &stOut, &stErr),
           "DAO-054 coverage=6/40 with achieved=部分 & effect=4 passes cleanly");
-    CHECK((NULL != strstr(stOut.pcData, "\"coverage\":\"6/40\"")) &&
+    CHECK((NULL != stOut.pcData) && (NULL != strstr(stOut.pcData, "\"coverage\":\"6/40\"")) &&
               (NULL != strstr(stOut.pcData, "\"tier\":\"L1\"")) &&
               (NULL != strstr(stOut.pcData, "\"doubles\":\"loopback\"")),
           "DAO-054 finish output records normalized coverage/tier/doubles");
@@ -1999,19 +2000,21 @@ static void dao__test_dao054_finish_coverage_tier_loopback(void)
             "DAO-054 parse dao_trace JSON ok");
       if (NULL != pstTrDoc)
       {
+        const char *pcSnapCov = NULL;
+        const char *pcSnapTier = NULL;
+        const char *pcSnapDbl = NULL;
+        const char *pcTaskCov = NULL;
         pstSnap = dao_json_obj_get(pstTrDoc, "trace_snapshot");
         pstTaskObj = dao_json_obj_get(pstTrDoc, "task");
-        CHECK((NULL != pstSnap) &&
-                  (NULL != dao_json_obj_get(pstSnap, "coverage")) &&
-                  (0 == strcmp(dao_json_obj_get(pstSnap, "coverage")->u.pcStr, "6/40")) &&
-                  (NULL != dao_json_obj_get(pstSnap, "tier")) &&
-                  (0 == strcmp(dao_json_obj_get(pstSnap, "tier")->u.pcStr, "L1")) &&
-                  (NULL != dao_json_obj_get(pstSnap, "doubles")) &&
-                  (0 == strcmp(dao_json_obj_get(pstSnap, "doubles")->u.pcStr, "loopback")),
+        pcSnapCov = dao_st_jstr(pstSnap, "coverage");
+        pcSnapTier = dao_st_jstr(pstSnap, "tier");
+        pcSnapDbl = dao_st_jstr(pstSnap, "doubles");
+        pcTaskCov = dao_st_jstr(pstTaskObj, "coverage");
+        CHECK((NULL != pstSnap) && (NULL != pcSnapCov) && (0 == strcmp(pcSnapCov, "6/40")) &&
+                  (NULL != pcSnapTier) && (0 == strcmp(pcSnapTier, "L1")) && (NULL != pcSnapDbl) &&
+                  (0 == strcmp(pcSnapDbl, "loopback")),
               "DAO-054 R-3 dao_trace.trace_snapshot explicitly exposes coverage/tier/doubles");
-        CHECK((NULL != pstTaskObj) &&
-                  (NULL != dao_json_obj_get(pstTaskObj, "coverage")) &&
-                  (0 == strcmp(dao_json_obj_get(pstTaskObj, "coverage")->u.pcStr, "6/40")),
+        CHECK((NULL != pstTaskObj) && (NULL != pcTaskCov) && (0 == strcmp(pcTaskCov, "6/40")),
               "DAO-054 dao_trace.task exposes coverage");
         dao_json_free(pstTrDoc);
       }
@@ -2161,7 +2164,7 @@ static void dao__test_dao054_finish_coverage_tier_loopback(void)
     (void)dao_sb_appendf(&stArgs, "{\"task\":\"%s\"}", acTask);
     CHECK(DAO_ERR_OK == dao__call(pstStrict, &stPost, "dao_status", stArgs.pcData, &stOut, &stErr),
           "DAO-054 status after strict rejections ok");
-    CHECK(NULL == strstr(stOut.pcData, "\"已完成\""),
+    CHECK((NULL == stOut.pcData) || (NULL == strstr(stOut.pcData, "\"已完成\"")),
           "DAO-054 rejected strict finish attempts leave zero finished event in ledger");
 
     /* 0 误杀专项 + 合法放行：逐条新建/完成或用最后一条收尾 */
@@ -2460,7 +2463,7 @@ static void dao__test_dao058_l3_script_vs_live(void)
         acTask, stArt.pcData, stArt.pcData);
     CHECK(DAO_ERR_OK == dao__call(pstStrict, &stPost, "dao_finish", stArgs.pcData, &stOut, &stErr),
           "TC-058-02 strict tier=L3-script + achieved=部分 + effect=4 passes");
-    CHECK(NULL != strstr(stOut.pcData, "\"tier\":\"L3-script\""),
+    CHECK((NULL != stOut.pcData) && (NULL != strstr(stOut.pcData, "\"tier\":\"L3-script\"")),
           "TC-058-02 finish output records tier=L3-script");
     dao__test_dao058_verify_trace_tier(pstStrict, &stPost, acTask, "L3-script",
                                        "TC-058-02 trace_snapshot persists tier=L3-script");
@@ -2485,7 +2488,7 @@ static void dao__test_dao058_l3_script_vs_live(void)
         CHECK(DAO_ERR_OK ==
                   dao__call(pstStrict, &stPost, "dao_finish", stArgs.pcData, &stOut, &stErr),
               "TC-058-03 strict tier=L3-live (case/space variant) + achieved=达到 passes");
-        CHECK(NULL != strstr(stOut.pcData, "\"tier\":\"L3-live\""),
+        CHECK((NULL != stOut.pcData) && (NULL != strstr(stOut.pcData, "\"tier\":\"L3-live\"")),
               "TC-058-03 finish output normalizes tier to L3-live");
         dao__test_dao058_verify_trace_tier(pstStrict, &stPost, acTask, "L3-live",
                                            "TC-058-03 trace_snapshot persists normalized L3-live");
@@ -2504,7 +2507,7 @@ static void dao__test_dao058_l3_script_vs_live(void)
         acTask, stArt.pcData, stArt.pcData);
     CHECK(DAO_ERR_OK == dao__call(pstStrict, &stPost, "dao_finish", stArgs.pcData, &stOut, &stErr),
           "TC-058-04 backward-compat strict tier=L3 + doubles=none + achieved=达到 passes");
-    CHECK(NULL != strstr(stOut.pcData, "\"tier\":\"L3\""),
+    CHECK((NULL != stOut.pcData) && (NULL != strstr(stOut.pcData, "\"tier\":\"L3\"")),
           "TC-058-04 finish output persists tier=L3");
     dao__test_dao058_verify_trace_tier(pstStrict, &stPost, acTask, "L3",
                                        "TC-058-04 trace_snapshot persists tier=L3");
@@ -2594,7 +2597,7 @@ static void dao__test_dao058_l3_script_vs_live(void)
         acTask, stArt.pcData, stArt.pcData);
     CHECK(DAO_ERR_OK == dao__call(pstPlain, &stPost, "dao_finish", stArgs.pcData, &stOut, &stErr),
           "TC-058-08 non-strict flow tier=L3-script + achieved=达到 passes");
-    CHECK(NULL != strstr(stOut.pcData, "\"tier\":\"L3-script\""),
+    CHECK((NULL != stOut.pcData) && (NULL != strstr(stOut.pcData, "\"tier\":\"L3-script\"")),
           "TC-058-08 finish output normalizes and persists tier=L3-script");
     dao__test_dao058_verify_trace_tier(pstPlain, &stPost, acTask, "L3-script",
                                        "TC-058-08 trace_snapshot persists tier=L3-script");
@@ -3196,7 +3199,8 @@ static void dao__test_dao059_three_hard_locks(dm_in const char *pcSelfBin)
       if (DAO_ERR_OK == dao_json_parse(stOut.pcData, &pstDoc, &stErr))
       {
         const dao_json_st *pstHo = dao_json_obj_get(pstDoc, "handover");
-        CHECK((0 == strcmp(dao_st_jstr(pstDoc, "scale"), "small")) &&
+        const char *pcScale = dao_st_jstr(pstDoc, "scale");
+        CHECK((NULL != pcScale) && (0 == strcmp(pcScale, "small")) &&
                   (NULL != dao_st_jstr(pstDoc, "brief_design")) && (NULL != pstHo) &&
                   (DAO_JSON_BOOL == pstHo->eType) && (DM_TRUE == pstHo->u.bVal),
               "TC-059-05/07 folded status preserves scale=small, brief_design, handover=true");
@@ -3412,7 +3416,8 @@ static void dao__test_dao059_three_hard_locks(dm_in const char *pcSelfBin)
                     (DM_TRUE == dao__jarr_has_str(pstArts, stDesB.pcData)) &&
                     (DM_TRUE == dao__jarr_has_str(pstArts, stDesC.pcData)),
                 "TC-059-10 CLI appends --design-artifact / --design-artifacts= into 3-item array");
-          CHECK((0 == strcmp(dao_st_jstr(pstDoc, "scale"), "small")) && (NULL != pstHo) &&
+          const char *pcScale = dao_st_jstr(pstDoc, "scale");
+          CHECK((NULL != pcScale) && (0 == strcmp(pcScale, "small")) && (NULL != pstHo) &&
                     (DAO_JSON_BOOL == pstHo->eType) && (DM_TRUE == pstHo->u.bVal),
                 "TC-059-10 CLI parses --handover bool and --scale small");
           /* 验证 --brief-design 123456789012 走字符串直通（未被误解析成数字） */
@@ -3481,7 +3486,8 @@ static void dao__test_dao059_three_hard_locks(dm_in const char *pcSelfBin)
                 for (uTi = 0u; uTi < pstTools->u.stArr.uLen; uTi++)
                 {
                   const dao_json_st *pstT = pstTools->u.stArr.ppstItems[uTi];
-                  if ((NULL != pstT) && (0 == strcmp(dao_st_jstr(pstT, "name"), "dao_start_task")))
+                  const char *pcTName = (NULL != pstT) ? dao_st_jstr(pstT, "name") : NULL;
+                  if ((NULL != pcTName) && (0 == strcmp(pcTName, "dao_start_task")))
                   {
                     const dao_json_st *pstIn = dao_json_obj_get(pstT, "inputSchema");
                     const dao_json_st *pstProps = dao_json_obj_get(pstIn, "properties");

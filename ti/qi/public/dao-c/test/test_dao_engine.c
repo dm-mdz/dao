@@ -92,6 +92,29 @@ static dao_err_code_et dao__call_tool(dm_io dao_ctx_st *pstCtx, dm_in const dao_
   return dao_call(&stReq, pstOut, pstErr);
 }
 
+static void dao__extract_str_field(dm_in const char *pcJson, dm_in const char *pcKey,
+                                   dm_out char *pcOut, dm_in size_t uOutSz)
+{
+  dao_json_st *pstJ = NULL;
+  dao_error_st stErr;
+
+  if ((NULL == pcOut) || (0u == uOutSz))
+  {
+    return;
+  }
+  pcOut[0] = '\0';
+  if ((NULL != pcJson) && (DAO_ERR_OK == dao_json_parse(pcJson, &pstJ, &stErr)))
+  {
+    const dao_json_st *pstV = dao_json_obj_get(pstJ, pcKey);
+    if ((NULL != pstV) && (DAO_JSON_STR == pstV->eType))
+    {
+      (void)snprintf(pcOut, uOutSz, "%s", pstV->u.pcStr);
+    }
+    dao_json_free(pstJ);
+  }
+  return;
+}
+
 static void dao__setup_fixture_repo(dm_in const char *pcRoot)
 {
   dao_sb_st stP;
@@ -219,7 +242,6 @@ static void dao__test_bucket_a_gates(dm_io dao_ctx_st *pstCtx, dm_in const char 
   dao_sb_st stArtPath;
   dao_sb_st stArgs;
   dao_error_st stErr;
-  dao_json_st *pstJ = NULL;
   char acT1[64];
   char acT2[64];
   char acT3[64];
@@ -245,11 +267,7 @@ static void dao__test_bucket_a_gates(dm_io dao_ctx_st *pstCtx, dm_in const char 
                        "\"kind\":\"固定\",\"stage\":\"S5\"}",
                        &stOut, &stErr);
   CHECK(DAO_ERR_OK == eRc, "A-1 accepts valid episode pattern");
-  (void)dao_json_parse(stOut.pcData, &pstJ, &stErr);
-  (void)snprintf(acT1, sizeof(acT1), "%s",
-                 (NULL != dao_json_obj_get(pstJ, "task")) ? dao_json_obj_get(pstJ, "task")->u.pcStr
-                                                          : "");
-  dao_json_free(pstJ);
+  dao__extract_str_field(stOut.pcData, "task", acT1, sizeof(acT1));
 
   /* dao_wait + auto-resume on dao_select (unified top-down: dao->fa->shu->qi) */
   dao_sb_clear(&stArgs);
@@ -350,9 +368,7 @@ static void dao__test_bucket_a_gates(dm_io dao_ctx_st *pstCtx, dm_in const char 
                        acT1);
   eRc = dao__call_tool(pstCtx, &stPost, "dao_start_task", stArgs.pcData, &stOut, &stErr);
   CHECK(DAO_ERR_OK == eRc, "A-4 allows rework round 1");
-  (void)dao_json_parse(stOut.pcData, &pstJ, &stErr);
-  (void)snprintf(acT2, sizeof(acT2), "%s", dao_json_obj_get(pstJ, "task")->u.pcStr);
-  dao_json_free(pstJ);
+  dao__extract_str_field(stOut.pcData, "task", acT2, sizeof(acT2));
 
   /* Finish T2 (has qi-render from rework) and review fail severe */
   dao_sb_clear(&stArgs);
@@ -384,9 +400,7 @@ static void dao__test_bucket_a_gates(dm_io dao_ctx_st *pstCtx, dm_in const char 
       "\"kind\":\"固定\",\"stage\":\"S6\"}",
       &stOut, &stErr);
   CHECK(DAO_ERR_OK == eRc, "start S6 task for A-7 check");
-  (void)dao_json_parse(stOut.pcData, &pstJ, &stErr);
-  (void)snprintf(acT3, sizeof(acT3), "%s", dao_json_obj_get(pstJ, "task")->u.pcStr);
-  dao_json_free(pstJ);
+  dao__extract_str_field(stOut.pcData, "task", acT3, sizeof(acT3));
 
   dao__select_chain(pstCtx, &stPost, acT3, DM_FALSE);
   dao_sb_clear(&stArgs);
@@ -422,7 +436,6 @@ static void dao__test_write_rollback_and_repair(dm_io dao_ctx_st *pstCtx, dm_in 
   dao_sb_st stOldPath;
   dao_sb_st stNewPath;
   dao_error_st stErr;
-  dao_json_st *pstJ = NULL;
   char acDraft1[64];
   char acDraft2[64];
   char *pcDisk = NULL;
@@ -449,9 +462,7 @@ static void dao__test_write_rollback_and_repair(dm_io dao_ctx_st *pstCtx, dm_in 
       "新\\n\"}",
       &stOut, &stErr);
   CHECK(DAO_ERR_OK == eRc, "draft replace card succeeds");
-  (void)dao_json_parse(stOut.pcData, &pstJ, &stErr);
-  (void)snprintf(acDraft1, sizeof(acDraft1), "%s", dao_json_obj_get(pstJ, "draft")->u.pcStr);
-  dao_json_free(pstJ);
+  dao__extract_str_field(stOut.pcData, "draft", acDraft1, sizeof(acDraft1));
 
   dao_sb_clear(&stArgs);
   (void)dao_sb_appendf(&stArgs,
@@ -505,9 +516,7 @@ static void dao__test_write_rollback_and_repair(dm_io dao_ctx_st *pstCtx, dm_in 
                          "[gate.required_cards]\\nS6 = [\\\"qi-render\\\"]\\n\"}",
                          &stOut, &stErr);
     CHECK(DAO_ERR_OK == eRc, "W2-02 draft 改配置 succeeds");
-    (void)dao_json_parse(stOut.pcData, &pstJ, &stErr);
-    (void)snprintf(acCfgDraft, sizeof(acCfgDraft), "%s", dao_json_obj_get(pstJ, "draft")->u.pcStr);
-    dao_json_free(pstJ);
+    dao__extract_str_field(stOut.pcData, "draft", acCfgDraft, sizeof(acCfgDraft));
     dao_sb_clear(&stArgs);
     (void)dao_sb_appendf(&stArgs,
                          "{\"draft\":\"%s\",\"decision\":\"批准\",\"review_ref\":\"qc-cfg-01\"}",
@@ -534,9 +543,7 @@ static void dao__test_write_rollback_and_repair(dm_io dao_ctx_st *pstCtx, dm_in 
       "渲染器\\n\"}",
       &stOut, &stErr);
   CHECK(DAO_ERR_OK == eRc, "draft edit card succeeds");
-  (void)dao_json_parse(stOut.pcData, &pstJ, &stErr);
-  (void)snprintf(acDraft2, sizeof(acDraft2), "%s", dao_json_obj_get(pstJ, "draft")->u.pcStr);
-  dao_json_free(pstJ);
+  dao__extract_str_field(stOut.pcData, "draft", acDraft2, sizeof(acDraft2));
 
   dao_sb_clear(&stArgs);
   (void)dao_sb_appendf(&stArgs,
@@ -694,7 +701,6 @@ static void dao__test_tc14_to_25_extended(dm_io dao_ctx_st *pstCtx, dm_in const 
   dao_sb_st stArgs;
   dao_sb_st stArt;
   dao_error_st stErr;
-  dao_json_st *pstJ = NULL;
   char acTask[64];
   char acTask2[64];
   char acDraft[64];
@@ -717,9 +723,7 @@ static void dao__test_tc14_to_25_extended(dm_io dao_ctx_st *pstCtx, dm_in const 
                        "\"kind\":\"固定\",\"stage\":\"S6\",\"auto_reuse\":true}",
                        &stOut, &stErr);
   CHECK(DAO_ERR_OK == eRc, "TC-DAO-14 fixed auto_reuse=true starts task");
-  (void)dao_json_parse(stOut.pcData, &pstJ, &stErr);
-  (void)snprintf(acTask, sizeof(acTask), "%s", dao_json_obj_get(pstJ, "task")->u.pcStr);
-  dao_json_free(pstJ);
+  dao__extract_str_field(stOut.pcData, "task", acTask, sizeof(acTask));
 
   /* TC-DAO-22: 3x usage add=true -> peak_context=max(40k,95k,70k)=95000, compact=0+1+1=2 */
   dao_sb_clear(&stArgs);
@@ -763,9 +767,7 @@ static void dao__test_tc14_to_25_extended(dm_io dao_ctx_st *pstCtx, dm_in const 
                        "\"kind\":\"创意\",\"stage\":\"S5\"}",
                        &stOut, &stErr);
   CHECK(DAO_ERR_OK == eRc, "TC-DAO-15 kind=创意 accepted");
-  (void)dao_json_parse(stOut.pcData, &pstJ, &stErr);
-  (void)snprintf(acTask, sizeof(acTask), "%s", dao_json_obj_get(pstJ, "task")->u.pcStr);
-  dao_json_free(pstJ);
+  dao__extract_str_field(stOut.pcData, "task", acTask, sizeof(acTask));
 
   dao_sb_clear(&stArgs);
   (void)dao_sb_appendf(&stArgs, "{\"task\":\"%s\",\"outputs\":[\"%s\"]}", acTask, stArt.pcData);
@@ -787,9 +789,7 @@ static void dao__test_tc14_to_25_extended(dm_io dao_ctx_st *pstCtx, dm_in const 
                        "\"impact_scope\":\"影响S5粗剪与S6精剪\"}",
                        &stOut, &stErr);
   CHECK(DAO_ERR_OK == eRc, "TC-DAO-17/23 parallel task & lock_point unlock_reason+impact_scope ok");
-  (void)dao_json_parse(stOut.pcData, &pstJ, &stErr);
-  (void)snprintf(acTask2, sizeof(acTask2), "%s", dao_json_obj_get(pstJ, "task")->u.pcStr);
-  dao_json_free(pstJ);
+  dao__extract_str_field(stOut.pcData, "task", acTask2, sizeof(acTask2));
   dao_sb_clear(&stArgs);
   (void)dao_sb_appendf(&stArgs, "{\"task\":\"%s\",\"reason\":\"并行测试清理\"}", acTask2);
   (void)dao__call_tool(pstCtx, &stPost, "dao_abandon", stArgs.pcData, &stOut, &stErr);
@@ -872,9 +872,7 @@ static void dao__test_tc14_to_25_extended(dm_io dao_ctx_st *pstCtx, dm_in const 
       "  - 有方案\\n  - 有素材\\nlifecycle: 在用\\nversion: 1\\n---\\n# 制作法\\n\"}",
       &stOut, &stErr);
   CHECK(DAO_ERR_OK == eRc, "TC-DAO-25 draft fa-plan succeeds");
-  (void)dao_json_parse(stOut.pcData, &pstJ, &stErr);
-  (void)snprintf(acDraft, sizeof(acDraft), "%s", dao_json_obj_get(pstJ, "draft")->u.pcStr);
-  dao_json_free(pstJ);
+  dao__extract_str_field(stOut.pcData, "draft", acDraft, sizeof(acDraft));
 
   dao_sb_clear(&stArgs);
   (void)dao_sb_appendf(&stArgs, "{\"draft\":\"%s\",\"decision\":\"批准\"}", acDraft);
@@ -980,7 +978,6 @@ static void dao__test_tc32_prehash_nonblocking(dm_in const char *pcRoot)
   dao_sb_st stOut;
   dao_sb_st stArgs;
   dao_error_st stErr;
-  dao_json_st *pstJ = NULL;
   char acTaskHeavy[64];
   char acTaskFast[64];
   FILE *pfBig = NULL;
@@ -1019,18 +1016,14 @@ static void dao__test_tc32_prehash_nonblocking(dm_in const char *pcRoot)
                          "{\"episode\":\"ep-003\",\"subtask\":\"大文件\",\"goal\":\"测预哈希\","
                          "\"kind\":\"固定\",\"stage\":\"S5\"}",
                          &stOut, &stErr);
-    (void)dao_json_parse(stOut.pcData, &pstJ, &stErr);
-    (void)snprintf(acTaskHeavy, sizeof(acTaskHeavy), "%s", dao_json_obj_get(pstJ, "task")->u.pcStr);
-    dao_json_free(pstJ);
+    dao__extract_str_field(stOut.pcData, "task", acTaskHeavy, sizeof(acTaskHeavy));
     dao__select_chain(pstCtx, &stHeavy, acTaskHeavy, DM_TRUE);
 
     (void)dao__call_tool(pstCtx, &stFast, "dao_start_task",
                          "{\"episode\":\"ep-003\",\"subtask\":\"短写\",\"goal\":\"测非阻塞\","
                          "\"kind\":\"固定\",\"stage\":\"S5\"}",
                          &stOut, &stErr);
-    (void)dao_json_parse(stOut.pcData, &pstJ, &stErr);
-    (void)snprintf(acTaskFast, sizeof(acTaskFast), "%s", dao_json_obj_get(pstJ, "task")->u.pcStr);
-    dao_json_free(pstJ);
+    dao__extract_str_field(stOut.pcData, "task", acTaskFast, sizeof(acTaskFast));
 
     memset(&stArg, 0, sizeof(stArg));
     stArg.pcRoot = pcRoot;
@@ -1197,9 +1190,7 @@ static void dao__test_w2_fixes_extra(dm_io dao_ctx_st *pstCtx, dm_in const char 
       "  - 有方案\\n  - 有素材\\nlifecycle: 在用\\nversion: 1\\n---\\n# 制作法\\n\"}",
       &stOut, &stErr);
   CHECK(DAO_ERR_OK == eRc, "W2-07 draft fa-plan for level test");
-  (void)dao_json_parse(stOut.pcData, &pstJ, &stErr);
-  (void)snprintf(acDraft, sizeof(acDraft), "%s", dao_json_obj_get(pstJ, "draft")->u.pcStr);
-  dao_json_free(pstJ);
+  dao__extract_str_field(stOut.pcData, "draft", acDraft, sizeof(acDraft));
   dao_sb_clear(&stArgs);
   (void)dao_sb_appendf(&stArgs, "{\"draft\":\"%s\",\"decision\":\"定等级\",\"level\":\"小\"}",
                        acDraft);
@@ -1298,25 +1289,6 @@ static void dao__setup_p6_repo(dm_in const char *pcRoot)
   (void)dao_sb_appendf(&stP, "%s/yong/p6-flow/shi/public/common/shi-side.md", pcRoot);
   dao__write_str_file(stP.pcData, pcShi);
   dao_sb_free(&stP);
-  return;
-}
-
-static void dao__extract_str_field(dm_in const char *pcJson, dm_in const char *pcKey,
-                                   dm_out char *pcOut, dm_in size_t uOutSz)
-{
-  dao_json_st *pstJ = NULL;
-  dao_error_st stErr;
-
-  pcOut[0] = '\0';
-  if (DAO_ERR_OK == dao_json_parse(pcJson, &pstJ, &stErr))
-  {
-    const dao_json_st *pstV = dao_json_obj_get(pstJ, pcKey);
-    if ((NULL != pstV) && (DAO_JSON_STR == pstV->eType))
-    {
-      (void)snprintf(pcOut, uOutSz, "%s", pstV->u.pcStr);
-    }
-    dao_json_free(pstJ);
-  }
   return;
 }
 
@@ -1636,19 +1608,19 @@ static void dao__test_p6_gates_rated_export(dm_io dao_ctx_st *pstCtx, dm_in cons
   eRc = dao__call_tool(pstCtx, &stDir, "dao_export", "{\"episode\":\"P6-01\",\"format\":\"html\"}",
                        &stOut, &stErr);
   {
-    const char *pcG1 = strstr(stOut.pcData, "S1 \xc2\xb7 \xe7\xad\x96\xe5\x88\x92");
-    const char *pcG2 = strstr(stOut.pcData, "S2 \xc2\xb7 \xe5\xbc\x80\xe5\x8f\x91");
+    const char *pcData = (NULL != stOut.pcData) ? stOut.pcData : "";
+    const char *pcG1 = strstr(pcData, "S1 \xc2\xb7 \xe7\xad\x96\xe5\x88\x92");
+    const char *pcG2 = strstr(pcData, "S2 \xc2\xb7 \xe5\xbc\x80\xe5\x8f\x91");
     CHECK((DAO_ERR_OK == eRc) && (NULL != pcG1) && (NULL != pcG2) && (pcG1 < pcG2) &&
-              (NULL != strstr(stOut.pcData, "\xe5\x87\x80\xe8\x80\x97\xe6\x97\xb6")) &&
-              (NULL != strstr(stOut.pcData, "\xe6\x9c\xac\xe6\x9c\x9f\xe5\x8e\x9f\xe5\x9c\xb0"
-                                            "\xe6\x94\xb9\xe5\x8d\xa1")) &&
-              (NULL == strstr(stOut.pcData, "http://")) &&
-              (NULL == strstr(stOut.pcData, "https://")),
+              (NULL != strstr(pcData, "\xe5\x87\x80\xe8\x80\x97\xe6\x97\xb6")) &&
+              (NULL != strstr(pcData, "\xe6\x9c\xac\xe6\x9c\x9f\xe5\x8e\x9f\xe5\x9c\xb0"
+                                      "\xe6\x94\xb9\xe5\x8d\xa1")) &&
+              (NULL == strstr(pcData, "http://")) && (NULL == strstr(pcData, "https://")),
           "P6 HTML export groups S1·策划 before S2·开发, shows 净耗时 & rework candidates, 0 URLs");
   }
   eRc = dao__call_tool(pstCtx, &stDir, "dao_export", "{\"episode\":\"P6-01\",\"format\":\"md\"}",
                        &stOut, &stErr);
-  CHECK((DAO_ERR_OK == eRc) &&
+  CHECK((DAO_ERR_OK == eRc) && (NULL != stOut.pcData) &&
             (NULL != strstr(stOut.pcData, "## S1 \xc2\xb7 \xe7\xad\x96\xe5\x88\x92")) &&
             (NULL != strstr(stOut.pcData, "## S2 \xc2\xb7 \xe5\xbc\x80\xe5\x8f\x91")) &&
             (NULL != strstr(stOut.pcData, "\xe5\x87\x80\xe8\x80\x97\xe6\x97\xb6")) &&
@@ -3413,6 +3385,91 @@ static void dao__check_slub_zero_leak(void)
   return;
 }
 
+static void dao__test_long_device_e2e(void)
+{
+  char acOrig[256];
+  bool_t bHadOrig = DM_FALSE;
+  dao_sb_st stRoot;
+  dao_sb_st stDev;
+  dao_sb_st stOut;
+  dao_sb_st stArgs;
+  dao_actor_st stPost;
+  dao_ctx_st *pstCtx = NULL;
+  dao_error_st stErr;
+  char acT[64];
+  dao_err_code_et eRc = DAO_ERR_OK;
+
+  memset(acOrig, 0, sizeof(acOrig));
+  if (DM_OK == dao_plat_getenv("DAO_DEVICE", acOrig, sizeof(acOrig)))
+  {
+    bHadOrig = DM_TRUE;
+  }
+  (void)dm_os_setenv("DAO_DEVICE", "macos-26-arm64-maccloud-runner-0123456789abcde-host-alpha001");
+
+  dao_sb_init(&stDev);
+  dao_sb_init(&stOut);
+  dao_sb_init(&stArgs);
+  dao__make_actor(&stPost, DAO_ROLE_POST, "岗·longdev", DM_FALSE);
+  dao__make_tmp_path("dao_long_dev_e2e", &stRoot);
+  dao__setup_fixture_repo(stRoot.pcData);
+
+  CHECK((DAO_ERR_OK == dao_records_device_name(&stDev)) && (32u == stDev.uLen),
+        "DAO-096 long-device device_name capped to 32 chars");
+  eRc = dao_ctx_open(stRoot.pcData, "test-flow", &pstCtx, &stErr);
+  CHECK((DAO_ERR_OK == eRc) && (NULL != pstCtx), "DAO-096 long-device dao_ctx_open ok");
+  if (NULL != pstCtx)
+  {
+    eRc = dao__call_tool(pstCtx, &stPost, "dao_start_task",
+                         "{\"episode\":\"ep-096\",\"subtask\":\"长主机名\","
+                         "\"goal\":\"验证60字符设备名端到端\",\"kind\":\"固定\",\"stage\":\"S5\"}",
+                         &stOut, &stErr);
+    CHECK(DAO_ERR_OK == eRc, "DAO-096 long-device dao_start_task ok");
+    dao__extract_str_field(stOut.pcData, "task", acT, sizeof(acT));
+    CHECK((strlen(acT) > 0u) && (strlen(acT) < 63u) && (NULL != stDev.pcData) &&
+              (NULL != strstr(acT, stDev.pcData)),
+          "DAO-096 long-device generated task id contains 32-char device and fits in char[64]");
+
+    dao_sb_clear(&stArgs);
+    (void)dao_sb_appendf(&stArgs, "{\"task\":\"%s\",\"upstream\":\"等待上游\"}", acT);
+    CHECK(DAO_ERR_OK == dao__call_tool(pstCtx, &stPost, "dao_wait", stArgs.pcData, &stOut, &stErr),
+          "DAO-096 long-device dao_wait ok");
+
+    dao_sb_clear(&stArgs);
+    (void)dao_sb_appendf(&stArgs,
+                         "{\"task\":\"%s\",\"card\":\"dao-root\",\"preconditions\":[1,2],"
+                         "\"reason\":\"long device e2e\",\"expected\":\"pass\"}",
+                         acT);
+    CHECK(DAO_ERR_OK ==
+              dao__call_tool(pstCtx, &stPost, "dao_select", stArgs.pcData, &stOut, &stErr),
+          "DAO-096 long-device dao_select ok");
+
+    dao_sb_clear(&stArgs);
+    (void)dao_sb_appendf(&stArgs, "{\"task\":\"%s\",\"reason\":\"长设备名测试清理\"}", acT);
+    CHECK(DAO_ERR_OK ==
+              dao__call_tool(pstCtx, &stPost, "dao_abandon", stArgs.pcData, &stOut, &stErr),
+          "DAO-096 long-device dao_abandon ok");
+
+    dao_ctx_free(pstCtx);
+  }
+
+  (void)dm_fs_rm_rf(stRoot.pcData);
+  dao_sb_free(&stRoot);
+  dao_sb_free(&stDev);
+  dao_sb_free(&stArgs);
+  dao_sb_free(&stOut);
+  dao_actor_free(&stPost);
+
+  if (DM_TRUE == bHadOrig)
+  {
+    (void)dm_os_setenv("DAO_DEVICE", acOrig);
+  }
+  else
+  {
+    (void)dm_os_unsetenv("DAO_DEVICE");
+  }
+  return;
+}
+
 int main(void)
 {
   dao_sb_st stRoot;
@@ -3485,6 +3542,7 @@ int main(void)
 
   (void)dm_fs_rm_rf(stRoot.pcData);
   dao_sb_free(&stRoot);
+  dao__test_long_device_e2e();
   dao__check_slub_zero_leak();
   (void)printf("test_dao_engine: %d passed, %d failed\n", s_iPass, s_iFail);
   return (0 == s_iFail) ? 0 : 1;

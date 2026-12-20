@@ -933,6 +933,128 @@ static void dao__tc_idx_edges_and_overwrite(void)
   return;
 }
 
+static void dao__tc_device_name_cap(void)
+{
+  char acOrig[256];
+  bool_t bHadOrig = DM_FALSE;
+  dao_sb_st stA;
+  dao_sb_st stA2;
+  dao_sb_st stB;
+  dao_sb_st stDirty;
+  dao_sb_st stTmp;
+  dao_record_store_st stStore;
+  const char *pcLongA = "macos-26-arm64-maccloud-runner-0123456789abcde-host-alpha001";
+  const char *pcLongB = "macos-26-arm64-maccloud-runner-0123456789abcde-host-beta0002";
+  const char *pcExact32 = "dev_0123456789_0123456789_abcdef";
+  const char *pcDirty60 = "macos.26 arm64/maccloud\\runner:0123456789abcde.host alpha001";
+  size_t uIdx = 0u;
+  bool_t bHexOk = DM_TRUE;
+  bool_t bCharsOk = DM_TRUE;
+
+  memset(acOrig, 0, sizeof(acOrig));
+  if (DM_OK == dao_plat_getenv("DAO_DEVICE", acOrig, sizeof(acOrig)))
+  {
+    bHadOrig = DM_TRUE;
+  }
+
+  dao_sb_init(&stA);
+  dao_sb_init(&stA2);
+  dao_sb_init(&stB);
+  dao_sb_init(&stDirty);
+  dao_sb_init(&stTmp);
+
+  /* T1: short device name unchanged */
+  (void)dm_os_setenv("DAO_DEVICE", "DEVBOX");
+  DAO_CHECK((DAO_ERR_OK == dao_records_device_name(&stA)) && (6u == stA.uLen) &&
+                (0 == strcmp(stA.pcData, "DEVBOX")),
+            "DEV-01 short device name unchanged");
+
+  /* T2: exact 32-char boundary unchanged */
+  (void)dm_os_setenv("DAO_DEVICE", pcExact32);
+  DAO_CHECK((DAO_ERR_OK == dao_records_device_name(&stA)) && (32u == stA.uLen) &&
+                (0 == strcmp(stA.pcData, pcExact32)),
+            "DEV-02 exact 32-char device name unchanged verbatim");
+
+  /* T3: 60-char capped to exact 32 chars (25 prefix + '_' + 6 lowercase hex) & deterministic */
+  (void)dm_os_setenv("DAO_DEVICE", pcLongA);
+  DAO_CHECK(DAO_ERR_OK == dao_records_device_name(&stA), "DEV-03 60-char device name #1 ok");
+  DAO_CHECK(DAO_ERR_OK == dao_records_device_name(&stA2), "DEV-03 60-char device name #2 ok");
+  if ((NULL != stA.pcData) && (32u == stA.uLen))
+  {
+    for (uIdx = 26u; uIdx < 32u; uIdx++)
+    {
+      char c = stA.pcData[uIdx];
+      if (!((('0' <= c) && (c <= '9')) || (('a' <= c) && (c <= 'f'))))
+      {
+        bHexOk = DM_FALSE;
+      }
+    }
+  }
+  else
+  {
+    bHexOk = DM_FALSE;
+  }
+  DAO_CHECK((32u == stA.uLen) && (NULL != stA.pcData) && (NULL != stA2.pcData) &&
+                (0 == strcmp(stA.pcData, stA2.pcData)) &&
+                (0 == memcmp(stA.pcData, "macos-26-arm64-maccloud-r", 25u)) &&
+                ('_' == stA.pcData[25]) && (DM_TRUE == bHexOk),
+            "DEV-03 60-char capped==32 deterministic 25+_+6hex");
+
+  /* T4: two 60-char hosts sharing 45-char prefix yield distinct 6-hex hashes */
+  (void)dm_os_setenv("DAO_DEVICE", pcLongB);
+  DAO_CHECK((DAO_ERR_OK == dao_records_device_name(&stB)) && (32u == stB.uLen) &&
+                (0 == memcmp(stB.pcData, "macos-26-arm64-maccloud-r", 25u)) &&
+                (0 != strcmp(stA.pcData, stB.pcData)),
+            "DEV-04 distinct 60-char hosts with identical 45-char prefix produce distinct hashes");
+
+  /* T5: dot/space/slash sanitization before cap/hash */
+  (void)dm_os_setenv("DAO_DEVICE", pcDirty60);
+  DAO_CHECK((DAO_ERR_OK == dao_records_device_name(&stDirty)) && (32u == stDirty.uLen),
+            "DEV-05 dirty 60-char hostname capped to 32");
+  if (NULL != stDirty.pcData)
+  {
+    for (uIdx = 0u; uIdx < stDirty.uLen; uIdx++)
+    {
+      unsigned char uc = (unsigned char)stDirty.pcData[uIdx];
+      if (!((('A' <= uc) && (uc <= 'Z')) || (('a' <= uc) && (uc <= 'z')) ||
+            (('0' <= uc) && (uc <= '9')) || ('-' == uc) || ('_' == uc)))
+      {
+        bCharsOk = DM_FALSE;
+      }
+    }
+  }
+  else
+  {
+    bCharsOk = DM_FALSE;
+  }
+  DAO_CHECK(DM_TRUE == bCharsOk, "DEV-05 sanitized output strictly matches ASCII [A-Za-z0-9_-]");
+
+  /* T6: dao_records_store_init direct pcDevice > 32 chars also capped & matches */
+  dao__mk_tmp("devcap", &stTmp);
+  DAO_CHECK(DAO_ERR_OK == dao_records_store_init(stTmp.pcData, pcLongA, &stStore),
+            "DEV-06 dao_records_store_init with 60-char direct pcDevice succeeds");
+  DAO_CHECK((NULL != stStore.pcDevice) && (32u == strlen(stStore.pcDevice)) &&
+                (0 == strcmp(stStore.pcDevice, stA.pcData)),
+            "DEV-06 direct pcDevice capped==32 and matches dao_records_device_name");
+  dao_records_store_free(&stStore);
+
+  if (DM_TRUE == bHadOrig)
+  {
+    (void)dm_os_setenv("DAO_DEVICE", acOrig);
+  }
+  else
+  {
+    (void)dm_os_unsetenv("DAO_DEVICE");
+  }
+
+  dao_sb_free(&stTmp);
+  dao_sb_free(&stDirty);
+  dao_sb_free(&stB);
+  dao_sb_free(&stA2);
+  dao_sb_free(&stA);
+  return;
+}
+
 static void dao__tc_slub_zero_leak(void)
 {
   size_t uTagCount = dm_mem_tag_count();
@@ -974,6 +1096,7 @@ int main(int argc, char **argv)
   dao__tc_lib_4b_bsearch();
   dao__tc_rbtree_scale_2000();
   dao__tc_idx_edges_and_overwrite();
+  dao__tc_device_name_cap();
   dao__tc_slub_zero_leak();
 
   printf("test_dao_state: %d passed, %d failed\n", g_iPass, g_iFail);

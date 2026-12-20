@@ -36,9 +36,9 @@ jobs:
         uses: msys2/setup-msys2@v2
         with:
           msystem: UCRT64
+          path-type: inherit
           update: true
           install: >-
-            git
             mingw-w64-ucrt-x86_64-gcc
             mingw-w64-ucrt-x86_64-cmake
             mingw-w64-ucrt-x86_64-ninja
@@ -87,6 +87,9 @@ jobs:
         if: runner.os == 'Windows'
         shell: msys2 {0}
         run: |
+          GIT_BIN="$(which git)" && echo "git=${GIT_BIN}" && test "${GIT_BIN}" != "/usr/bin/git" && git --version
+          (which python3 && python3 --version) || (which python && python --version)
+
           DM_WIN_DIR="$(cygpath -m "${RUNNER_TEMP}/dm")"
           B_C="$(cygpath -m "${RUNNER_TEMP}/build-dao-c")"
           B_CODE="$(cygpath -m "${RUNNER_TEMP}/build-dao-code")"
