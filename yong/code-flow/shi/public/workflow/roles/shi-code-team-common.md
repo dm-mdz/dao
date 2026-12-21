@@ -13,8 +13,8 @@ preconditions:
   - 已收到明确边界、可执行 Done means 与零重叠白名单目录的派活单
   - 已加载 code-flow 技能，且可用本岗身份访问 dao CLI 或 MCP
 lifecycle: 在用
-version: 11
-derived_from: 继承 shi-code-team 与 shi-ti-base-common；v4–v10 定降熵、行数、换班、最小 diff、DFX、日志、基准端与 70% 水位；v11（DAO-089）补 ≤60 行切片卡、同岗动态复制与降轮次单测指针
+version: 13
+derived_from: 继承 shi-code-team 与 shi-ti-base-common；v4–v12（DAO-089/100）定降熵、最小 diff、DFX、切片卡、固定工作区与 5 步双关；v13（DAO-101）补不可变快照清单交接即释放与返修优先抢占
 ---
 # shi-code-team-common 研发岗位通用施工基线
 
@@ -58,7 +58,7 @@ flowchart TD
 
 ## 原则
 
-1. **派活缺要素先补齐，严守物理白名单**：开工前核派活切片卡含「`≤ 60` 行精炼契约+精确 `file:line` 锚点、目标/省略项、零重叠白名单、可执行 `Done means`、回报三栏」（禁喂全本长白板）；涉 `> 15` 文件/`≥ 2` 无耦合子目录按 `fa-code-wbs-concurrency` 同岗动态复制分 Worktree 并发；编码岗只在专属 Worktree 本地 `fix/*` 改白名单文件，绝不直推主干或擅改受控公共底座。
+1. **派活缺要素先补齐，严守固定工作区与白名单**：开工前核切片卡含「`≤ 60` 行契约+`file:line` 锚点、目标/省略项、零重叠白名单、可执行 `Done means`、回报三栏」（禁喂全本白板）；涉 `> 15` 文件/`≥ 2` 无耦合子目录走 `fa-code-wbs-concurrency` 同岗复制分槽并发；编码岗 **1 人 1 固定命名工作区（`≤ 活跃研发数 N`，禁按单无限新开；弹性槽退役即删）**，仅改白名单文件。获项目授权开启 `dev_branch_ci_push` 时守 **5 步双关与不可变快照交接即释放**：① 开干前拉最新 `<dev-branch>`（非 `main`）进固定工作区 → ② 工作区内开发编过，**禁提前合 `<dev-branch>`** → ③ 二次拉最新解冲突、编过+L1 绿，提交 `<commit_sha>` 过 `dao-code verify --require-ancestor origin/<dev-branch> --max-worktrees <K>` 导出 `build/` 外不可变快照清单（`<commit_sha>` + 产物 `sha256` + 回执）后，**立刻原地 `git switch -C fix/<next_id> origin/<dev-branch>` 接 Lookahead 下一无耦合模块（禁坐等测审）** → ④ **独立 QC（实时 `merge-base <commit_sha>` + 验 `sha256`）PASS + 独立 QA（审 `diff ...<commit_sha>`）PASS** 双关缺一不可（打回 `git stash push -u` 切回原分支原会话修） → ⑤ 双关全过后真快进直推 `<commit_sha>:<dev-branch>`，非快进 `stash→switch→rebase` 重验推再恢复新棒；未授权仅本地 commit；**永久禁直推 `main`/公网或擅改受控底座**（详 `shu-code-worktree-merge`）。
 2. **阴阳双轨查卡 + 高效减负**：
    - **阴类固定步**按精确卡号用 `dao select-chain` 一次选齐四层（重复同类用 `dao reuse`）；
    - **阳类创新步**带「入口道卡 + 具体目的 + 本岗身份」调 `dao search`，自动过滤无关岗位并置顶偏好包；
@@ -76,10 +76,10 @@ flowchart TD
 
 1. 核派活单（白名单、省略项、禁削弱测试、`Done means`、基准端清单）；有歧义亮假设问清；升级/修 Bug 前轻扫目标模块日志暗病（豁免明标）
 2. 调 `dao start-task`（阴类 `select-chain` / 阳类 `search`）；多步改码先列 `[步骤] -> 验证：[检查项]`
-3. 在 Worktree `fix/*` 分轨施工（日常守最小 diff、降熵清旧、有参考端 1:1 守清单）
+3. 在固定命名工作区基于 `origin/<dev-branch>` 切 `fix/*` 分轨施工（日常守最小 diff、降熵清旧、有参考端 1:1 守清单；禁按单无限新开工作区）
 4. 交回前跑 `git diff` 自查（0 越界/删弱旧断言、每行可溯）与高观测 L0–L3 DFX 自检
-5. 机械检索/校验合成批量脚本 1 轮出结果；调试期仅跑对应 1 个定向单测，收口跑齐本栈 `qi-code-build-gates`（`-Werror`、全量回归、内存检、格式与静态检查）留退出码与输出
-6. 调一步 `dao finish`（附真实门禁证据），按 `shu-ti-handoff` 落盘交接单，交 `≤ 20` 行三栏回报（做了/挂了/待拍板）
+5. 机械检索/校验合成批量脚本 1 轮出结果；调试期仅跑对应 1 个定向单测，交测/收口合并最新 `origin/<dev-branch>` 过 `dao-code verify --cwd . --require-ancestor origin/<dev-branch> --max-worktrees <K>` 与本栈 `qi-code-build-gates`（`-Werror`、全量回归、内存检、格式与静态检查）留退出码与输出
+6. 调一步 `dao finish`（附真实门禁证据与不可变快照清单），按 `shu-ti-handoff` 落盘交接单，交 `≤ 20` 行三栏回报并立刻接领 Lookahead 下一独立模块（遇返修优先抢占切回原分支原会话）
 
 ## AI 做不到的
 

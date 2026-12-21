@@ -13,25 +13,23 @@ preconditions:
   - 交付产物具备可核验路径、commit SHA 或 sha256 前 12 位指纹
   - 已明确接收方、下一阶段聚焦目标与验收标准
 lifecycle: 在用
-version: 10
-derived_from: 继承自 shu-ti-handoff v8–v9（DAO-078/087）；v10（DAO-088）确立双通道语言（AI 间电报体英文/对人中文大白话）并精简赘词守安全预算
+version: 12
+derived_from: 继承自 shu-ti-handoff v8–v11（DAO-078/087/088/098）；v12（DAO-102）清理公有卡个人习惯词并对齐三段式对人汇报正本（shu-ti-agent-doc-craft）
 ---
 # shu-ti-handoff 跨会话交接、压缩后胶囊与脱敏账本术
 
 ## 原则
 
-1. **防压缩失忆双正本（白板 + `STATE.md ≤ 2 KB`）**：多轮共识归项目白板；执行收口原地更 `STATE.md ≤ 2 KB` 硬事实。刚压缩先核 `post_compact_capsule`，禁凭记忆猜。
-2. **双层按岗交接**：换班落受控目录（草稿放 `$TMPDIR`，`≤ 2` 文件单步活免建单直交 `≤ 20` 行回报）；AI 自主摘要，分**静态底盘指针**（项目地图/红线/白板）+ **按岗差异要素**（冷盲质检隔离开发辩解；五岗细表与 1M 经济热切见 Harness 卡）。
-3. **时间戳 + 指针 + 脱敏 + 双通道语言与硬口径**：首行写时间与漂移警示；设计/白板/diff 只写路径单号，附 `sha256` 前 12 位/commit 与必读卡号；敏感用 `<REDACTED>`；**双通道语言**：AI 间内部协作（派单/交卷/交接单）禁英文教学/纠错块与客套，用高密度电报体英文（`key=val`/`file:line`、`≤ 20` 行）；对人类直面保持中文大白话与英文学习块。严守三栏账本与《高频验收与执行术语硬口径表》。
+1. **防压缩失忆双正本（白板 + `STATE.md ≤ 2 KB`）**：多轮共识归白板；执行收口原地更 `STATE.md ≤ 2 KB` 硬事实；刚压缩先核 `post_compact_capsule`，禁凭记忆猜。
+2. **双层按岗交接**：换班落受控目录（草稿放 `$TMPDIR`，`≤ 2` 文件单步免单直交 `≤ 20` 行回报）；AI 自主摘要，分**静态底盘指针** + **按岗差异要素**（冷盲质检隔离开发辩解；五岗细表与 1M 热切见 Harness 卡）。
+3. **时间戳 + 指针 + 脱敏 + 非对称双通道与硬口径**：首行写时间与漂移警示；设计/白板/diff 只写路径单号，附 `sha256` 前 12 位/commit 与必读卡号；敏感用 `<REDACTED>`；**非对称双通道**：AI 间上行/平级用电报体英文（`key=val`/`file:line`、`≤ 20` 行，禁客套长文）；**下行老板核心原话与红线严禁摘要改写或放可截断记忆尾部**，原文落 `dao settled(scope=全局)`（`start-task` 吐 `active_redlines`）或独立红线正本；面向人类守三段式汇报（1-2句结论/编号小表/A-B-C，纯中文状态零emoji）。严守三栏账本与《高频验收与执行术语硬口径表》。
 
 ## 执行清单
 
-1. 核对交付路径、commit SHA / `sha256` 前 12 位与实时分支状态
-2. 原地更新 `STATE.md`（`≤ 2 KB`）或白板，保压后胶囊最新
-3. 交接首行写时间戳与漂移警示，附 3–5 条接手自查命令
-4. 写交付指纹、关键决定、禁碰区、避坑与下会话必读卡号（只放指针不抄全文）
-5. 全文脱敏（`<REDACTED>`），按三栏账本与术语硬口径表区分亲验/自报/未验证
-6. 发 `≤ 20` 行回报（热切宿主按「一之二」触发）；接手方自查后写「接收」或「退回」
+1. 核交付路径、commit SHA / `sha256` 前 12 位与分支，原地更 `STATE.md`（`≤ 2 KB`）或白板
+2. 交接首行写时间与漂移警示，附 3–5 条自查命令、交付指纹、禁碰区与下会话必读卡号（仅指针）
+3. 脱敏（`<REDACTED>`），按三栏账本与术语硬口径表区分亲验/自报/未验证
+4. 发 `≤ 20` 行回报（热切按「一之二」）；接手方自查后写「接收」或「退回」
 
 ## AI 做不到的
 
@@ -39,30 +37,30 @@ derived_from: 继承自 shu-ti-handoff v8–v9（DAO-078/087）；v10（DAO-088�
 
 ## 做法
 
-### 一、交接文件 6 块最小模板（静态底盘 + 按岗要素）
+### 一、交接文件 6 块最小模板（静态底盘指针 + 按岗要素）
 
-1. **时间戳与警示**：`timestamp=YYYY-MM-DD HH:MM — valid at write time only; verify live state before acting.`（对人可读版可附中文）
-2. **接手自查**：3–5 条只读命令（`git status -sb`、分支、指纹、服务状态）。
-3. **底盘与交付指针**：项目地图、已拍板路径/单号及 `sha256` 前 12 位 / commit。
-4. **按岗要素与禁区**：本岗聚焦/避坑/保护路径（冷盲质检隔离开发辩解；五岗细表见 Harness 卡）。
-5. **下会话必读**：技能名、核心卡号与下一步焦点。
-6. **脱敏确认**：0 明文凭据与隐私（均替换 `<REDACTED>`）。
+1. **时间与警示**：`timestamp=YYYY-MM-DD HH:MM — valid at write time only; verify live state before acting.`
+2. **自查命令**：3–5 条只读命令（`git status -sb`、分支、指纹、服务状态）。
+3. **底盘指针**：项目地图、已拍板路径/单号、`sha256` 前 12 位/commit 与红线正本路径（不抄全文）。
+4. **按岗与禁区**：本岗聚焦/避坑/保护路径（冷盲质检隔离开发辩解；五岗见 Harness 卡）。
+5. **必读与脱敏**：下会话技能/卡号/焦点；0 明文凭据（`<REDACTED>`）。
 
-### 一之二、宿主热切交接协议
+### 一之二、宿主热切交接与防残缺唤醒协议（P8 + C4 + P11）
 
-- **触发与降级**：具延迟热切（`defer_after_turn=true`）宿主在红区（`compact_count ≥ 5`）、跨模块或 1M 波次经济水位启用（**同单返修严禁因经济水位切会话**）；无则或遇熔断回落管理者换新或 3–5 行口令。
-- **四步契约**：① 收口最小活、清后台且 `git status` 净；② 落盘（主控写 `STATE.md ≤ 2 KB`，一线写交接单 `≤ 2 KB` 禁改 `STATE.md`）；③ AI 自主摘要（`≤ 2 KB`）+ 指针 + 卡点指纹触发热切；④ 轮末切 0 压缩新会话（原身份延续不退休 `roster.json`），首轮仅注 1 次胶囊。
-- **三禁区**：① 宿主**永不覆写 `STATE.md`**；② 禁中途腰斩与同单返修误切；③ 禁绕过连换 `≥ 2` 次熔断与禁私切模。
+- **触发与 1M 重校**：具延迟热切（`defer_after_turn=true`）宿主在红区（`compact_count ≥ 5`）、黄区跨模块或 1M 自然收口转无关新模块且 **`≥ 40–45 万`** 启用（**`compacts=0–2` 在途 `200K–300K` 与同单返修严禁切**保 `94.7%+` 缓存）；无则或熔断回落管理者换新或 3–5 行口令。
+- **双端防残缺与遇阻反醒**：① **发送端留径**：收口净工作区先落盘显式路径（主控 `STATE.md ≤ 2 KB`，一线交接单 `≤ 2 KB` 禁改 `STATE.md`），看板派单配 `≤ 60` 行纯指针简报，轮末热切（不退 `roster.json`）；② **接收端先读后动**：接班/接单首轮遇 `kernel_fallback` 断头摘要或 0 正文仅标题派单，**必先 `read_file` 交接单/`STATE.md`/白板（见记忆截断先读全）再开 `dao` 任务禁盲猜**；缺指针或遇阻塞**禁纯文字静默停轮，必经显式唤醒通道发 `≤ 5` 行 `ACK_NEED_SPEC`/`BLOCKED` 反醒上游**。
+- **三禁区**：① 宿主**永不覆写 `STATE.md`**；② 禁腰斩与在途/返修误切；③ 禁绕连换 `≥ 2` 次熔断与禁私切模。
 
 ### 二、`≤ 20` 行双通道标准回报模板（AI 间电报体英文 / 对人中文大白话）
 
 ```text
-# AI->AI internal handoff (telegraphic English, 0 teaching blocks, <=20 lines):
+# AI->AI internal handoff (telegraphic English, zero fluff, <=20 lines):
 status=<READY|BLOCKED|FAIL|DECIDE> summary="<1-line conclusion>"
 verified="<cmd> exit=<rc>" evidence=<direct|indirect(reason)>
 artifacts="<path>:<sha256_12|commit>" boundary="untouched=<dirs/branch>"
-handoff="<path/STATE.md updated, redacted>" decide="<A(rec)/B/C if any>"
-# Human-facing: keep plain Chinese conclusion-first + personal English learning block.
+redlines_ack="<active_redlines count/id>" handoff="<path/STATE.md updated, redacted>"
+decide="<A(rec)/B/C if any>"
+# Human-facing: 3-part plain Chinese (conclusion -> 1/2/3 or table -> A/B/C), zero emoji; see shu-ti-agent-doc-craft.
 ```
 
 ### 三、防失忆三栏状态账本
@@ -104,4 +102,4 @@ handoff="<path/STATE.md updated, redacted>" decide="<A(rec)/B/C if any>"
 
 ## 来源与继承
 
-- 挂 `fa-ti-judge` 下，引用 `dao-ti-03`；v4–v9（DAO-065/078/087）；v10（DAO-088）确立 AI 间电报体英文 / 对人中文大白话双通道语言，保留第 1/9 行唯一正本。
+- 挂 `fa-ti-judge` 下，引用 `dao-ti-03`；v4–v11（DAO-065/078/087/088/098）；v12（DAO-102）清理个人习惯词并对齐三段式对人汇报正本（`shu-ti-agent-doc-craft`），保留第 1/9 行唯一正本。

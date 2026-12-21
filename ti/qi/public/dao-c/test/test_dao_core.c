@@ -239,6 +239,8 @@ static void dao__tc_02_toml_config(void)
   DAO_CHECK(9000u == stCfg.stCards.uWarnBytes, "TC02 flow override warn_bytes");
   DAO_CHECK(12288u == stCfg.stCards.uSplitBytes, "TC02 base preserved split_bytes");
   DAO_CHECK(2u == stCfg.stGate.u32MaxReworkRounds, "TC02 missing gate key default=2");
+  DAO_CHECK(fabs(stCfg.stGate.dReworkOverlapThreshold - 0.50) < 1e-9,
+            "TC02 default rework_overlap_threshold == 0.50");
   DAO_CHECK(fabs(stCfg.stSearch.dFavoriteBoost - 0.2) < 1e-9, "TC02 default favorite_boost == 0.2");
   DAO_CHECK((1u == stCfg.uApprovalLen) && (0 == strcmp(stCfg.pstApprovals[0].pcDomain, "ti")) &&
                 (0 == strcmp(stCfg.pstApprovals[0].pcAction, "edit")) &&
@@ -253,6 +255,34 @@ static void dao__tc_02_toml_config(void)
             "TC02 [[search.favorites]] parsed");
   DAO_CHECK((1u == stCfg.stGate.uReqLen) && (0 == strcmp(stCfg.stGate.pstReqList[0].pcStage, "S6")),
             "TC02 [gate.required_cards] parsed");
+  dao_config_free(&stCfg);
+
+  /* TC02b: rework_overlap_threshold custom override & invalid value clamping */
+  dao__test_write_file(stRoot.pcData, "yong/demo/config.toml",
+                       "[gate]\nrework_overlap_threshold = 0.80\n");
+  dao_err_clear(&stErr);
+  DAO_CHECK(DAO_ERR_OK == dao_config_load(stRoot.pcData, "demo", &stCfg, &stErr),
+            "TC02b load custom rework_overlap_threshold");
+  DAO_CHECK(fabs(stCfg.stGate.dReworkOverlapThreshold - 0.80) < 1e-9,
+            "TC02b custom rework_overlap_threshold == 0.80");
+  dao_config_free(&stCfg);
+
+  dao__test_write_file(stRoot.pcData, "yong/demo/config.toml",
+                       "[gate]\nrework_overlap_threshold = 1.50\n");
+  dao_err_clear(&stErr);
+  DAO_CHECK(DAO_ERR_OK == dao_config_load(stRoot.pcData, "demo", &stCfg, &stErr),
+            "TC02c load out-of-range rework_overlap_threshold");
+  DAO_CHECK(fabs(stCfg.stGate.dReworkOverlapThreshold - 0.50) < 1e-9,
+            "TC02c invalid rework_overlap_threshold (>1.0) clamped to 0.50");
+  dao_config_free(&stCfg);
+
+  dao__test_write_file(stRoot.pcData, "yong/demo/config.toml",
+                       "[gate]\nrework_overlap_threshold = 0.0\n");
+  dao_err_clear(&stErr);
+  DAO_CHECK(DAO_ERR_OK == dao_config_load(stRoot.pcData, "demo", &stCfg, &stErr),
+            "TC02d load zero rework_overlap_threshold");
+  DAO_CHECK(fabs(stCfg.stGate.dReworkOverlapThreshold - 0.50) < 1e-9,
+            "TC02d invalid rework_overlap_threshold (<=0.0) clamped to 0.50");
   dao_config_free(&stCfg);
 
   /* 非法语法与重复键精确报行号 + \uXXXX/\UXXXXXXXX + 悬空反斜杠 + 非有限浮点 */
@@ -1223,8 +1253,13 @@ static void dao__tc_13_init_flow(void)
               "TC13 README notes dual-root parallel");
     DAO_CHECK(NULL != strstr(pcRaw, "\xe5\x88\x9d\xe5\xa7\x8b\xe5\xb2\x97\xe4\xbd\x8d\xe7\xbc\x96\xe5\x88\xb6\xe8\xa1\xa8"),
               "TC13 README has initial role table");
-    DAO_CHECK(NULL != strstr(pcRaw, "\xe8\x96\x84\xe4\xb8\xbb\xe6\x8e\xa7 + \xe6\xb3\xa2\xe6\xac\xa1\xe5\xb7\xa5\xe5\xa4\xb4"),
-              "TC13 README notes thin coordinator + wave foreman skeleton");
+    DAO_CHECK(NULL != strstr(pcRaw,
+                             "\xe8\x96\x84\xe4\xb8\xbb\xe6\x8e\xa7 + "
+                             "\xe7\xba\xb5\xe5\x90\x91\xe9\xa2\x86\xe5\x9f\x9f"
+                             "\xe6\x9e\xb6\xe6\x9e\x84\xe5\xb8\x88/\xe4\xb8\xbb\xe5\x88\x9b"),
+              "TC13 README notes thin coordinator + vertical domain architect skeleton");
+    DAO_CHECK(NULL == strstr(pcRaw, "\xe8\x96\x84\xe4\xb8\xbb\xe6\x8e\xa7 + \xe6\xb3\xa2\xe6\xac\xa1\xe5\xb7\xa5\xe5\xa4\xb4"),
+              "TC13 README has no deprecated thin coordinator + wave foreman skeleton");
     DAO_CHECK(NULL != strstr(pcRaw,
                              "\xe6\x8c\x89\xe7\xb2\x92\xe5\xba\xa6\xe5\x88\x86\xe8\xb4\xa3\xe4\xb8\x8e\xe4\xb8\x89\xe6\xa1\xa3\xe9\x98\xb5\xe5\x9e\x8b\xe5\xae\x9a\xe4\xbd\x8d"),
               "TC13 README role table header matches granularity + three-tier formation");
@@ -1365,8 +1400,16 @@ static void dao__tc_13_init_flow(void)
                                "\xe6\x8c\x89\xe7\xb2\x92\xe5\xba\xa6\xe5\x88\x86\xe8\xb4\xa3\xe4\xb8\x8e\xe4\xb8\x89\xe6\xa1\xa3\xe9\x98\xb5\xe5\x9e\x8b\xe5\xae\x9a\xe4\xbd\x8d"),
                 "TC13 README uses granularity + three-tier formation header");
       DAO_CHECK(NULL != strstr(pcRaw,
+                               "\xe7\xba\xb5\xe5\x90\x91\xe9\xa2\x86\xe5\x9f\x9f"
+                               "\xe6\x9e\xb6\xe6\x9e\x84\xe5\xb8\x88 / \xe4\xb8\xbb\xe5\x88\x9b"),
+                "TC13 README foreman hint matches vertical domain architect spec");
+      DAO_CHECK(NULL != strstr(pcRaw,
+                               "\xe6\x8c\x89\xe5\x9f\x9f\xe7\x9b\xb4\xe7\xae\xa1"
+                               "\xe6\x9c\xac\xe5\x9f\x9f\xe6\x83\xb3+\xe5\x81\x9a"),
+                "TC13 README foreman hint notes vertical think+build ownership");
+      DAO_CHECK(NULL == strstr(pcRaw,
                                "\xe4\xbb\x85\xe8\x90\xbd\xe5\x9c\xb0\xe3\x80\x8c\xe5\x81\x9a\xe3\x80\x8d\xe9\x98\xb6\xe6\xae\xb5\xe5\xa4\xa7\xe6\xb4\xbb\xe5\x90\xaf\xe7\x94\xa8"),
-                "TC13 README foreman hint matches build-phase two-stage spec");
+                "TC13 README foreman hint has no deprecated build-phase-only wording");
       DAO_CHECK(NULL == strstr(pcRaw, "\xe5\x9b\x9b\xe5\xb1\x82\xe5\x8d\x8f\xe4\xbd\x9c"),
                 "TC13 foreman README has no deprecated 四层协作");
       DAO_CHECK(NULL == strstr(pcRaw, "\xe8\xae\xbe\xe8\xae\xa1\xe5\xb7\xa5\xe5\xa4\xb4"),

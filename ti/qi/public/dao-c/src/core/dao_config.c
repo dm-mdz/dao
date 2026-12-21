@@ -254,6 +254,7 @@ dao_err_code_et dao_config_default(dm_out dao_config_st *pstCfg)
   dao_sv_init(&pstCfg->stGate.stRequireDesignReviewStages);
   pstCfg->stGate.bRequireStructuredProblemOnFail = DM_FALSE;
   pstCfg->stGate.u32MaxReworkRounds = 2u;
+  pstCfg->stGate.dReworkOverlapThreshold = 0.50;
 
   pstCfg->stCtxHealth.u32YellowCompacts = 3u;
   pstCfg->stCtxHealth.u32RedCompacts = 5u;
@@ -447,6 +448,15 @@ static void dao__cfg_apply_cards_gate(dm_in const dao_json_st *pstRoot, dm_io da
       }
     }
     pstCfg->stGate.u32MaxReworkRounds = (uint32)dao__cfg_size(pstGate, "max_rework_rounds", 2u);
+    if (NULL != dao_json_obj_get(pstGate, "rework_overlap_threshold"))
+    {
+      double dThr = dao__cfg_double(pstGate, "rework_overlap_threshold", 0.50);
+      if (!((dThr > 0.0) && (dThr <= 1.0)))
+      {
+        dThr = 0.50;
+      }
+      pstCfg->stGate.dReworkOverlapThreshold = dThr;
+    }
     if ((NULL != pstReq) && (DAO_JSON_OBJ == pstReq->eType) && (pstReq->u.stObj.uLen > 0u))
     {
       size_t uIdx = 0u;

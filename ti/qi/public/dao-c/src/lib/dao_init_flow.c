@@ -200,7 +200,7 @@ static const char *dao__role_position_hint(dm_in const char *pcRole, dm_in size_
   }
   if (NULL != strstr(pcRole, "工头"))
   {
-    return "体层波次工头（仅落地「做」阶段大活启用，接已拍板正本做中观拆波、控水位与门禁收口）";
+    return "纵向领域架构师 / 主创（兼容旧别名「工头」：按域直管本域想+做、冻结跨域契约、控水位与直收 QC 第 1 轮闭环）";
   }
   if ((NULL != strstr(pcRole, "质检")) || (NULL != strstr(pcRole, "验收")) ||
       (NULL != strstr(pcRole, "测试")) || (NULL != strstr(pcRole, "审核")) ||
@@ -910,9 +910,9 @@ static dao_err_code_et dao__render_readme_md(dm_in const char *pcFlow, dm_in con
         "| `shi/{public,protected,private}/pack/` | 偏好包（硬锁 ≤ 2 层） | 0 层公共默认偏好包（`shi/public/pack/shi-%s-pack-default`）→ L1（项目/频道/书目）→ L2（系列/子端/分卷）；**L2→L1→公共包就近覆盖**；正式项目建偏好包，一次性小活直走公共包；同层大卡拆分经 `uses:` 挂接不计入继承深度 |\n"
         "| `shi/{protected,private}/tmp/` | 临时一次性任务单 | 存放非长期沉淀的团队/个人临时任务单与草稿，不污染正式卡库检查，开源导出（`dao oss-check` / `oss-export`）自动排除 |\n\n"
         "## 初始岗位编制表\n\n"
-        "本流自动继承体层 `ti/` **「薄主控 + 波次工头」协同骨架**与**三档阵型（小/中/大）**："
-        "宏观「想」段由薄主控扁平直管设计拆波、不设中间调度层，拍板写穿落盘正本；"
-        "落地「做」段大活启用波次工头隔噪长跑，小活降级直派单岗（CLI 顺序：`start-task` → `select-chain` / 选卡 → 执行 → 一步 `finish` 核 `delivery_receipt`）。\n\n"
+        "本流自动继承体层 `ti/` **「薄主控 + 纵向领域架构师/主创」协同骨架**与**甜点区阵型（小/中/大 + 绿基线小修快轨）**："
+        "中/大活按域切 1–3 条纵线直管本域想+做并冻结跨域契约（`≥3` 域复杂集成按需启串联岗），监督线（QC/0 压缩 QA）全程独立；"
+        "小活直派单岗闭环（CLI 顺序：`start-task --stage <阶段>` → `select-chain` / 选卡 → 执行 → 一步 `finish` 核 `delivery_receipt`）。\n\n"
         "| 岗位角色 | 按粒度分责与三档阵型定位 | `dao` 身份前缀示例 |\n"
         "| --- | --- | --- |\n",
         stTitleLine.pcData, pcFlow, pcFlow, pcFlow, pcFlow, pcFlow, pcFlow, pcFlow, pcFlow, pcFlow,

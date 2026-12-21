@@ -12,8 +12,8 @@ preconditions:
   - 当前目录为目标业务或底座仓库根目录，本机配置已指明工具路径
   - 测试运行目录与用户真实配置目录已物理隔离
 lifecycle: 在用
-version: 9
-derived_from: 整合跨栈门禁、内存护栏与复核；v4–v8（DAO-092）定 5 档行数、倒挂对账、分层快验、双轴白名单与五防线反寄养；v9（DAO-094）补 --report-bloat、零引用死文件/级联孤儿扫描与反寄养闭环
+version: 10
+derived_from: 跨栈门禁、内存护栏与复核；v4–v9（DAO-092/094）定5档行数、白名单、五防线与--report-bloat/死码反寄养闭环；v10（DAO-100）补verify祖先防旧包与工作区定额门禁
 ---
 # qi-code-build-gates 跨栈静态门禁、泄密扫描与交付一键复核工具集
 
@@ -52,7 +52,7 @@ derived_from: 整合跨栈门禁、内存护栏与复核；v4–v8（DAO-092）�
 | 前端单测实图 | `pnpm run fe:test`、`node tool/verify/verify_html.mjs` | Vitest 单测；真实 Chrome 点击截图 + 0 JS 报错 | 全绿 + 0 Error |
 | Flutter 强检 | `cd mobile && dart analyze --fatal-infos && flutter test` | Dart 静态强检（含 info）与移动端单测 | `No issues found!` + 全绿 |
 | 泄密与假数据 | `node tool/scan_release.mjs` | 密钥、凭证、个人配置、生产目录 fixture 与路径泄漏 | `PASS: 0 findings` |
-| 独立 QA 复核 | `dao-code verify --cwd . --cmd "<命令>" --out <产物> --report-out <json>` | 验 commit 在分支、工作区净、重跑门禁测试、算 SHA-256、宿主洁净 | `exit 0` / `RESULT: PASS` |
+| 独立 QA 复核 | `dao-code verify --cwd . --require-ancestor origin/<dev-branch> --max-worktrees <K> --cmd "<命令>" --out <产物> --report-out <json>` | 防旧包回滚与工作区超额/僵尸、验 commit/净区、重跑门禁、算 SHA-256 | `exit 0` / `RESULT: PASS` |
 | `dao` 开源门禁 | `dao --root "$DAO_ROOT" oss-check` / `oss-export <dest>` | 三档边界、零硬编码路径与密钥扫描（见 `qi-ti-oss-gate`） | `findings=0` |
 | 架构打包门禁 | `python3 tools/check_arch.py --all` / `--check-packaging <os>` | 分层依赖、表读写隔离、敏感帧、零业务缓存、双阶段 SHA-256 打包与白名单 diff | `exit 0` |
 | 降熵死码闭环 | `check_arch.py --report-bloat` + 零引用/级联扫描 | 膨胀报表、动态导入/barrel/路由零生产引用死文件与级联探测 + 反寄养硬拦（详做法四.5） | `exit 0`（0 死码/0 寄养） |
@@ -70,12 +70,12 @@ derived_from: 整合跨栈门禁、内存护栏与复核；v4–v8（DAO-092）�
 
 **统一配套规则（7 条）**：
 1. **嵌套深度**：推荐 ≤ 3 层，硬红线 ≤ 4 层。
-2. **三类文件直接豁免**：自动生成代码、纯静态配置/数据表、自动化测试文件（及一次性单文件脚本、纯文档）。
-3. **存量超标老文件**：不为了凑数字强行乱拆，用**棘轮门禁锁死“只降不涨”**，轮到重构或修改时顺手按职责拆清。
-4. **防硬劈碎文件**：严禁为了凑行数把高度内聚模块硬劈成 `xxx-ops` / `xxx-part2` 碎块或把无关函数寄养到邻居文件（配合做法四 `>95%` 擦线集群告警与反寄养伪拆分交宏观 QA 穿刺审查）。
-5. **项目偏好包覆盖**：各项目如在私有偏好包中有更严格子集，以项目包为准，且须配套一行一语句校验，禁靠横向压行过关。
-6. **本地旧门禁与正本倒挂对账**：想阶段与降熵开工前，先核对项目本地门禁脚本是否与本 5 档正本倒挂；发现倒挂须先报架构师拍板对齐正本或显式落入私有包，严禁在倒挂红线上继续加码压行。
-7. **高内聚审计白名单（`arch_line_whitelist.json`）**：单域高内聚状态机确需超出项目收紧上限时，须显式登记于 `arch_line_whitelist.json`（必填：`path`、`domain`、`cohesion_rationale`、`audited_ceiling` 或 `max_lines` 如 `≤ 1,650 行`、`reviewer`、`reviewed_at`）。**硬不变量**：仅放宽经审单文件总行上限，**永不豁免单函数长度（`≤ 150 行`/对应栈红线）、嵌套 `≤ 4` 层、圈复杂度与零泄漏门禁**。**防篡改排版**：须保持多行美化 JSON（每 `"key": value` 独立成行，禁压单行），供 `dao-code floor-guard` Cat 3 拦截静默调大 `ceiling`/`max_lines`（`ERROR: threshold-loosened`）且 Cat 5 标改（`WARN`/`--strict` `ERROR`）。豁免自动生成码、一次性单文件脚本与纯文档。
+2. **三类豁免**：自动生成代码、纯静态配置/数据表、自动化测试文件（及一次性单文件脚本、纯文档）。
+3. **存量超标老文件**：禁凑数乱拆，以**棘轮门禁锁死“只降不涨”**，修改重构时顺手按职责拆清。
+4. **防硬劈碎文件**：禁为凑行数把高内聚模块硬劈成 `xxx-ops` / `xxx-part2` 碎块或寄养无关函数到邻居文件（配做法四 `>95%` 擦线集群告警与反寄养伪拆分交宏观 QA 穿刺审查）。
+5. **项目偏好包覆盖**：私有偏好包有更严格子集时以项目包为准，配一行一语句校验，禁横向压行。
+6. **本地旧门禁倒挂对账**：想阶段与降熵开工前核本地门禁脚本是否与本 5 档正本倒挂；倒挂先报架构师对齐正本或落私有包，禁在倒挂红线上继续压行。
+7. **高内聚审计白名单（`arch_line_whitelist.json`）**：单域高内聚状态机确需超项目收紧上限须登记于 `arch_line_whitelist.json`（必填：`path`、`domain`、`cohesion_rationale`、`audited_ceiling` 或 `max_lines` 如 `≤ 1,650 行`、`reviewer`、`reviewed_at`）。**硬不变量**：仅放宽经审单文件总行上限，**永不豁免单函数长度（`≤ 150 行`/对应栈红线）、嵌套 `≤ 4` 层、圈复杂度与零泄漏门禁**。**防篡改排版**：须多行美化 JSON（每 `"key": value` 独立成行，禁压单行），供 `dao-code floor-guard` Cat 3 拦截静默调大 `ceiling`/`max_lines`（`ERROR: threshold-loosened`）且 Cat 5 标改（`WARN`/`--strict` `ERROR`）。豁免自动生成码、一次性单文件脚本与纯文档。
 
 ### 三、Linux/WSL2 内存深度复核
 
@@ -106,4 +106,4 @@ derived_from: 整合跨栈门禁、内存护栏与复核；v4–v8（DAO-092）�
 ## 来源与继承
 
 - 挂 `shu-code-dm-foundation` / `shu-code-worktree-merge` / `shu-code-protocol-contract` / `shu-code-ui-render-gate` / `shu-code-cli-multidevice-qa` / `shu-code-mobile-flutter-release` 下，引用 `qi-ti-oss-gate`。
-- v3–v8（`DAO-089`/`DAO-092`）补多父、`check_arch.py`/`export_oss.py`、5 档行数、倒挂对账、分层快验、软告警、白名单与五防线反寄养；v9（`DAO-094`）补 `--report-bloat`、零引用死文件/级联孤儿扫描与反寄养闭环。
+- v3–v10（`DAO-089`/`092`/`DAO-094`/`100`）补 5 档行数、倒挂对账、分层快验、白名单、五防线、`--report-bloat`/死码闭环与 `verify` 祖先/工作区定额门禁。

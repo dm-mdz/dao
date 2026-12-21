@@ -1273,6 +1273,38 @@ dao_err_code_et dao_eng_review(dm_io dao_call_ctx_st *pstC, dm_in const dao_json
         dao_sv_free(&stChosen);
       }
     }
+    /* DAO-097 关口 3：review pass=false (>= MEDIUM) 即时计算因果失败轮次并吐出熔断信号 */
+    {
+      dao_prob_level_et eCurLv = DAO_PROB_MEDIUM;
+      if (DM_TRUE == bSevere)
+      {
+        eCurLv = DAO_PROB_SEVERE;
+      }
+      else if (uProbCnt > 0u)
+      {
+        bool_t bFoundAns = DM_FALSE;
+        dao_prob_level_et eMaxLv = DAO_PROB_SMALL;
+        for (uP = 0u; uP < uProbCnt; uP++)
+        {
+          dao_problem_report_st stLvRep;
+          dao__review_problem_from_json(pstNormProbs->u.stArr.ppstItems[uP], pcNote, &stLvRep);
+          if (DM_TRUE == stLvRep.bHasAnswers)
+          {
+            dao_prob_level_et eOne = dao_prob_level_of(&stLvRep.stAns, pstC->pstCfg);
+            if ((DM_FALSE == bFoundAns) || (eOne > eMaxLv))
+            {
+              eMaxLv = eOne;
+              bFoundAns = DM_TRUE;
+            }
+          }
+        }
+        eCurLv = (DM_TRUE == bFoundAns) ? eMaxLv : DAO_PROB_MEDIUM;
+      }
+      if (eCurLv >= DAO_PROB_MEDIUM)
+      {
+        dao_rework_attach_review_breaker(pstC, pstT, eCurLv, pstOut);
+      }
+    }
   }
   dao_json_free(pstNormProbs);
   dao_sb_free(&stRevId);

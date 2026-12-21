@@ -135,16 +135,19 @@ static const dc__cmd_help_st s_astCmdHelps[] = {
     {"verify",
      "Usage: dao-code verify [options]\n\n"
      "Options:\n"
-     "  --config <path>      Gate JSON config (default: <cwd>/.dao-code-gates.json)\n"
-     "  --cwd <dir>          Working directory for commands and relative output files\n"
-     "  --cmd <sh>           Shell gate command to run (repeatable)\n"
-     "  --out <file>         Expected output artifact to SHA-256 hash (repeatable)\n"
-     "  --timeout-ms <ms>    Per-command timeout in ms (default: 60000)\n"
-     "  --report-out <path>  Write JSON verification report atomically to <path>\n\n"
+     "  --config <path>            Gate JSON config (default: <cwd>/.dao-code-gates.json)\n"
+     "  --cwd <dir>                Working directory for commands, git guards, and relative files\n"
+     "  --cmd <sh>                 Shell gate command to run (repeatable)\n"
+     "  --out <file>               Expected output artifact to SHA-256 hash (repeatable)\n"
+     "  --require-ancestor <ref>   Require HEAD to contain <ref> (git merge-base --is-ancestor)\n"
+     "  --fetch-remote             Fetch <remote> <branch> before --require-ancestor check\n"
+     "  --max-worktrees <N>        Require non-bare worktrees <= N and 0 prunable zombies\n"
+     "  --timeout-ms <ms>          Per-command timeout in ms (default: 60000)\n"
+     "  --report-out <path>        Write JSON verification report atomically to <path>\n\n"
      "Exit code: 0 if all gates pass & all --out files exist, 1 otherwise.\n"
      "Example:\n"
-     "  dao-code verify --cwd /path/repo --cmd \"ctest --output-on-failure\" --out build/app "
-     "--report-out /tmp/gate.json\n"},
+     "  dao-code verify --cwd /path/repo --require-ancestor origin/dev --max-worktrees 4 "
+     "--cmd \"ctest --output-on-failure\" --out build/app --report-out /tmp/gate.json\n"},
     {"floor-guard",
      "Usage: dao-code [--json] floor-guard [options]\n\n"
      "Pure-C11 diff-scoped floor guard (7 categories: test weakening, silenced checkers,\n"
@@ -266,7 +269,8 @@ static void dc__print_usage(void)
                "  doc <subcmd> [k=v | --args <json>]\n"
                "  tc <subcmd> [k=v | --args <json>]\n"
                "  tracker <subcmd> [k=v | --args <json>]\n"
-               "  verify [--config <path>] [--cwd <dir>] [--cmd <sh>]... [--out <file>]... "
+               "  verify [--config <path>] [--cwd <dir>] [--require-ancestor <ref>] "
+               "[--fetch-remote] [--max-worktrees <N>] [--cmd <sh>]... [--out <file>]... "
                "[--timeout-ms <ms>] [--report-out <path>]\n"
                "  floor-guard [--repo <dir>] [--base <ref>] [--diff <file>] [--stdin] [--strict] "
                "[--json]\n"
@@ -504,6 +508,31 @@ static int dc__cmd_verify(dm_in const dc__cli_global_st *pstG, dm_in int argc, d
     {
       dc_jset_int(pstArgs, "timeout_ms", (int64)strtoll(argv[iIdx + 1], NULL, 10));
       iIdx += 2;
+    }
+    else if ((0 == strcmp(argv[iIdx], "--require-ancestor")) && ((iIdx + 1) < argc))
+    {
+      dc_jset_str(pstArgs, "require_ancestor", argv[iIdx + 1]);
+      iIdx += 2;
+    }
+    else if (0 == strcmp(argv[iIdx], "--fetch-remote"))
+    {
+      dc_jset_bool(pstArgs, "fetch_remote", DM_TRUE);
+      iIdx += 1;
+    }
+    else if ((0 == strcmp(argv[iIdx], "--max-worktrees")) && ((iIdx + 1) < argc))
+    {
+      char *pcEnd = NULL;
+      long long llVal = strtoll(argv[iIdx + 1], &pcEnd, 10);
+      if ((NULL == pcEnd) || (pcEnd == argv[iIdx + 1]) || ('\0' != *pcEnd) || (llVal < 1))
+      {
+        eRc = dc_err_set(&stErr, DC_ERR_ARGS,
+                         "--max-worktrees requires a positive integer >= 1: %s", argv[iIdx + 1]);
+      }
+      else
+      {
+        dc_jset_int(pstArgs, "max_worktrees", (int64)llVal);
+        iIdx += 2;
+      }
     }
     else if ((0 == strcmp(argv[iIdx], "--cmd")) && ((iIdx + 1) < argc))
     {

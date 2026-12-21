@@ -31,6 +31,8 @@ cascade_max_bytes = 49152
 episode_pattern = ""
 lock_points = []
 max_rework_rounds = 2
+# 隐式返工（未传 rework_of）同 (episode,stage) 路径 Overlap Coefficient 硬拦阈值（DAO-097，默认 0.50）
+rework_overlap_threshold = 0.50
 # 体层保持 100% 行业中立，默认守住 U2/做 设计入场门禁（小活可用 scale="small"+brief_design 放行），各业务流可在 yong/<flow>/config.toml 按需覆写
 strict_no_waive = []
 require_artifacts_stages = ["U2", "做"]

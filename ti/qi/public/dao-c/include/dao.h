@@ -351,6 +351,7 @@ typedef struct dao_cfg_gate
   dao_sv_st stRequireDesignReviewStages; /* 进阶段前须经设计过审的阶段列表（默认空，DAO-080） */
   bool_t bRequireStructuredProblemOnFail; /* review pass=false 强检结构化问题（默认关闭，DAO-080） */
   uint32 u32MaxReworkRounds;         /* 返工上限（默认 2） */
+  double dReworkOverlapThreshold;    /* 隐式返工路径重合阈值（默认 0.50，DAO-097） */
   dao_stage_cards_st *pstReqList;    /* 阶段必选卡映射表 */
   size_t uReqLen;                    /* 阶段必选卡条数 */
 } dao_cfg_gate_st;
@@ -1347,6 +1348,8 @@ typedef struct dao_task
   char *pcAbandonedBy;             /* 放弃人 */
   char *pcWaiting;                 /* 等待上游说明 */
   char *pcReworkOf;                /* 返工来源任务 ID */
+  char *pcEscalationRef;           /* 熔断升级后合法放行凭证 S-*（DAO-097） */
+  uint64 u64StartSeq;              /* 状态折叠期单调事件序号（DAO-097） */
   char *pcScale;                   /* 任务规模：small / medium / large（DAO-059） */
   char *pcLane;                    /* 执行车道：standard / light（DAO-080） */
   char *pcDesignReviewRef;         /* 设计过审依据 R-* 或审阅报告路径（DAO-080） */
@@ -1369,6 +1372,7 @@ typedef struct dao_review
 {
   char *pcId;                      /* 评价 ID */
   int64 i64At;                     /* 评价时间 */
+  uint64 u64ReviewSeq;             /* 状态折叠期单调事件序号（DAO-097） */
   dao_actor_st stActor;            /* 评价者 */
   bool_t bHasActor;                /* 是否有评价者 */
   char *pcSrc;                     /* user / meas / qc / down */
@@ -1533,6 +1537,7 @@ typedef struct dao_settled
 {
   char *pcId;                       /* 编号 */
   int64 i64At;                      /* 记录时间 */
+  uint64 u64RecordedSeq;            /* 状态折叠期单调事件序号（DAO-097） */
   dao_actor_st stActor;             /* 记录者 */
   bool_t bHasActor;                 /* 是否有记录者 */
   char *pcContent;                  /* 内容 */

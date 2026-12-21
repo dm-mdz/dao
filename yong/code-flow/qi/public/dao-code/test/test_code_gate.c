@@ -539,6 +539,449 @@ static void test_tc10_dao_finish_linkage(dm_in const char *pcBin, dm_in const ch
   return;
 }
 
+/* ==========================================================================
+ * TC-CODE-11: DAO-100 Git 防旧包回滚 (--require-ancestor / --fetch-remote)
+ *             与工作区定额/僵尸拦截 (--max-worktrees) + 注入防护 + 双模式配置
+ * ========================================================================== */
+
+static bool_t dc__git_ok(dm_in const char *pcDir, dm_in const char *const *ppcArgs)
+{
+  const char *apcFull[24];
+  dc_spawn_res_st stRes;
+  size_t uIdx = 0u;
+  bool_t bOk = DM_FALSE;
+
+  apcFull[0] = "git";
+  apcFull[1] = "-C";
+  apcFull[2] = pcDir;
+  while ((NULL != ppcArgs[uIdx]) && (uIdx < 20u))
+  {
+    apcFull[3u + uIdx] = ppcArgs[uIdx];
+    uIdx++;
+  }
+  apcFull[3u + uIdx] = NULL;
+  if (DM_TRUE == dc__run_cmd(apcFull, 15000u, &stRes))
+  {
+    bOk = (0 == stRes.i64ExitCode) ? DM_TRUE : DM_FALSE;
+    dc_spawn_res_free(&stRes);
+  }
+  return bOk;
+}
+
+static bool_t dc__git_commit_file(dm_in const char *pcDir, dm_in const char *pcFile,
+                                  dm_in const char *pcBody, dm_in const char *pcMsg)
+{
+  const char *apcAdd[] = {"add", pcFile, NULL};
+  const char *apcCi[] = {"commit", "-m", pcMsg, NULL};
+
+  dc__write_text(pcDir, pcFile, pcBody);
+  return ((DM_TRUE == dc__git_ok(pcDir, apcAdd)) && (DM_TRUE == dc__git_ok(pcDir, apcCi)))
+             ? DM_TRUE
+             : DM_FALSE;
+}
+
+static void dc__tc11_setup_repo(dm_in const char *pcRepo)
+{
+  const char *apcInit[] = {"init", "-b", "dev", NULL};
+  const char *apcEmail[] = {"config", "user.email", "test@dao.local", NULL};
+  const char *apcName[] = {"config", "user.name", "dao-test", NULL};
+
+  CHECK(DM_OK == dm_fs_mkdir_p(pcRepo, 0755), "TC-CODE-11: mkdir git repo");
+  CHECK(DM_TRUE == dc__git_ok(pcRepo, apcInit), "TC-CODE-11: git init -b dev");
+  CHECK(DM_TRUE == dc__git_ok(pcRepo, apcEmail), "TC-CODE-11: git config user.email");
+  CHECK(DM_TRUE == dc__git_ok(pcRepo, apcName), "TC-CODE-11: git config user.name");
+  CHECK(DM_TRUE == dc__git_commit_file(pcRepo, "base.txt", "v0\n", "base commit"),
+        "TC-CODE-11: base commit on dev");
+  return;
+}
+
+static dc_json_st *dc__tc11_run_verify(dm_in const char *const *ppcCmd,
+                                       dm_out int64 *pi64ExitOut)
+{
+  dc_spawn_res_st stRes;
+  dc_json_st *pstDoc = NULL;
+  dc_error_st stErr;
+
+  *pi64ExitOut = -1;
+  if (DM_FALSE == dc__run_cmd(ppcCmd, 15000u, &stRes))
+  {
+    return NULL;
+  }
+  *pi64ExitOut = stRes.i64ExitCode;
+  dc_err_clear(&stErr);
+  if ((NULL != stRes.stStdout.pcData) && (stRes.stStdout.uLen > 0u))
+  {
+    (void)dc_json_parse(stRes.stStdout.pcData, stRes.stStdout.uLen, &pstDoc, &stErr);
+  }
+  dc_spawn_res_free(&stRes);
+  return pstDoc;
+}
+
+static void dc__tc11_case_remote_fetch(dm_in const char *pcBin, dm_in const char *pcTmp)
+{
+  dc_sb_st stBare;
+  dc_sb_st stCloneA;
+  dc_sb_st stCloneB;
+  dc_json_st *pstDoc = NULL;
+  int64 i64Exit = -1;
+
+  dc_sb_init(&stBare);
+  dc_sb_init(&stCloneA);
+  dc_sb_init(&stCloneB);
+  (void)dc_plat_path_join(&stBare, pcTmp, "tc11_bare.git");
+  (void)dc_plat_path_join(&stCloneA, pcTmp, "tc11_clone_a");
+  (void)dc_plat_path_join(&stCloneB, pcTmp, "tc11_clone_b");
+
+  {
+    const char *apcBare[] = {"git", "init", "--bare", "-b", "dev", stBare.pcData, NULL};
+    dc_spawn_res_st stRes;
+    CHECK((DM_TRUE == dc__run_cmd(apcBare, 15000u, &stRes)) && (0 == stRes.i64ExitCode),
+          "TC-CODE-11d: init bare remote");
+    dc_spawn_res_free(&stRes);
+  }
+  {
+    const char *apcClA[] = {"git", "clone", stBare.pcData, stCloneA.pcData, NULL};
+    dc_spawn_res_st stRes;
+    CHECK((DM_TRUE == dc__run_cmd(apcClA, 15000u, &stRes)) && (0 == stRes.i64ExitCode),
+          "TC-CODE-11d: clone A");
+    dc_spawn_res_free(&stRes);
+  }
+  {
+    const char *apcEmail[] = {"config", "user.email", "a@dao.local", NULL};
+    const char *apcName[] = {"config", "user.name", "dev-a", NULL};
+    const char *apcCo[] = {"checkout", "-B", "dev", NULL};
+    const char *apcPush[] = {"push", "-u", "origin", "dev", NULL};
+    CHECK(DM_TRUE == dc__git_ok(stCloneA.pcData, apcEmail), "TC-CODE-11d: A email");
+    CHECK(DM_TRUE == dc__git_ok(stCloneA.pcData, apcName), "TC-CODE-11d: A name");
+    CHECK(DM_TRUE == dc__git_ok(stCloneA.pcData, apcCo), "TC-CODE-11d: A checkout dev");
+    CHECK(DM_TRUE == dc__git_commit_file(stCloneA.pcData, "r.txt", "r1\n", "r1"),
+          "TC-CODE-11d: A commit r1");
+    CHECK(DM_TRUE == dc__git_ok(stCloneA.pcData, apcPush), "TC-CODE-11d: A push r1");
+  }
+  {
+    const char *apcClB[] = {"git", "clone", "-b", "dev", stBare.pcData, stCloneB.pcData, NULL};
+    dc_spawn_res_st stRes;
+    CHECK((DM_TRUE == dc__run_cmd(apcClB, 15000u, &stRes)) && (0 == stRes.i64ExitCode),
+          "TC-CODE-11d: clone B");
+    dc_spawn_res_free(&stRes);
+  }
+  {
+    const char *apcEmail[] = {"config", "user.email", "b@dao.local", NULL};
+    const char *apcName[] = {"config", "user.name", "dev-b", NULL};
+    const char *apcPush[] = {"push", "origin", "dev", NULL};
+    CHECK(DM_TRUE == dc__git_ok(stCloneB.pcData, apcEmail), "TC-CODE-11d: B email");
+    CHECK(DM_TRUE == dc__git_ok(stCloneB.pcData, apcName), "TC-CODE-11d: B name");
+    CHECK(DM_TRUE == dc__git_commit_file(stCloneA.pcData, "r.txt", "r2\n", "r2"),
+          "TC-CODE-11d: A commit r2");
+    CHECK(DM_TRUE == dc__git_ok(stCloneA.pcData, apcPush), "TC-CODE-11d: A push r2");
+  }
+  {
+    const char *apcCmd[] = {pcBin,     "--data-dir",       pcTmp,        "verify",
+                            "--cwd",   stCloneB.pcData,    "--require-ancestor",
+                            "origin/dev", "--fetch-remote", NULL};
+    pstDoc = dc__tc11_run_verify(apcCmd, &i64Exit);
+    CHECK(1 == i64Exit, "TC-CODE-11d: --fetch-remote catches stale origin/dev (exit 1)");
+    if (NULL != pstDoc)
+    {
+      const dc_json_st *pstGates = dc_json_obj_get(pstDoc, "gates");
+      CHECK(DM_FALSE == dc_jget_bool(pstDoc, "pass", DM_TRUE), "TC-CODE-11d: pass=false");
+      if ((NULL != pstGates) && (pstGates->u.stArr.uLen >= 1u))
+      {
+        const dc_json_st *pstG0 = pstGates->u.stArr.ppstItems[0];
+        CHECK(DM_FALSE == dc_jget_bool(pstG0, "is_ancestor", DM_TRUE),
+              "TC-CODE-11d: is_ancestor=false");
+        CHECK(1 == dc_jget_int(pstG0, "behind_count", -1), "TC-CODE-11d: behind_count==1");
+      }
+      dc_json_free(pstDoc);
+    }
+  }
+  {
+    const char *apcMerge[] = {"merge", "--no-edit", "origin/dev", NULL};
+    const char *apcCmd[] = {pcBin,     "--data-dir",       pcTmp,        "verify",
+                            "--cwd",   stCloneB.pcData,    "--require-ancestor",
+                            "origin/dev", "--fetch-remote", NULL};
+    CHECK(DM_TRUE == dc__git_ok(stCloneB.pcData, apcMerge), "TC-CODE-11d: B merges origin/dev");
+    pstDoc = dc__tc11_run_verify(apcCmd, &i64Exit);
+    CHECK(0 == i64Exit, "TC-CODE-11d: after merge --fetch-remote passes (exit 0)");
+    if (NULL != pstDoc)
+    {
+      CHECK(DM_TRUE == dc_jget_bool(pstDoc, "pass", DM_FALSE), "TC-CODE-11d: pass=true");
+      dc_json_free(pstDoc);
+    }
+  }
+
+  dc_sb_free(&stCloneB);
+  dc_sb_free(&stCloneA);
+  dc_sb_free(&stBare);
+  return;
+}
+
+static void test_tc11_git_ancestor_and_worktree_quota(dm_in const char *pcBin,
+                                                      dm_in const char *pcTmp)
+{
+  dc_sb_st stRepo;
+  dc_sb_st stWt1;
+  dc_sb_st stWt2;
+  dc_sb_st stCfgOnly;
+  dc_json_st *pstDoc = NULL;
+  int64 i64Exit = -1;
+
+  dc_sb_init(&stRepo);
+  dc_sb_init(&stWt1);
+  dc_sb_init(&stWt2);
+  dc_sb_init(&stCfgOnly);
+  (void)dc_plat_path_join(&stRepo, pcTmp, "tc11_repo");
+  (void)dc_plat_path_join(&stWt1, pcTmp, "tc11_wt1");
+  (void)dc_plat_path_join(&stWt2, pcTmp, "tc11_wt2");
+  (void)dc_plat_path_join(&stCfgOnly, pcTmp, "tc11_git_only_cfg.json");
+
+  dc__tc11_setup_repo(stRepo.pcData);
+
+  /* Case 11a + 11b: stale branch fails (behind_count=2), merged branch passes (pure-Git mode) */
+  {
+    const char *apcBrStale[] = {"branch", "feat/stale", NULL};
+    const char *apcSwOk[] = {"checkout", "-b", "feat/ok", NULL};
+    const char *apcSwStale[] = {"checkout", "feat/stale", NULL};
+    const char *apcMergeDev[] = {"merge", "--no-edit", "dev", NULL};
+
+    CHECK(DM_TRUE == dc__git_ok(stRepo.pcData, apcBrStale), "TC-CODE-11b: create feat/stale");
+    CHECK(DM_TRUE == dc__git_commit_file(stRepo.pcData, "d1.txt", "d1\n", "dev c1"),
+          "TC-CODE-11b: dev commit 1");
+    CHECK(DM_TRUE == dc__git_commit_file(stRepo.pcData, "d2.txt", "d2\n", "dev c2"),
+          "TC-CODE-11b: dev commit 2");
+    CHECK(DM_TRUE == dc__git_ok(stRepo.pcData, apcSwOk), "TC-CODE-11a: checkout -b feat/ok");
+    CHECK(DM_TRUE == dc__git_commit_file(stRepo.pcData, "ok.txt", "ok\n", "feat ok"),
+          "TC-CODE-11a: feat/ok commit");
+
+    {
+      const char *apcCmd[] = {pcBin,   "--data-dir",     pcTmp, "verify",
+                              "--cwd", stRepo.pcData,    "--require-ancestor",
+                              "dev",   NULL};
+      pstDoc = dc__tc11_run_verify(apcCmd, &i64Exit);
+      CHECK(0 == i64Exit, "TC-CODE-11a: up-to-date branch passes pure-Git verify (exit 0)");
+      if (NULL != pstDoc)
+      {
+        const dc_json_st *pstGates = dc_json_obj_get(pstDoc, "gates");
+        CHECK(DM_TRUE == dc_jget_bool(pstDoc, "pass", DM_FALSE), "TC-CODE-11a: pass=true");
+        CHECK(1 == dc_jget_int(pstDoc, "total", 0), "TC-CODE-11a: total==1");
+        if ((NULL != pstGates) && (pstGates->u.stArr.uLen >= 1u))
+        {
+          const dc_json_st *pstG0 = pstGates->u.stArr.ppstItems[0];
+          CHECK(0 == strcmp(dc_jget_str(pstG0, "name"), "git-ancestor"),
+                "TC-CODE-11a: gate name==git-ancestor");
+          CHECK(DM_TRUE == dc_jget_bool(pstG0, "is_ancestor", DM_FALSE),
+                "TC-CODE-11a: is_ancestor=true");
+          CHECK(0 == dc_jget_int(pstG0, "behind_count", -1), "TC-CODE-11a: behind_count==0");
+          CHECK(40u == strlen(dc_jget_str(pstG0, "head_sha")), "TC-CODE-11a: 40-hex head_sha");
+          CHECK(40u == strlen(dc_jget_str(pstG0, "ancestor_sha")),
+                "TC-CODE-11a: 40-hex ancestor_sha");
+        }
+        dc_json_free(pstDoc);
+      }
+    }
+
+    CHECK(DM_TRUE == dc__git_ok(stRepo.pcData, apcSwStale), "TC-CODE-11b: switch to feat/stale");
+    CHECK(DM_TRUE == dc__git_commit_file(stRepo.pcData, "s.txt", "stale\n", "stale work"),
+          "TC-CODE-11b: commit on feat/stale");
+    {
+      const char *apcCmd[] = {pcBin,   "--data-dir",     pcTmp, "verify",
+                              "--cwd", stRepo.pcData,    "--require-ancestor",
+                              "dev",   NULL};
+      pstDoc = dc__tc11_run_verify(apcCmd, &i64Exit);
+      CHECK(1 == i64Exit, "TC-CODE-11b: stale branch fails verify (exit 1)");
+      if (NULL != pstDoc)
+      {
+        const dc_json_st *pstGates = dc_json_obj_get(pstDoc, "gates");
+        CHECK(DM_FALSE == dc_jget_bool(pstDoc, "pass", DM_TRUE), "TC-CODE-11b: pass=false");
+        if ((NULL != pstGates) && (pstGates->u.stArr.uLen >= 1u))
+        {
+          const dc_json_st *pstG0 = pstGates->u.stArr.ppstItems[0];
+          CHECK(DM_FALSE == dc_jget_bool(pstG0, "is_ancestor", DM_TRUE),
+                "TC-CODE-11b: is_ancestor=false");
+          CHECK(2 == dc_jget_int(pstG0, "behind_count", -1), "TC-CODE-11b: behind_count==2");
+        }
+        dc_json_free(pstDoc);
+      }
+    }
+
+    CHECK(DM_TRUE == dc__git_ok(stRepo.pcData, apcMergeDev), "TC-CODE-11b: merge dev into stale");
+    {
+      const char *apcCmd[] = {pcBin,   "--data-dir",     pcTmp, "verify",
+                              "--cwd", stRepo.pcData,    "--require-ancestor",
+                              "dev",   NULL};
+      pstDoc = dc__tc11_run_verify(apcCmd, &i64Exit);
+      CHECK(0 == i64Exit, "TC-CODE-11b: merged stale branch now passes (exit 0)");
+      if (NULL != pstDoc)
+      {
+        CHECK(DM_TRUE == dc_jget_bool(pstDoc, "pass", DM_FALSE), "TC-CODE-11b: pass=true");
+        dc_json_free(pstDoc);
+      }
+    }
+  }
+
+  /* Case 11c: worktree quota PASS / FAIL & prunable zombie detection */
+  {
+    const char *apcWtAdd1[] = {"worktree", "add", "-b", "wt/one", stWt1.pcData, "dev", NULL};
+    const char *apcWtAdd2[] = {"worktree", "add", "-b", "wt/two", stWt2.pcData, "dev", NULL};
+    const char *apcPrune[] = {"worktree", "prune", NULL};
+
+    CHECK(DM_TRUE == dc__git_ok(stRepo.pcData, apcWtAdd1), "TC-CODE-11c: add worktree 1");
+    CHECK(DM_TRUE == dc__git_ok(stRepo.pcData, apcWtAdd2), "TC-CODE-11c: add worktree 2");
+    {
+      const char *apcOk[] = {pcBin,   "--data-dir",    pcTmp, "verify",
+                             "--cwd", stRepo.pcData,   "--max-worktrees",
+                             "3",     NULL};
+      pstDoc = dc__tc11_run_verify(apcOk, &i64Exit);
+      CHECK(0 == i64Exit, "TC-CODE-11c: 3 worktrees <= max 3 passes (exit 0)");
+      if (NULL != pstDoc)
+      {
+        const dc_json_st *pstGates = dc_json_obj_get(pstDoc, "gates");
+        if ((NULL != pstGates) && (pstGates->u.stArr.uLen >= 1u))
+        {
+          const dc_json_st *pstG0 = pstGates->u.stArr.ppstItems[0];
+          CHECK(3 == dc_jget_int(pstG0, "worktree_non_bare", 0),
+                "TC-CODE-11c: worktree_non_bare==3");
+          CHECK(0 == dc_jget_int(pstG0, "worktree_prunable", -1),
+                "TC-CODE-11c: worktree_prunable==0");
+        }
+        dc_json_free(pstDoc);
+      }
+    }
+    {
+      const char *apcFail[] = {pcBin,   "--data-dir",    pcTmp, "verify",
+                               "--cwd", stRepo.pcData,   "--max-worktrees",
+                               "2",     NULL};
+      pstDoc = dc__tc11_run_verify(apcFail, &i64Exit);
+      CHECK(1 == i64Exit, "TC-CODE-11c: 3 worktrees > max 2 fails (exit 1)");
+      dc_json_free(pstDoc);
+    }
+    CHECK(DM_OK == dm_fs_rm_rf(stWt2.pcData), "TC-CODE-11c: delete wt2 dir to create zombie");
+    {
+      const char *apcZomb[] = {pcBin,   "--data-dir",    pcTmp, "verify",
+                               "--cwd", stRepo.pcData,   "--max-worktrees",
+                               "5",     NULL};
+      pstDoc = dc__tc11_run_verify(apcZomb, &i64Exit);
+      CHECK(1 == i64Exit, "TC-CODE-11c: prunable zombie fails even with max 5 (exit 1)");
+      if (NULL != pstDoc)
+      {
+        const dc_json_st *pstGates = dc_json_obj_get(pstDoc, "gates");
+        if ((NULL != pstGates) && (pstGates->u.stArr.uLen >= 1u))
+        {
+          const dc_json_st *pstG0 = pstGates->u.stArr.ppstItems[0];
+          CHECK(1 == dc_jget_int(pstG0, "worktree_prunable", 0),
+                "TC-CODE-11c: worktree_prunable==1");
+        }
+        dc_json_free(pstDoc);
+      }
+    }
+    CHECK(DM_TRUE == dc__git_ok(stRepo.pcData, apcPrune), "TC-CODE-11c: git worktree prune");
+    {
+      const char *apcClean[] = {pcBin,   "--data-dir",    pcTmp, "verify",
+                                "--cwd", stRepo.pcData,   "--max-worktrees",
+                                "5",     NULL};
+      pstDoc = dc__tc11_run_verify(apcClean, &i64Exit);
+      CHECK(0 == i64Exit, "TC-CODE-11c: after prune passes (exit 0)");
+      if (NULL != pstDoc)
+      {
+        const dc_json_st *pstGates = dc_json_obj_get(pstDoc, "gates");
+        if ((NULL != pstGates) && (pstGates->u.stArr.uLen >= 1u))
+        {
+          const dc_json_st *pstG0 = pstGates->u.stArr.ppstItems[0];
+          CHECK(2 == dc_jget_int(pstG0, "worktree_non_bare", 0),
+                "TC-CODE-11c: worktree_non_bare==2 after prune");
+          CHECK(0 == dc_jget_int(pstG0, "worktree_prunable", -1),
+                "TC-CODE-11c: worktree_prunable==0 after prune");
+        }
+        dc_json_free(pstDoc);
+      }
+    }
+  }
+
+  /* Case 11d: remote --fetch-remote */
+  dc__tc11_case_remote_fetch(pcBin, pcTmp);
+
+  /* Case 11e: injection & invalid args security rejection (R-3) */
+  {
+    const char *apcBadRefs[] = {"-bad", "origin/--upload-pack=id", "a..b", "", NULL};
+    size_t uI = 0u;
+    for (uI = 0u; NULL != apcBadRefs[uI]; uI++)
+    {
+      const char *apcInj[] = {pcBin,   "--data-dir",     pcTmp, "verify",
+                              "--cwd", stRepo.pcData,    "--require-ancestor",
+                              apcBadRefs[uI], NULL};
+      pstDoc = dc__tc11_run_verify(apcInj, &i64Exit);
+      CHECK(0 != i64Exit, "TC-CODE-11e: dangerous/invalid ref rejected non-zero");
+      dc_json_free(pstDoc);
+    }
+    {
+      const char *apcBadWt0[] = {pcBin,   "--data-dir",    pcTmp, "verify",
+                                 "--cwd", stRepo.pcData,   "--max-worktrees",
+                                 "0",     NULL};
+      const char *apcBadWtStr[] = {pcBin,   "--data-dir",    pcTmp, "verify",
+                                   "--cwd", stRepo.pcData,   "--max-worktrees",
+                                   "abc",   NULL};
+      pstDoc = dc__tc11_run_verify(apcBadWt0, &i64Exit);
+      CHECK(0 != i64Exit, "TC-CODE-11e: --max-worktrees 0 rejected");
+      dc_json_free(pstDoc);
+      pstDoc = dc__tc11_run_verify(apcBadWtStr, &i64Exit);
+      CHECK(0 != i64Exit, "TC-CODE-11e: --max-worktrees abc rejected");
+      dc_json_free(pstDoc);
+    }
+  }
+
+  /* Case 11f: dual-mode config contract (R-2: skip default .dao-code-gates.json & NULL pstList) */
+  {
+    dc__write_text(stRepo.pcData, ".dao-code-gates.json",
+                   "{\"commands\":[\"exit 99\"]}\n");
+    {
+      const char *apcPure[] = {pcBin,   "--data-dir",     pcTmp, "verify",
+                               "--cwd", stRepo.pcData,    "--require-ancestor",
+                               "dev",   NULL};
+      pstDoc = dc__tc11_run_verify(apcPure, &i64Exit);
+      CHECK(0 == i64Exit,
+            "TC-CODE-11f: CLI git-only verify skips default .dao-code-gates.json (exit 0)");
+      if (NULL != pstDoc)
+      {
+        CHECK(1 == dc_jget_int(pstDoc, "total", 0), "TC-CODE-11f: pure git-only total==1");
+        dc_json_free(pstDoc);
+      }
+    }
+    dc__write_text(pcTmp, "tc11_git_only_cfg.json",
+                   "{\"require_ancestor\":\"dev\",\"max_worktrees\":5}\n");
+    {
+      const char *apcCfg[] = {pcBin,      "--data-dir",      pcTmp,           "verify",
+                              "--cwd",    stRepo.pcData,     "--config",      stCfgOnly.pcData,
+                              NULL};
+      pstDoc = dc__tc11_run_verify(apcCfg, &i64Exit);
+      CHECK(0 == i64Exit, "TC-CODE-11f: git-only config without commands/gates passes (0 SIGSEGV)");
+      if (NULL != pstDoc)
+      {
+        CHECK(2 == dc_jget_int(pstDoc, "total", 0), "TC-CODE-11f: git-only config total==2");
+        CHECK(DM_TRUE == dc_jget_bool(pstDoc, "pass", DM_FALSE), "TC-CODE-11f: pass=true");
+        dc_json_free(pstDoc);
+      }
+    }
+    {
+      const char *apcCombo[] = {pcBin,   "--data-dir",     pcTmp,          "verify",
+                                "--cwd", stRepo.pcData,    "--require-ancestor",
+                                "dev",   "--cmd",          "echo combo-ok", NULL};
+      pstDoc = dc__tc11_run_verify(apcCombo, &i64Exit);
+      CHECK(0 == i64Exit, "TC-CODE-11f: combined git guard + --cmd passes (exit 0)");
+      if (NULL != pstDoc)
+      {
+        CHECK(2 == dc_jget_int(pstDoc, "total", 0), "TC-CODE-11f: combined total==2");
+        dc_json_free(pstDoc);
+      }
+    }
+  }
+
+  dc_sb_free(&stCfgOnly);
+  dc_sb_free(&stWt2);
+  dc_sb_free(&stWt1);
+  dc_sb_free(&stRepo);
+  return;
+}
+
 static void check_slub_zero_leaks(void)
 {
   size_t uTags = dm_mem_tag_count();
@@ -577,6 +1020,7 @@ int main(void)
   if (stTmp.uLen > 0u)
   {
     test_tc09_gate_verify(acBin, stTmp.pcData);
+    test_tc11_git_ancestor_and_worktree_quota(acBin, stTmp.pcData);
     if ((DM_OK == dc_plat_getenv("DC_TEST_DAO_BIN", acDaoBin, sizeof(acDaoBin))) &&
         ('\0' != acDaoBin[0]) && (DM_TRUE == dc_plat_path_is_file(acDaoBin)))
     {

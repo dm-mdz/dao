@@ -319,15 +319,386 @@ static void test_role_drift_gate(dm_in const char *pcRoot)
   return;
 }
 
+static void dao__rd_setup_fixture(dm_in const char *pcRoot)
+{
+  dao__rd_write_file(pcRoot, "ti/config.toml", "[limits]\nwarn_bytes = 10240\n");
+  dao__rd_write_file(pcRoot, "yong/code-flow/config.toml", "synonyms = []\n");
+  dao__rd_write_card(
+      pcRoot, "yong/code-flow/dao/public/dao-code-arch.md",
+      "id: dao-code-arch\nlayer: \xe9\x81\x93\ntitle: Arch\nparent: []\nuses: []\n"
+      "use_when: arch\nnot_when: none\nproblem_types: [\"a\"]\npreconditions: [\"p1\"]\n"
+      "lifecycle: \xe5\x9c\xa8\xe7\x94\xa8\nversion: 1");
+  dao__rd_write_card(
+      pcRoot, "yong/code-flow/fa/public/fa-code-design.md",
+      "id: fa-code-design\nlayer: \xe6\xb3\x95\ntitle: Design\nparent: [dao-code-arch]\nuses: []\n"
+      "use_when: design\nnot_when: none\nproblem_types: [\"a\"]\npreconditions: [\"p1\"]\n"
+      "lifecycle: \xe5\x9c\xa8\xe7\x94\xa8\nversion: 1");
+  dao__rd_write_card(
+      pcRoot, "yong/code-flow/shu/public/shu-code-impl-a.md",
+      "id: shu-code-impl-a\nlayer: \xe6\x9c\xaf\ntitle: ImplA\nparent: [fa-code-design]\nuses: []\n"
+      "use_when: impl a\nnot_when: none\nproblem_types: [\"a\"]\npreconditions: [\"p1\"]\n"
+      "lifecycle: \xe5\x9c\xa8\xe7\x94\xa8\nversion: 1");
+  dao__rd_write_card(
+      pcRoot, "yong/code-flow/shu/public/shu-code-impl-b.md",
+      "id: shu-code-impl-b\nlayer: \xe6\x9c\xaf\ntitle: ImplB\nparent: [fa-code-design]\nuses: []\n"
+      "use_when: impl b\nnot_when: none\nproblem_types: [\"a\"]\npreconditions: [\"p1\"]\n"
+      "lifecycle: \xe5\x9c\xa8\xe7\x94\xa8\nversion: 1");
+  return;
+}
+
+static void test_domain_architect_exemption(dm_in const char *pcRoot)
+{
+  static const char *const s_apcExemptNames[] = {
+      "\xe6\x9e\xb6\xe6\x9e\x84\xc2\xb7\xe5\x90\x8e\xe7\xab\xaf",
+      "\xe9\xa2\x86\xe5\x9f\x9f\xe4\xb8\xbb\xe6\x8e\xa7\xc2\xb7\xe5\xae\xa2\xe6\x88\xb7\xe7\xab\xaf",
+      "\xe4\xb8\xbb\xe5\x88\x9b\xc2\xb7\xe6\xa0\xb8\xe5\xbf\x83",
+      "domain-lead-core",
+      "architect-client",
+      "foreman-wave8"};
+  static const char *const s_apcMainNames[] = {
+      "\xe6\x80\xbb\xe7\x9b\x91\xc2\xb7\xe7\xbb\x9f\xe7\xad\xb9", "main-director"};
+  dao_ctx_st *pstCtx = NULL;
+  dao_error_st stErr;
+  dao_json_st *pstRes = NULL;
+  dao_sb_st stTask;
+  dao_sb_st stArgs;
+  size_t uI = 0u;
+
+  dao__rd_setup_fixture(pcRoot);
+  dao_err_clear(&stErr);
+  CHECK(DAO_ERR_OK == dao_ctx_open(pcRoot, "code-flow", &pstCtx, &stErr), "exempt open ctx");
+  if (NULL == pstCtx)
+  {
+    return;
+  }
+
+  dao_sb_init(&stTask);
+  dao_sb_init(&stArgs);
+
+  /* 1) 中英文纵向领域架构师/主创/domain-lead-core 多活跃任务(director) + 选术卡(post)：0 误报 ROLE_DRIFT */
+  for (uI = 0u; uI < (sizeof(s_apcExemptNames) / sizeof(s_apcExemptNames[0])); uI++)
+  {
+    const char *pcName = s_apcExemptNames[uI];
+    dao_sb_clear(&stTask);
+    CHECK(DAO_ERR_OK == dao__rd_call(pstCtx, "director", pcName, "dao_start_task",
+                                     "{\"episode\":\"P2\",\"subtask\":\"dom1\","
+                                     "\"goal\":\"domain arch task 1\","
+                                     "\"kind\":\"\xe5\x88\x9b\xe6\x96\xb0\"}",
+                                     &pstRes, &stErr),
+          "exempt actor start task 1 ok");
+    CHECK(DM_FALSE == dao__has_role_drift(pstRes), "exempt actor task 1 no ROLE_DRIFT");
+    (void)dao_sb_append(&stTask, dao_st_jstr(pstRes, "task"));
+    dao_json_free(pstRes);
+
+    CHECK(DAO_ERR_OK == dao__rd_call(pstCtx, "director", pcName, "dao_start_task",
+                                     "{\"episode\":\"P2\",\"subtask\":\"dom2\","
+                                     "\"goal\":\"domain arch task 2\","
+                                     "\"kind\":\"\xe5\x88\x9b\xe6\x96\xb0\"}",
+                                     &pstRes, &stErr),
+          "exempt actor start task 2 ok");
+    CHECK(DM_FALSE == dao__has_role_drift(pstRes), "exempt actor 2nd open task no ROLE_DRIFT");
+    dao_json_free(pstRes);
+
+    dao_sb_clear(&stArgs);
+    (void)dao_sb_appendf(&stArgs,
+                         "{\"task\":\"%s\",\"card\":\"dao-code-arch\",\"preconditions\":[1],"
+                         "\"reason\":\"arch\",\"expected\":\"ok\"}",
+                         stTask.pcData);
+    CHECK(DAO_ERR_OK == dao__rd_call(pstCtx, "director", pcName, "dao_select", stArgs.pcData,
+                                     &pstRes, &stErr),
+          "exempt actor select dao ok");
+    dao_json_free(pstRes);
+
+    dao_sb_clear(&stArgs);
+    (void)dao_sb_appendf(&stArgs,
+                         "{\"task\":\"%s\",\"card\":\"fa-code-design\",\"preconditions\":[1],"
+                         "\"reason\":\"design\",\"expected\":\"ok\"}",
+                         stTask.pcData);
+    CHECK(DAO_ERR_OK == dao__rd_call(pstCtx, "director", pcName, "dao_select", stArgs.pcData,
+                                     &pstRes, &stErr),
+          "exempt actor select fa ok");
+    dao_json_free(pstRes);
+
+    dao_sb_clear(&stArgs);
+    (void)dao_sb_appendf(&stArgs,
+                         "{\"task\":\"%s\",\"cards\":[\"shu-code-impl-a\",\"shu-code-impl-b\"],"
+                         "\"preconditions\":[1],\"reason\":\"impl\",\"expected\":\"ok\"}",
+                         stTask.pcData);
+    CHECK(DAO_ERR_OK == dao__rd_call(pstCtx, "director", pcName, "dao_select", stArgs.pcData,
+                                     &pstRes, &stErr),
+          "exempt actor select shu-code-* ok");
+    CHECK(DM_FALSE == dao__has_role_drift(pstRes), "exempt actor select impl cards no ROLE_DRIFT");
+    dao_json_free(pstRes);
+  }
+
+  /* 2) 薄主控/总监/main-director 仍准确触发 ROLE_DRIFT */
+  for (uI = 0u; uI < (sizeof(s_apcMainNames) / sizeof(s_apcMainNames[0])); uI++)
+  {
+    const char *pcName = s_apcMainNames[uI];
+    CHECK(DAO_ERR_OK == dao__rd_call(pstCtx, "director", pcName, "dao_start_task",
+                                     "{\"episode\":\"P2\",\"subtask\":\"m1\","
+                                     "\"goal\":\"main task 1\","
+                                     "\"kind\":\"\xe5\x88\x9b\xe6\x96\xb0\"}",
+                                     &pstRes, &stErr),
+          "main actor start task 1 ok");
+    CHECK(DM_FALSE == dao__has_role_drift(pstRes), "main actor 1st task no ROLE_DRIFT");
+    dao_json_free(pstRes);
+
+    CHECK(DAO_ERR_OK == dao__rd_call(pstCtx, "director", pcName, "dao_start_task",
+                                     "{\"episode\":\"P2\",\"subtask\":\"m2\","
+                                     "\"goal\":\"main task 2\","
+                                     "\"kind\":\"\xe5\x88\x9b\xe6\x96\xb0\"}",
+                                     &pstRes, &stErr),
+          "main actor start task 2 ok");
+    CHECK(DM_TRUE == dao__has_role_drift(pstRes), "main actor 2nd task triggers ROLE_DRIFT");
+    dao_json_free(pstRes);
+  }
+
+  dao_sb_free(&stArgs);
+  dao_sb_free(&stTask);
+  dao_ctx_free(pstCtx);
+  return;
+}
+
+static void test_active_redlines_gate(dm_in const char *pcRoot)
+{
+  static const char s_acLongQuote[] =
+      "\xe5\xaf\xb9\xe5\xa4\x96\xe6\x8e\xa5\xe5\x8f\xa3\xe9\x94\x99\xe8\xaf\xaf\xe5\x93\x8d"
+      "\xe5\xba\x94\xe5\xbf\x85\xe9\xa1\xbb\xe6\x90\xba\xe5\xb8\xa6 request_id "
+      "\xe4\xb8\x8e\xe9\x94\x99\xe8\xaf\xaf\xe7\xa0\x81\xef\xbc\x8c\xe4\xb8\xa5\xe7\xa6\x81"
+      "\xe9\x9d\x99\xe9\xbb\x98\xe5\x90\x9e\xe9\x94\x99\xef\xbc\x9b\xe5\x90\x8c\xe6\x97\xb6"
+      "\xe4\xbf\x9d\xe7\x95\x99\xe5\x8e\x9f\xe5\xa7\x8b\xe4\xb8\x8a\xe6\xb8\xb8\xe9\x93\xbe"
+      "\xe8\xb7\xaf\xe8\xbf\xbd\xe8\xb8\xaa\xe6\xa0\x87\xe8\xaf\x86\xe4\xbb\xa5\xe4\xbe\xbf"
+      "\xe8\xb7\xa8\xe6\x9c\x8d\xe5\x8a\xa1\xe6\x8e\x92\xe9\x9a\x9c\xe4\xb8\x8e\xe5\xae\xa1"
+      "\xe8\xae\xa1\xe6\xa0\xb8\xe5\xaf\xb9";
+  static const char *const s_apcAllRoles[] = {
+      "\xe6\x9e\xb6\xe6\x9e\x84\xc2\xb7\xe5\x90\x8e\xe7\xab\xaf",
+      "domain-lead-core",
+      "\xe5\xbc\x80\xe5\x8f\x91\xc2\xb7\xe5\x89\x8d\xe7\xab\xaf",
+      "\xe4\xb8\xbb\xe6\x8e\xa7\xc2\xb7\xe7\xbb\x9f\xe7\xad\xb9"};
+  dao_ctx_st *pstCtx = NULL;
+  dao_error_st stErr;
+  dao_json_st *pstRes = NULL;
+  dao_sb_st stArgs;
+  dao_sb_st stRevokeId;
+  size_t uI = 0u;
+  uint64 u64Total = 0u;
+
+  /* 3) 空 pstState 防空指针守卫直接调用测试（0 崩溃、0 字段输出） */
+  {
+    dao_call_ctx_st stNullCtx;
+    dao_actor_st stFakeAct;
+    dao_json_st *pstOut = dao_json_new_obj();
+
+    memset(&stNullCtx, 0, sizeof(stNullCtx));
+    memset(&stFakeAct, 0, sizeof(stFakeAct));
+    stFakeAct.eRole = DAO_ROLE_POST;
+    stFakeAct.pcName = "domain-lead-core";
+    stNullCtx.pstActor = &stFakeAct;
+    stNullCtx.pstState = NULL;
+    dao_gate_attach_role_drift_start(&stNullCtx, pstOut);
+    CHECK(NULL == dao_json_obj_get(pstOut, "active_redlines"),
+          "null pstState emits no active_redlines");
+    CHECK(NULL == dao_json_obj_get(pstOut, "redline_total"),
+          "null pstState emits no redline_total");
+    CHECK(NULL == dao_json_obj_get(pstOut, "redline_truncated"),
+          "null pstState emits no redline_truncated");
+    dao_json_free(pstOut);
+  }
+
+  dao__rd_setup_fixture(pcRoot);
+  dao_err_clear(&stErr);
+  CHECK(DAO_ERR_OK == dao_ctx_open(pcRoot, "code-flow", &pstCtx, &stErr), "redlines open ctx");
+  if (NULL == pstCtx)
+  {
+    return;
+  }
+
+  dao_sb_init(&stArgs);
+  dao_sb_init(&stRevokeId);
+
+  /* 3b) 0 条全局红线时 start-task 不输出红线字段 */
+  CHECK(DAO_ERR_OK == dao__rd_call(pstCtx, "post", "domain-zero-check", "dao_start_task",
+                                   "{\"episode\":\"P3\",\"subtask\":\"zero\","
+                                   "\"goal\":\"check zero redlines\","
+                                   "\"kind\":\"\xe5\x88\x9b\xe6\x96\xb0\"}",
+                                   &pstRes, &stErr),
+        "zero redlines start-task ok");
+  CHECK(NULL == dao_json_obj_get(pstRes, "active_redlines"),
+        "0 redlines omits active_redlines");
+  CHECK(NULL == dao_json_obj_get(pstRes, "redline_total"), "0 redlines omits redline_total");
+  CHECK(NULL == dao_json_obj_get(pstRes, "redline_truncated"),
+        "0 redlines omits redline_truncated");
+  dao_json_free(pstRes);
+
+  /* 4) 记录 1 条有效全局红线 + 1 条本期既定 + 1 条已撤回全局红线，验证过滤与全文零截断 */
+  dao_sb_clear(&stArgs);
+  (void)dao_sb_appendf(
+      &stArgs,
+      "{\"action\":\"\xe8\xae\xb0\xe5\xbd\x95\","
+      "\"content\":\"\xe5\xaf\xb9\xe5\xa4\x96\xe9\x94\x99\xe8\xaf\xaf\xe7\xa0\x81\xe5\xa5\x91"
+      "\xe7\xba\xa6\","
+      "\"quote\":\"%s\","
+      "\"scope\":\"\xe5\x85\xa8\xe5\xb1\x80\"}",
+      s_acLongQuote);
+  CHECK(DAO_ERR_OK == dao__rd_call(pstCtx, "director",
+                                   "\xe6\x80\xbb\xe7\x9b\x91\xc2\xb7\xe7\xbb\x9f\xe7\xad\xb9",
+                                   "dao_settled", stArgs.pcData, &pstRes, &stErr),
+        "record active global redline ok");
+  dao_json_free(pstRes);
+
+  CHECK(DAO_ERR_OK ==
+            dao__rd_call(
+                pstCtx, "director", "\xe6\x80\xbb\xe7\x9b\x91\xc2\xb7\xe7\xbb\x9f\xe7\xad\xb9",
+                "dao_settled",
+                "{\"action\":\"\xe8\xae\xb0\xe5\xbd\x95\","
+                "\"content\":\"\xe6\x9c\xac\xe6\x9c\x9f\xe6\x9e\x84\xe5\xbb\xba\xe7\xbc\x93"
+                "\xe5\xad\x98\xe7\xad\x96\xe7\x95\xa5\","
+                "\"quote\":\"\xe6\x9c\xac\xe6\x9c\x9f\xe6\xb5\x8b\xe8\xaf\x95\xe7\x9b\xae\xe5\xbd"
+                "\x95\xe7\xbb\x9f\xe4\xb8\x80\xe6\x94\xbe\xe4\xb8\xb4\xe6\x97\xb6\xe7\x9b\xae"
+                "\xe5\xbd\x95\","
+                "\"scope\":\"\xe6\x9c\xac\xe6\x9c\x9f\",\"scope_value\":\"P3\"}",
+                &pstRes, &stErr),
+        "record episode-scoped settled ok");
+  dao_json_free(pstRes);
+
+  CHECK(DAO_ERR_OK ==
+            dao__rd_call(
+                pstCtx, "director", "\xe6\x80\xbb\xe7\x9b\x91\xc2\xb7\xe7\xbb\x9f\xe7\xad\xb9",
+                "dao_settled",
+                "{\"action\":\"\xe8\xae\xb0\xe5\xbd\x95\","
+                "\"content\":\"\xe5\xbe\x85\xe6\x92\xa4\xe5\x9b\x9e\xe6\x97\xa7\xe8\xa7\x84"
+                "\xe5\x88\x99\","
+                "\"quote\":\"\xe4\xb8\xb4\xe6\x97\xb6\xe6\x97\xa7\xe7\xba\xa6\xe5\xae\x9a"
+                "\xe5\xbe\x85\xe6\x92\xa4\xe5\x9b\x9e\","
+                "\"scope\":\"\xe5\x85\xa8\xe5\xb1\x80\"}",
+                &pstRes, &stErr),
+        "record to-be-revoked global redline ok");
+  (void)dao_sb_append(&stRevokeId, dao_st_jstr(pstRes, "settled"));
+  dao_json_free(pstRes);
+
+  dao_sb_clear(&stArgs);
+  (void)dao_sb_appendf(
+      &stArgs,
+      "{\"action\":\"\xe6\x92\xa4\xe5\x9b\x9e\",\"settled\":\"%s\","
+      "\"note\":\"\xe4\xb8\x8d\xe5\x86\x8d\xe9\x80\x82\xe7\x94\xa8\","
+      "\"as_user\":true,\"quote\":\"\xe4\xb8\x8d\xe5\x86\x8d\xe9\x80\x82\xe7\x94\xa8\"}",
+      stRevokeId.pcData);
+  CHECK(DAO_ERR_OK == dao__rd_call(pstCtx, "director",
+                                   "\xe6\x80\xbb\xe7\x9b\x91\xc2\xb7\xe7\xbb\x9f\xe7\xad\xb9",
+                                   "dao_settled", stArgs.pcData, &pstRes, &stErr),
+        "revoke global redline as user ok");
+  dao_json_free(pstRes);
+
+  /* 验证全岗位（含非主控/领域架构师/一线开发/主控）均收到唯一未撤回全局红线，且 quote 0 截断 */
+  for (uI = 0u; uI < (sizeof(s_apcAllRoles) / sizeof(s_apcAllRoles[0])); uI++)
+  {
+    const char *pcName = s_apcAllRoles[uI];
+    const char *pcRole = (uI == 3u) ? "director" : "post";
+    const dao_json_st *pstArr = NULL;
+    const dao_json_st *pstFirst = NULL;
+
+    CHECK(DAO_ERR_OK == dao__rd_call(pstCtx, pcRole, pcName, "dao_start_task",
+                                     "{\"episode\":\"P3\",\"subtask\":\"rl_chk\","
+                                     "\"goal\":\"verify lossless active_redlines\","
+                                     "\"kind\":\"\xe5\x88\x9b\xe6\x96\xb0\"}",
+                                     &pstRes, &stErr),
+          "all-roles start-task with 1 global redline ok");
+    if (uI < 3u)
+    {
+      CHECK(DM_FALSE == dao__has_role_drift(pstRes), "non-main role no ROLE_DRIFT");
+    }
+    pstArr = dao_json_obj_get(pstRes, "active_redlines");
+    CHECK((NULL != pstArr) && (DAO_JSON_ARR == pstArr->eType) && (1u == pstArr->u.stArr.uLen),
+          "active_redlines len == 1 (filtered revoked & episode)");
+    if ((NULL != pstArr) && (DAO_JSON_ARR == pstArr->eType) && (1u == pstArr->u.stArr.uLen))
+    {
+      pstFirst = pstArr->u.stArr.ppstItems[0];
+      CHECK(0 == strcmp(dao_st_jstr(pstFirst, "quote"), s_acLongQuote),
+            "active_redlines[0].quote byte-exact lossless");
+      CHECK(0 == strcmp(dao_st_jstr(pstFirst, "scope"), "\xe5\x85\xa8\xe5\xb1\x80"),
+            "active_redlines[0].scope == global");
+      CHECK('\0' != dao_st_jstr(pstFirst, "id")[0], "active_redlines[0].id non-empty");
+      CHECK('\0' != dao_st_jstr(pstFirst, "date")[0], "active_redlines[0].date non-empty");
+      CHECK('\0' != dao_st_jstr(pstFirst, "content")[0], "active_redlines[0].content non-empty");
+    }
+    u64Total = 0u;
+    CHECK((DM_TRUE == dao_st_ju64(pstRes, "redline_total", &u64Total)) && (1u == u64Total),
+          "redline_total == 1");
+    CHECK(DM_FALSE == dao_st_jbool(pstRes, "redline_truncated", DM_TRUE),
+          "redline_truncated == false");
+    dao_json_free(pstRes);
+  }
+
+  /* 5) 再补 11 条全局红线（累计 12 条有效）：倒序保留最新 10 条，redline_total=12, truncated=true */
+  for (uI = 2u; uI <= 12u; uI++)
+  {
+    dao_sb_clear(&stArgs);
+    (void)dao_sb_appendf(
+        &stArgs,
+        "{\"action\":\"\xe8\xae\xb0\xe5\xbd\x95\","
+        "\"content\":\"global contract item %02u\","
+        "\"quote\":\"RL-%02u must preserve structured trace id and status code\","
+        "\"scope\":\"\xe5\x85\xa8\xe5\xb1\x80\"}",
+        (unsigned)uI, (unsigned)uI);
+    CHECK(DAO_ERR_OK == dao__rd_call(pstCtx, "director",
+                                     "\xe6\x80\xbb\xe7\x9b\x91\xc2\xb7\xe7\xbb\x9f\xe7\xad\xb9",
+                                     "dao_settled", stArgs.pcData, &pstRes, &stErr),
+          "record extra global redline ok");
+    dao_json_free(pstRes);
+  }
+
+  CHECK(DAO_ERR_OK == dao__rd_call(pstCtx, "post", "architect-client", "dao_start_task",
+                                   "{\"episode\":\"P3\",\"subtask\":\"rl_cap\","
+                                   "\"goal\":\"verify 12->10 reverse cap\","
+                                   "\"kind\":\"\xe5\x88\x9b\xe6\x96\xb0\"}",
+                                   &pstRes, &stErr),
+        "architect-client start-task with 12 redlines ok");
+  CHECK(DM_FALSE == dao__has_role_drift(pstRes), "architect-client no ROLE_DRIFT");
+  {
+    const dao_json_st *pstArr = dao_json_obj_get(pstRes, "active_redlines");
+    CHECK((NULL != pstArr) && (DAO_JSON_ARR == pstArr->eType) && (10u == pstArr->u.stArr.uLen),
+          "active_redlines capped at 10 when 12 active");
+    if ((NULL != pstArr) && (DAO_JSON_ARR == pstArr->eType) && (10u == pstArr->u.stArr.uLen))
+    {
+      CHECK(NULL != strstr(dao_st_jstr(pstArr->u.stArr.ppstItems[0], "quote"), "RL-12"),
+            "active_redlines[0] is newest RL-12");
+      CHECK(NULL != strstr(dao_st_jstr(pstArr->u.stArr.ppstItems[9], "quote"), "RL-03"),
+            "active_redlines[9] is 10th newest RL-03");
+    }
+    u64Total = 0u;
+    CHECK((DM_TRUE == dao_st_ju64(pstRes, "redline_total", &u64Total)) && (12u == u64Total),
+          "redline_total == 12");
+    CHECK(DM_TRUE == dao_st_jbool(pstRes, "redline_truncated", DM_FALSE),
+          "redline_truncated == true");
+  }
+  dao_json_free(pstRes);
+
+  dao_sb_free(&stRevokeId);
+  dao_sb_free(&stArgs);
+  dao_ctx_free(pstCtx);
+  return;
+}
+
 int main(void)
 {
   dao_sb_st stTmp;
 
   dao_mem_init();
   dao_sb_init(&stTmp);
+
   dao__rd_mk_tmp("role_drift", &stTmp);
   test_role_drift_gate(stTmp.pcData);
   (void)dm_fs_rm_rf(stTmp.pcData);
+
+  dao__rd_mk_tmp("domain_exempt", &stTmp);
+  test_domain_architect_exemption(stTmp.pcData);
+  (void)dm_fs_rm_rf(stTmp.pcData);
+
+  dao__rd_mk_tmp("active_redlines", &stTmp);
+  test_active_redlines_gate(stTmp.pcData);
+  (void)dm_fs_rm_rf(stTmp.pcData);
+
   dao_sb_free(&stTmp);
 
   printf("test_dao_role_drift: pass=%d fail=%d\n", g_iPass, g_iFail);

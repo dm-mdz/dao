@@ -10,11 +10,11 @@ not_when: 草稿/半截乱审；重审锁点或评无基准审美；替测试跑
 problem_types: ["草稿或半截乱审", "重审锁点或评无基准审美", "客观视觉与基准偏离被放过", "高观测黑盒吞错或热路径刷屏", "熟人充盲审或拿P2/1%卡交付", "漏放安全内存并发断链或跨波死码"]
 preconditions:
   - 达规定关口：锁点定稿或本波开发/测试（shi-code-team-test）全绿
-  - 未参与本波的全新 0 压缩只读会话（优先异构模型）
+  - 未参与本波的独立只读 QA（首选常驻独立 QA 执行 Clean Fresh Session：0 上下文/0 压缩/留全局红线，同单 R2 续聊禁二次 Clean；仅忙时零交集纵线弹性 0 压缩分身；模型按复杂度/风险/配额动态定档、优先异构）
   - 已备独立基准（定稿/详设/diff/既定事实卡/真实轨迹证据）
 lifecycle: 在用
-version: 11
-derived_from: 独立 QA 正本；v5–v10 定锁点互斥、跨波终审、DFX/基准偏离 P1 与 QC 签名包抽验；v11（DAO-083）清 ≤2 文件跳审漏洞，补防 0 审计与热修 H5 边界，同步 LINT(code_qa_gates)
+version: 13
+derived_from: 独立 QA 正本；v5–v11（DAO-083）定锁点互斥、跨波终审、DFX/基准偏离 P1、防 0 审计与 LINT(code_qa_gates)；v12–v13（DAO-099/100）解耦常驻 QA Clean 重建与模型中立动态定档，补入场 require-ancestor/max-worktrees 核验与 main 终审不降标
 ---
 # shi-code-team-qa 质检/审计岗任务表（QA）
 
@@ -73,7 +73,7 @@ flowchart TD
    - **想阶段（`shi-code-think-flow`）互斥审（禁无基准审美）**：① 锁点①审 T1–T3（留/删、假设、对等表、范围）；② 锁点②审 T4 详设与装配表（契约断链，兼容 `fa-ti-adversarial-doubt`，**不重审①**）；③ 锁点③审 T5 分工与 T6 用例（目录互踩、99% 主路漏测，**不重审②**）。*中型合①②为 1 次审、③主控与测试自核；小活（`≤ 2` 文件）与轻通道（`2–8` 文件，禁引擎/顶层契约/跨端状态机）走「10–30 行简设 → S3 前置三合一/轻量合审（改点/边界/验证法）→ 实测 → S5 收尾 1 轮独立审」，**严禁 0 审计**；仅纯只读问答/纯注释格式/单行错别字免审。*
    - **执行阶段（`shi-code-exec-flow`）**：每波测全绿后 1 次代码审（超大波可拆 2–3 域）；**多波总封版前**补 **1 次跨波终审**（胶水、死码、漂移、打包与泄密）；
    - **其他车道**：车道 2 `shi-code-hotfix` **仅 30m P0 止血延后前置审，强制保留 H5 实证后 1 轮轻量独立核对（非 0 审）**；车道 3 `shi-code-de-entropy` 动骨架/协议/主界面定稿前补设计审+全绿终审；车道 4 涉逻辑/分支/资源/安全测通补轻审（纯死码/注释/格式免）。
-2. **全新 0 压缩只读，只审不改**：未参与本波的 0 压缩只读会话（优先异构模型），核 `dao trace`、言行对账与 `git diff`/定稿物证，禁口头辩解。
+2. **冷盲隔离解耦（首选常驻 QA Clean 重建，不强绑建删临时 Bot）+ 只审不改**：保留「0 上下文 / 0 压缩 / 只读 / 无开发辩解 / 保留全局红线」不变量——**路径 A（首选）**：复用常驻独立 QA，每新单/新波初审前执行 **`Clean Fresh Session`**（干净重建 0 上下文全新会话、清前波上下文与开发辩解且**必须保留全局红线**；**同单 R1→R2 复核严禁二次 Clean，续聊本轮会话**）；**路径 B**：仅常驻 QA 忙且存在目录零交集无耦合纵线/绿基线轨时，按需弹性派生 0 压缩临时 QA 分身审完即退。模型按任务复杂度/风险/配额动态定档（框架中立，优先异构、不可用时同构 Clean 等效），核 `dao trace`、言行对账与 `git diff`/定稿物证，禁口头辩解。
 3. **客观基准偏离必拦 P1 vs 无基准审美不越权**：
    - **必拦 P1**：① 布局错位/裁切/遮挡、对比度未达 WCAG AA、裂图/空卡/缺字；② **相对既有基准端/定稿原型的控件缺项、矢量退化为纯文字、色板或词库/配置缩水**（客观规格偏离 P1）；
    - **不越权**：仅限**无基准主观审美口味**（已拍板色调、圆角动效与布局路线，禁以个人品味打回）。
@@ -87,7 +87,7 @@ flowchart TD
 
 1. 核入场：全新 0 压缩只读、属规定关口（非草稿/半截）
 2. 锁点/新骨架/小轻前置：按互斥边界审定稿（不重审前序、禁无基准口味）
-3. 单波代码审：按 `shu-ti-blind-review` 4 清单抽验 QC 签名包（禁整套重跑 CTest），核 `dao trace`（0 `MISMATCH`）、`git diff`（0 越界/删断言，日常每行可溯，降熵按 `fa-code-de-entropy-triage`；零散 P2、伤邻路 P1）及原则 3–4 全部底线
+3. 单波代码审：按 `shu-ti-blind-review` 4 清单抽验 QC 签名包（禁整套重跑 CTest），核入场 `dao-code verify --require-ancestor origin/<dev-branch> --max-worktrees <K>` 证据（防老基线旧包与僵尸 worktree；严守 5 步双关——**未过独立 QC 实测 PASS + 独立 QA 审核 PASS 严禁合入 `<dev-branch>`**，更禁跳过合 `main`/封版独立 QA 终审）、`dao trace`（0 `MISMATCH`）、`git diff`（0 越界/删断言，日常每行可溯，降熵按 `fa-code-de-entropy-triage`；零散 P2、伤邻路 P1）及原则 3–4 全部底线
 4. 跨波终审：专查跨波胶水、死码、配置漂移、打包与开源泄密
 5. 过双侧护栏：清 P2/`<1%`/无基准挑刺；真 P0/P1 列 `≤ 5` 条打回表，第 2 轮封口
 6. `--name "质检·<名字>"` 落 `dao review`（满分附实证，扣分附位置）放行
@@ -112,7 +112,7 @@ flowchart TD
 
 | 核查面 | 一眼必查硬问题 | 依据卡 |
 | --- | --- | --- |
-| **轨迹言行** | `dao trace` 0 `MISMATCH`、未看先选或空话门禁？ | `dao-code-truth` |
+| **轨迹言行** | `dao trace` 0 `MISMATCH`、`dao-code verify --require-ancestor --max-worktrees` 过检、严守测+审双关后才合 `<dev-branch>` 与 `main` 终审？ | `dao-code-truth`、`qi-code-build-gates` |
 | **Diff 纯净** | 0 越界/删弱断言；日常每行可溯无顺手重构 | `shu-code-floor-guard-ratchet`、`shi-code-team-common` |
 | **安全并发** | 注入/越权/CSRF/穿越、UAF、竞态或密钥落盘？ | `fa-code-redteam`、`shu-code-security-audit-playbook` |
 | **契约设计** | 装配表落实？新增孤儿/死码？缺独立设计/浅表？ | `fa-code-macro-qa-audit`、`shi-code-think-flow` |

@@ -1504,6 +1504,7 @@ static dao_err_code_et dao__build_tool_args(dm_in const dao__cli_opt_st *pstOpt,
                  (0 == strcmp(acKey, "source_chat")) || (0 == strcmp(acKey, "boundary")) ||
                  (0 == strcmp(acKey, "brief_design")) || (0 == strcmp(acKey, "scale")) ||
                  (0 == strcmp(acKey, "lane")) || (0 == strcmp(acKey, "design_review_ref")) ||
+                 (0 == strcmp(acKey, "escalation_ref")) ||
                  (0 == strcmp(acKey, "work_cwd")) || (0 == strcmp(acKey, "gap")) ||
                  (0 == strcmp(acKey, "resolution")) || (0 == strcmp(acKey, "commit")) ||
                  (0 == strcmp(acKey, "issue")) || (0 == strcmp(acKey, "u4b")) ||
@@ -1592,6 +1593,7 @@ static dao_err_code_et dao__build_tool_args(dm_in const dao__cli_opt_st *pstOpt,
                 (0 == strcmp(pcKeyDup, "boundary")) || (0 == strcmp(pcKeyDup, "brief_design")) ||
                 (0 == strcmp(pcKeyDup, "scale")) || (0 == strcmp(pcKeyDup, "lane")) ||
                 (0 == strcmp(pcKeyDup, "design_review_ref")) ||
+                (0 == strcmp(pcKeyDup, "escalation_ref")) ||
                 (0 == strcmp(pcKeyDup, "work_cwd")) ||
                 (0 == strcmp(pcKeyDup, "gap")) || (0 == strcmp(pcKeyDup, "resolution")) ||
                 (0 == strcmp(pcKeyDup, "commit")) || (0 == strcmp(pcKeyDup, "issue")) ||

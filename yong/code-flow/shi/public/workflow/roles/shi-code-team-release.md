@@ -12,8 +12,8 @@ preconditions:
   - 本波所有待合入分支均已取得测试岗全绿报告与独立审计（shi-code-team-qa）代码审计 PASS（多波次大项目总封版前须附跨波次整机终审 PASS）
   - 具备目标平台正式签名/构建环境与开源白名单校验工具（dao oss-check / oss-export）
 lifecycle: 在用
-version: 5
-derived_from: 继承自 shi-code-team；v4（DAO-048）统一 S6 封板签收称谓与双证口径；v5（DAO-076）挂接公网开源发布法 fa-code-oss-release
+version: 7
+derived_from: 继承自 shi-code-team；v4–v6（DAO-048/076/098）定 S6 双证口径、fa-code-oss-release 与绿基线小修先绿先合；v7（DAO-100）厘清两分支分层（<dev-branch>5步测审双关合推 vs main 全量回归+终审+逐次授权）、补 require-ancestor/max-worktrees 核验并仅回收弹性临时工作区不误删常驻固定工作区
 ---
 # shi-code-team-release 发布岗任务表
 
@@ -53,20 +53,20 @@ flowchart TD
 
 ## 原则
 
-1. **凭测试全绿 + 审计 `PASS` 双证合入，绝不带病合入**：严禁合入未经 `shi-code-team-test` 全绿且未经 `shi-code-team-qa` 独立代码审计 `PASS` 的分支（**多波次大项目总封版前必须额外附跨波次整机终审 `PASS`**）；合入遇冲突或红灯立即打回原开发重修重验，**发布岗绝不顺手改业务码或削弱测试**。
+1. **两分支分层把关：凭测试全绿 + 审计 `PASS` 守 `<dev-branch>` 与 `main` 红线**：多研发获项目授权开启 `dev_branch_ci_push` 时，单功能点亦严守 5 步闭环——**必须待独立 QC 实测 PASS + 独立 QA 审核 PASS 双关全过才准合推 `<dev-branch>`**（未过双关严禁提前合入）；**发布岗同时严格把守合入 `main` 主干与正式发版关口**——禁合缺 `shi-code-team-test` 全量 L2b/L3 绿灯、`shi-code-team-qa` 独立终审 `PASS`（**多波总封版必附跨波终审 `PASS`**）或未过 `dao-code verify --cwd . --require-ancestor origin/<dev-branch> --max-worktrees <K>` 的分支；**绿基线小修凭双证优先合入，后续冲突由后合入方 `git rebase` 解冲突并重验后交合入（禁拿 rebase 前旧日志交差）**；遇冲突/红灯打回原开发重修，**发布岗绝不改业务码或削弱测试**。
 2. **全量门禁 + 泄密与 `dao oss-check` 一票否决**：合入后出包前必跑全量静态门禁、泄密扫描（0 findings）与 `dao oss-check`（`findings=0`）；任意 1 条告警或疑似泄密直接阻断发包。
 3. **原生宿主机洁净出包（单栈/跨端按需）**：纯 C11 单栈产库/二进制与 `sha256`；跨端按平台正式签名（Win11 默认不勾桌面图标 + 无黑框 + 脱离 Job Object 前台可见；macOS `Developer ID Application` + Hardened Runtime；Android/iOS 真产品图标 + 3 连冷启），0 宿主污染。
 4. **私有仓与开源仓白名单强隔离**：内部设计文档与 `protected/`/`private/`/`tmp/` 只留私有仓；对外开源必须按 `fa-code-oss-release` 与 `dao oss-export` 执行单向白名单确定性脱敏导出（含双仓节奏解耦、双许可隔离、R1 零证书草稿发版与 workflow 白名单门禁）并在导出树原地复跑校验，严禁在主仓手删推送。
-5. **未获用户明批绝不推送远端，发完清净收尾**：汇总 commit、`sha256`、0 泄密证据交用户拍板（**封板签收**）后再推送；收尾回收废弃 Worktree 与孤儿进程。
+5. **未获用户逐次明批绝不推 `main`/公网，发完仅清弹性临时槽不误删常驻**：汇总 commit、`sha256`、0 泄密证据交用户拍板（**封板签收**）后再推 `main`/公网开源远端；收尾仅 `git worktree remove` 回收弹性临时工作区并跑 `git worktree prune` 清僵尸元数据，**保留常驻固定开发工作区不误删**，并清孤儿进程。
 
 ## 执行清单
 
-1. 核对全部待合分支均具备测试全绿报告与独立审计 `PASS` 编号（多波次大项目总封版核对跨波次整机终审 `PASS`）
-2. 波次合入主开发分支，核查 `git diff` 0 越界、0 削弱测试，跑全量门禁与核心单测
+1. 核对全部待合入 `main`/发版分支均具备全量 L2b/L3 绿灯报告、独立审计 `PASS` 编号（多波总封版附跨波终审 `PASS`）与 `dao-code verify --cwd . --require-ancestor origin/<dev-branch> --max-worktrees <K>` 通过证据
+2. 合入目标主干 `main`，核查 `git diff` 0 越界、0 削弱测试，跑全量门禁与核心单测
 3. 跑发布泄密扫描（`0 findings`）与 `dao oss-check`（`findings=0`）
 4. 在对应原生宿主机执行单栈或跨端正式签名出包，记录 `sha256` 指纹与实机拉起证据
 5. 涉公网开源同步时跑 `dao oss-export` 生成干净镜像并原地复检 0 错 0 泄漏
-6. 推进问题单闭环（有外部服务推 `mark_committed`，纯净本机闭环本地单），回收废弃 Worktree，用 `--name "发布·<名字>"` 一步 `dao finish` 呈用户拍板推送
+6. 推进问题单闭环（有外部服务推 `mark_committed`，纯净本机闭环本地单），仅回收弹性临时 Worktree 并跑 `git worktree prune`（保留常驻固定开发工作区），用 `--name "发布·<名字>"` 一步 `dao finish` 呈用户拍板推送 `main`/公网
 
 ## AI 做不到的
 

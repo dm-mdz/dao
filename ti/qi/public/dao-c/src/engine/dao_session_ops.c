@@ -2827,6 +2827,19 @@ dao_err_code_et dao_eng_finish(dm_io dao_call_ctx_st *pstC, dm_in const dao_json
     dao_kv_free(&stGates.stWaive);
     return eRc;
   }
+  /* DAO-097 关口 2：finish.outputs 全执行者防绕过硬拦截（在 dao__backfill_core 落账前阻断） */
+  {
+    const char *pcEscRef = dao_arg_opt_str(pstArgs, "escalation_ref");
+    eRc = dao_rework_check_finish(pstC, pstT, &stOutPaths, pcEscRef, pstErr);
+    if (DAO_ERR_OK != eRc)
+    {
+      dao_sv_free(&stOutPaths);
+      dao_json_free(pstOutRefs);
+      dao_kv_free(&stGates.stEvidence);
+      dao_kv_free(&stGates.stWaive);
+      return eRc;
+    }
+  }
   if (DM_TRUE == bMerged)
   {
     eRc = dao__backfill_core(pstC, pstT, pstArgs, &stOutPaths, pstErr);
@@ -2862,6 +2875,13 @@ dao_err_code_et dao_eng_finish(dm_io dao_call_ctx_st *pstC, dm_in const dao_json
   if ('\0' != stGates.acDoubles[0])
   {
     dao_jset_str(pstEv, "doubles", stGates.acDoubles);
+  }
+  {
+    const char *pcFinEscRef = dao_arg_opt_str(pstArgs, "escalation_ref");
+    if ((NULL != pcFinEscRef) && ('\0' != pcFinEscRef[0]))
+    {
+      dao_jset_str(pstEv, "escalation_ref", pcFinEscRef);
+    }
   }
   eRc = dao_cctx_emit(pstC, "finished", pstT->pcId, pstEv, pstErr);
   dao_json_free(pstEv);

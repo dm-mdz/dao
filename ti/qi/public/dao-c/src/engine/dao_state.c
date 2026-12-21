@@ -324,6 +324,7 @@ void dao_st_task_free(dm_io dao_task_st *pstT)
   dao_mem_free(pstT->pcAbandonedBy);
   dao_mem_free(pstT->pcWaiting);
   dao_mem_free(pstT->pcReworkOf);
+  dao_mem_free(pstT->pcEscalationRef);
   dao_mem_free(pstT->pcScale);
   dao_mem_free(pstT->pcLane);
   dao_mem_free(pstT->pcDesignReviewRef);

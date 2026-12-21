@@ -521,7 +521,9 @@ static void dao__apply_task_started(dm_io dao_state_st *pstSt, dm_in const dao_e
     pstT->pcTryNewBy = dao_strdup_tag(dao_role_zh(pstEv->stActor.eRole), DAO_MEM_TAG_STATE);
   }
   pstT->i64Started = pstEv->i64Ts;
+  pstT->u64StartSeq = (uint64)pstSt->uEvents;
   pstT->pcReworkOf = dao_st_jdup_opt(pstD, "rework_of");
+  pstT->pcEscalationRef = dao_st_jdup_opt(pstD, "escalation_ref");
   pstT->pcScale = dao_st_jdup_opt(pstD, "scale");
   pstT->pcLane = dao_st_jdup_opt(pstD, "lane");
   pstT->pcDesignReviewRef = dao_st_jdup_opt(pstD, "design_review_ref");
@@ -934,6 +936,7 @@ static void dao__apply_review_and_judg(dm_io dao_state_st *pstSt, dm_in const da
     memset(pstR, 0, sizeof(*pstR));
     pstR->pcId = dao_st_jdup_def(pstD, "id");
     pstR->i64At = pstEv->i64Ts;
+    pstR->u64ReviewSeq = (uint64)pstSt->uEvents;
     (void)dao_actor_copy(&pstEv->stActor, &pstR->stActor);
     pstR->bHasActor = DM_TRUE;
     pstR->pcSrc = dao_st_jdup_def(pstD, "src");
@@ -1555,6 +1558,7 @@ static void dao__apply_settled_and_misc(dm_io dao_state_st *pstSt, dm_in const d
       pstS->pcId = dao_strdup_tag(pcId, DAO_MEM_TAG_STATE);
     }
     pstS->i64At = pstEv->i64Ts;
+    pstS->u64RecordedSeq = (uint64)pstSt->uEvents;
     (void)dao_actor_copy(&pstEv->stActor, &pstS->stActor);
     pstS->bHasActor = DM_TRUE;
     pstS->pcContent = dao_st_jdup_def(pstD, "content");
@@ -1739,6 +1743,10 @@ static void dao__apply_task_lifecycle(dm_io dao_state_st *pstSt, dm_in const dao
       pstT->stFinish.pcCoverage = dao_st_jdup_opt(pstD, "coverage");
       pstT->stFinish.pcTier = dao_st_jdup_opt(pstD, "tier");
       pstT->stFinish.pcDoubles = dao_st_jdup_opt(pstD, "doubles");
+      if (NULL == pstT->pcEscalationRef)
+      {
+        pstT->pcEscalationRef = dao_st_jdup_opt(pstD, "escalation_ref");
+      }
       pstT->i64Ended = pstEv->i64Ts;
       pstT->bHasEnded = DM_TRUE;
     }

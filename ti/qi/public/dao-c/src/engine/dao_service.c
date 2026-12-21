@@ -56,6 +56,8 @@ static const dao_tool_param_st s_astPStart[] = {
     {"stage", "string", DM_FALSE, "stage"},
     {"flow", "string", DM_FALSE, "逐层"},
     {"rework_of", "string", DM_FALSE, "rework source task"},
+    {"escalation_ref", "string", DM_FALSE,
+     "settled decision ID (S-*) authorizing post-escalation rework after max_rework_rounds"},
     {"auto_reuse", "boolean", DM_FALSE, "auto reuse last chain"},
     {"unlock_reason", "string", DM_FALSE, "unlock reason for lock point"},
     {"impact_scope", "string", DM_FALSE, "impact scope for lock point"},
@@ -239,7 +241,9 @@ static const dao_tool_param_st s_astPFinish[] = {
     {"usage", "object", DM_FALSE, "optional usage object (tokens/cost_usd/seconds/turns)"},
     {"coverage", "string", DM_FALSE, "completed/total scope ratio, e.g. 6/40 or 40/40"},
     {"tier", "string", DM_FALSE, "verification tier: L1|L2|L3|L3-script|L3-live"},
-    {"doubles", "string", DM_FALSE, "test doubles used: none|loopback|mock|partial"}};
+    {"doubles", "string", DM_FALSE, "test doubles used: none|loopback|mock|partial"},
+    {"escalation_ref", "string", DM_FALSE,
+     "settled decision ID (S-*) authorizing post-escalation rework after max_rework_rounds"}};
 
 static const dao_tool_param_st s_astPAbandon[] = {{"task", "string", DM_FALSE, "task id"},
                                                   {"reason", "string", DM_TRUE, "abandon reason"}};

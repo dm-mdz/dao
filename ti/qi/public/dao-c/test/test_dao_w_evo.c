@@ -1018,7 +1018,9 @@ static void dao__tc_mcp_tools_list(dm_in const char *pcSelfBin)
         "P1-1 dao_backfill has gate_evidence");
   CHECK(DM_TRUE == dao__spec_has_param(pstBf, "waive"), "P1-1 dao_backfill has waive");
 
-  CHECK((NULL != pstFin) && (25u == pstFin->uParamLen), "DAO-088 dao_finish param count == 25");
+  CHECK((NULL != pstFin) && (26u == pstFin->uParamLen), "DAO-097 dao_finish param count == 26");
+  CHECK(DM_TRUE == dao__spec_has_param(pstFin, "escalation_ref"),
+        "DAO-097 dao_finish has escalation_ref");
   CHECK(DM_TRUE == dao__spec_has_param(pstFin, "waive"), "P1-1 dao_finish has waive");
   CHECK(DM_TRUE == dao__spec_has_param(pstFin, "problem"), "P1-1 dao_finish has problem");
   CHECK(DM_TRUE == dao__spec_has_param(pstFin, "gate_evidence"),

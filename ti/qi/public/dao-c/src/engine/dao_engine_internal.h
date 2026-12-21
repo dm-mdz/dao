@@ -347,6 +347,45 @@ bool_t dao_sess_card_under_parents(dm_in const dao_lib_st *pstLib, dm_in const d
                                    dm_in const dao_sv_st *pstParents,
                                    dm_in dao_layer_et ePrevLayer);
 
+/* 返工防绕过双关口与熔断模块（dao_rework_gate.c，DAO-097） */
+typedef struct dao_rework_start_req
+{
+  const char *pcEpisode;
+  const char *pcEffStage;
+  const char *pcWorkCwd;
+  const dao_task_st *pstReworkFrom;
+  const dao_sv_st *pstDesignArtifacts;
+  const char *pcEscalationRef;
+} dao_rework_start_req_st;
+
+typedef struct dao_rework_eval
+{
+  bool_t bHasWarning;
+  bool_t bCircuitBreakerActive;
+  uint32 u32Rounds;
+  uint32 u32MaxRounds;
+  dao_sv_st stFailedTasks;
+  dao_sv_st stLockedOutputs;
+  dao_sb_st stMessage;
+} dao_rework_eval_st;
+
+void dao_rework_eval_free(dm_io dao_rework_eval_st *pstEval);
+dao_err_code_et dao_rework_check_start(dm_in const dao_call_ctx_st *pstC,
+                                       dm_in const dao_rework_start_req_st *pstReq,
+                                       dm_io dao_rework_eval_st *pstEval,
+                                       dm_out dao_error_st *pstErr);
+void dao_rework_attach_start_warning(dm_in const dao_rework_eval_st *pstEval,
+                                     dm_io dao_json_st *pstOut);
+dao_err_code_et dao_rework_check_finish(dm_in const dao_call_ctx_st *pstC,
+                                        dm_in const dao_task_st *pstTask,
+                                        dm_in const dao_sv_st *pstOutPaths,
+                                        dm_in const char *pcEscalationRef,
+                                        dm_out dao_error_st *pstErr);
+void dao_rework_attach_review_breaker(dm_in const dao_call_ctx_st *pstC,
+                                      dm_in const dao_task_st *pstTask,
+                                      dm_in dao_prob_level_et eCurLv,
+                                      dm_io dao_json_st *pstOut);
+
 /* 会话核心门禁模块（dao_session_gates.c） */
 typedef struct dao_layer_gate_res
 {

@@ -607,65 +607,7 @@ static bool_t dao__episode_pattern_ok(dm_in const char *pcPat, dm_in const char 
   return dao__pat_match_here(pcPat, uLen, pcEpisode, strlen(pcEpisode));
 }
 
-/* Bucket A-4: 返工链深度 + 前次外部复核中级以上缺陷检查 */
-static dao_err_code_et dao__check_rework_limit(dm_in const dao_call_ctx_st *pstC,
-                                               dm_in const dao_task_st *pstFrom,
-                                               dm_out dao_error_st *pstErr)
-{
-  uint32 u32Max = pstC->pstCfg->stGate.u32MaxReworkRounds;
-  uint32 u32Depth = 1u;
-  const dao_task_st *pstCur = pstFrom;
-  bool_t bHasSevereOrMed = DM_FALSE;
-  size_t uIdx = 0u;
-
-  if ((0u == u32Max) || (NULL == pstFrom))
-  {
-    return DAO_ERR_OK;
-  }
-  while ((NULL != pstCur) && (NULL != pstCur->pcReworkOf) && (u32Depth < 16u))
-  {
-    u32Depth++;
-    pstCur = dao_state_find_task(pstC->pstState, pstCur->pcReworkOf);
-  }
-  if (u32Depth < u32Max)
-  {
-    return DAO_ERR_OK;
-  }
-  for (uIdx = 0u; uIdx < pstC->pstState->uReviewsLen; uIdx++)
-  {
-    const dao_review_st *pstR = &pstC->pstState->pstReviews[uIdx];
-    if ((NULL != pstR->pcTask) && (0 == strcmp(pstR->pcTask, pstFrom->pcId)) &&
-        (DM_FALSE == pstR->bPass))
-    {
-      dao_prob_level_et eLv = DAO_PROB_MEDIUM;
-      if (DM_TRUE == pstR->bSevere)
-      {
-        eLv = DAO_PROB_SEVERE;
-      }
-      else if ((DM_TRUE == pstR->bHasProblem) && (DM_TRUE == pstR->stProblem.bHasAnswers))
-      {
-        eLv = dao_prob_level_of(&pstR->stProblem.stAns, pstC->pstCfg);
-      }
-      if (eLv >= DAO_PROB_MEDIUM)
-      {
-        bHasSevereOrMed = DM_TRUE;
-        break;
-      }
-    }
-  }
-  if (DM_TRUE == bHasSevereOrMed)
-  {
-    (void)dao_err_set(pstErr, DAO_ERR_GATE,
-                      "\xe5\xb7\xb2\xe8\xbe\xbe %u \xe8\xbd\xae\xe9\x97\xad\xe7\x8e\xaf\xe4\xb8\x8a"
-                      "\xe9\x99\x90\xef\xbc\x8c\xe9\xa1\xbb\xe4\xb8\x8a\xe6\x8a\xa5\xe7\x94\xa8\xe6"
-                      "\x88\xb7 A/B/C\xef\xbc\x88rework_of=%s\xef\xbc\x89",
-                      (unsigned)u32Max, pstFrom->pcId);
-    dao_err_set_hint(pstErr,
-                     "present A/B/C decision to user instead of opening another rework round");
-    return DAO_ERR_GATE;
-  }
-  return DAO_ERR_OK;
-}
+/* Bucket A-4: 返工防绕过双关口逻辑已迁至 dao_rework_gate.c（DAO-097） */
 
 /* Bucket A-9: 锁点回改强检 unlock_reason + impact_scope */
 static dao_err_code_et dao__check_lock_points(dm_in const dao_call_ctx_st *pstC,
@@ -973,6 +915,10 @@ dao_json_st *dao_session_task_json(dm_io dao_call_ctx_st *pstC, dm_in const dao_
   dao_jset_int(pstObj, "voided", (int64)pstTask->uVoidedLen);
   dao_jset_opt_str(pstObj, "waiting", pstTask->pcWaiting);
   dao_jset_opt_str(pstObj, "rework_of", pstTask->pcReworkOf);
+  if ((NULL != pstTask->pcEscalationRef) && ('\0' != pstTask->pcEscalationRef[0]))
+  {
+    dao_jset_str(pstObj, "escalation_ref", pstTask->pcEscalationRef);
+  }
   dao_jset_opt_str(pstObj, "abandoned", pstTask->pcAbandoned);
   if ((NULL != pstTask->pcScale) && ('\0' != pstTask->pcScale[0]))
   {
@@ -1269,6 +1215,8 @@ typedef struct dao__start_meta
   const char *pcDesignReviewRef;
   const char *pcBriefDesign;
   dao_sv_st stDesignArtifacts;
+  const char *pcEscalationRef;
+  dao_rework_eval_st stReworkEval;
   bool_t bHandover;
   bool_t bHasPreProbe;
   dao_probe_res_st stPreProbe;
@@ -1838,11 +1786,6 @@ static dao_err_code_et dao__start_task_validate(dm_in const dao_call_ctx_st *pst
     {
       return dao_err_set(pstErr, DAO_ERR_NOT_FOUND, "rework_of task not found: %s", pcRework);
     }
-    eRc = dao__check_rework_limit(pstC, pstReworkFrom, pstErr);
-    if (DAO_ERR_OK != eRc)
-    {
-      return eRc;
-    }
   }
   eRc = dao__check_lock_points(pstC, pcEp, pcStage, pstArgs, pstErr);
   if (DAO_ERR_OK != eRc)
@@ -1884,6 +1827,37 @@ static dao_err_code_et dao__start_task_validate(dm_in const dao_call_ctx_st *pst
   if (DAO_ERR_OK != eRc)
   {
     return eRc;
+  }
+  /* DAO-097 关口 1：显隐返工防绕过与升级凭证核验（紧随 design_artifacts 就绪后执行） */
+  {
+    const char *pcGoalStr = dao_arg_opt_str(pstArgs, "goal");
+    char *pcExtStage = NULL;
+    const char *pcEffStage = pcStage;
+    dao_rework_start_req_st stRwReq;
+
+    pstMeta->pcEscalationRef = dao_arg_opt_str(pstArgs, "escalation_ref");
+    if ((NULL == pcEffStage) || ('\0' == pcEffStage[0]))
+    {
+      pcExtStage = dao_st_extract_stage(pcSub);
+      if (NULL == pcExtStage)
+      {
+        pcExtStage = dao_st_extract_stage(pcGoalStr);
+      }
+      pcEffStage = pcExtStage;
+    }
+    memset(&stRwReq, 0, sizeof(stRwReq));
+    stRwReq.pcEpisode = pcEp;
+    stRwReq.pcEffStage = pcEffStage;
+    stRwReq.pcWorkCwd = dao_arg_opt_str(pstArgs, "work_cwd");
+    stRwReq.pstReworkFrom = pstReworkFrom;
+    stRwReq.pstDesignArtifacts = &pstMeta->stDesignArtifacts;
+    stRwReq.pcEscalationRef = pstMeta->pcEscalationRef;
+    eRc = dao_rework_check_start(pstC, &stRwReq, &pstMeta->stReworkEval, pstErr);
+    dao_mem_free(pcExtStage);
+    if (DAO_ERR_OK != eRc)
+    {
+      return eRc;
+    }
   }
   /* DAO-080 M3.3：进指定阶段设计锁稿过审硬核验（默认空，small/light/rework 豁免） */
   eRc = dao__check_design_review_gate(pstC, pstArgs, pstReworkFrom, pstMeta, pstErr);
@@ -1927,6 +1901,7 @@ dao_err_code_et dao_eng_start_task(dm_io dao_call_ctx_st *pstC, dm_in const dao_
   if (DAO_ERR_OK != eRc)
   {
     dao_sv_free(&stMeta.stDesignArtifacts);
+    dao_rework_eval_free(&stMeta.stReworkEval);
     return eRc;
   }
   if (NULL != pcRework)
@@ -1947,6 +1922,7 @@ dao_err_code_et dao_eng_start_task(dm_io dao_call_ctx_st *pstC, dm_in const dao_
     if (DAO_ERR_OK != eRc)
     {
       dao_sv_free(&stMeta.stDesignArtifacts);
+      dao_rework_eval_free(&stMeta.stReworkEval);
       return eRc;
     }
   }
@@ -1967,6 +1943,10 @@ dao_err_code_et dao_eng_start_task(dm_io dao_call_ctx_st *pstC, dm_in const dao_
                (DAO_FLOW_BOTTOM_UP == stMeta.eFlow) ? "\xe5\xbe\x80\xe4\xb8\x8a\xe5\xb8\xa6"
                                                     : "\xe9\x80\x90\xe5\xb1\x82");
   dao_jset_opt_str(pstEv, "rework_of", pcRework);
+  if ((NULL != stMeta.pcEscalationRef) && ('\0' != stMeta.pcEscalationRef[0]))
+  {
+    dao_jset_str(pstEv, "escalation_ref", stMeta.pcEscalationRef);
+  }
   dao_jset_opt_str(pstEv, "unlock_reason", dao_arg_opt_str(pstArgs, "unlock_reason"));
   dao_jset_opt_str(pstEv, "impact_scope", dao_arg_opt_str(pstArgs, "impact_scope"));
   if (DM_TRUE == stMeta.bHasScaleArg)
@@ -2011,12 +1991,17 @@ dao_err_code_et dao_eng_start_task(dm_io dao_call_ctx_st *pstC, dm_in const dao_
   if (DAO_ERR_OK != eRc)
   {
     dao_sv_free(&stMeta.stDesignArtifacts);
+    dao_rework_eval_free(&stMeta.stReworkEval);
     dao_sb_free(&stTaskId);
     return eRc;
   }
 
   pstOut = dao_json_new_obj();
   dao_jset_str(pstOut, "task", stTaskId.pcData);
+  if ((NULL != stMeta.pcEscalationRef) && ('\0' != stMeta.pcEscalationRef[0]))
+  {
+    dao_jset_str(pstOut, "escalation_ref", stMeta.pcEscalationRef);
+  }
   dao_jset_str(pstOut, "kind",
                (DAO_TASK_INNOVATIVE == stMeta.eKind) ? "\xe5\x88\x9b\xe6\x96\xb0"
                                                      : "\xe5\x9b\xba\xe5\xae\x9a");
@@ -2056,6 +2041,7 @@ dao_err_code_et dao_eng_start_task(dm_io dao_call_ctx_st *pstC, dm_in const dao_
     {
       dao_sv_free(&stCards);
       dao_sv_free(&stMeta.stDesignArtifacts);
+      dao_rework_eval_free(&stMeta.stReworkEval);
       dao_json_free(pstOut);
       dao_sb_free(&stTaskId);
       return eRc;
@@ -2076,6 +2062,7 @@ dao_err_code_et dao_eng_start_task(dm_io dao_call_ctx_st *pstC, dm_in const dao_
     dao_rec_attach_start_hints(pstC, &stHint, pstOut);
   }
   dao_gate_attach_role_drift_start(pstC, pstOut);
+  dao_rework_attach_start_warning(&stMeta.stReworkEval, pstOut);
   {
     dao_task_st stNewT;
     memset(&stNewT, 0, sizeof(stNewT));
@@ -2086,6 +2073,7 @@ dao_err_code_et dao_eng_start_task(dm_io dao_call_ctx_st *pstC, dm_in const dao_
                            (DM_TRUE == stMeta.bHasPreProbe) ? &stMeta.stPreProbe : NULL, pstOut);
   }
   dao_sv_free(&stMeta.stDesignArtifacts);
+  dao_rework_eval_free(&stMeta.stReworkEval);
   dao_sb_free(&stTaskId);
   *ppstOut = pstOut;
   return DAO_ERR_OK;

@@ -2954,8 +2954,15 @@ static bool_t dao__is_main_actor_name(dm_in const char *pcName)
   {
     return DM_FALSE;
   }
-  /* 含“工头”明确排除（独立波次工头不触发主控退化告警） */
-  if (NULL != strstr(pcName, "\xe5\xb7\xa5\xe5\xa4\xb4"))
+  /* M-1: 在检 主控/总监/coordinator/main 之前，先豁免中英文纵向领域架构师/主创/工头
+   * （同时根治英文 "domain" 含子串 "main" 触发 ROLE_DRIFT 的误报） */
+  if ((NULL != strstr(pcName, "\xe5\xb7\xa5\xe5\xa4\xb4")) ||
+      (NULL != strstr(pcName, "\xe6\x9e\xb6\xe6\x9e\x84")) ||
+      (NULL != strstr(pcName, "\xe4\xb8\xbb\xe5\x88\x9b")) ||
+      (NULL != strstr(pcName, "\xe9\xa2\x86\xe5\x9f\x9f")) ||
+      (DM_TRUE == dao__str_contains_ci(pcName, "foreman")) ||
+      (DM_TRUE == dao__str_contains_ci(pcName, "architect")) ||
+      (DM_TRUE == dao__str_contains_ci(pcName, "domain")))
   {
     return DM_FALSE;
   }
@@ -3009,9 +3016,12 @@ static void dao__append_role_drift_warn(dm_io dao_json_st *pstOut, dm_in const c
   static const char s_acPrefix[] =
       "[ROLE_DRIFT: MAIN_ACTING_AS_FOREMAN] "
       "\xe6\xa3\x80\xe6\xb5\x8b\xe5\x88\xb0\xe4\xb8\xbb\xe6\x8e\xa7\xe5\x85\xbc\xe4\xbb\xbb"
-      "\xe5\xa4\xa7\xe5\xb7\xa5\xe5\xa4\xb4\xef\xbc\x8c\xe8\xaf\xb7\xe6\xb4\xbe\xe7\x8b\xac"
-      "\xe7\xab\x8b\xe6\xb3\xa2\xe6\xac\xa1\xe5\xb7\xa5\xe5\xa4\xb4 --name "
-      "\xe5\xb7\xa5\xe5\xa4\xb4\xc2\xb7<\xe6\xb3\xa2\xe6\xac\xa1\xe5\x90\x8d> "
+      "\xe5\xa4\xa7\xe5\xb7\xa5\xe5\xa4\xb4/\xe4\xb8\x80\xe7\xba\xbf\xe6\x96\xbd\xe5\xb7\xa5"
+      "\xef\xbc\x8c\xe8\xaf\xb7\xe6\xb4\xbe\xe7\x8b\xac\xe7\xab\x8b\xe7\xba\xb5\xe5\x90\x91"
+      "\xe9\xa2\x86\xe5\x9f\x9f\xe6\x9e\xb6\xe6\x9e\x84\xe5\xb8\x88/\xe4\xb8\xbb\xe5\x88\x9b"
+      "\xef\xbc\x88\xe5\xa6\x82 --name \xe6\x9e\xb6\xe6\x9e\x84\xc2\xb7<\xe9\xa2\x86\xe5\x9f\x9f> "
+      "\xe6\x88\x96 --name \xe9\xa2\x86\xe5\x9f\x9f\xc2\xb7<\xe9\xa2\x86\xe5\x9f\x9f>\xef\xbc\x89"
+      "\xe7\x9b\xb4\xe7\xae\xa1\xe6\x9c\xac\xe5\x9f\x9f\xe6\x83\xb3+\xe5\x81\x9a\xe5\xb9\xb6"
       "\xe6\x8e\xa5\xe7\xae\xa1\xe6\x96\xbd\xe5\xb7\xa5";
   dao_sb_st stMsg;
   dao_json_st *pstWarnArr = NULL;
@@ -3044,12 +3054,83 @@ static void dao__append_role_drift_warn(dm_io dao_json_st *pstOut, dm_in const c
   return;
 }
 
+#define DAO_ACTIVE_REDLINE_MAX 10u
+
+/* M-2: 在 start-task 时向全岗位自动倒序注入最新 10 条未撤回全局红线（单条 quote 永不截断；0 条不输出） */
+static void dao__attach_active_global_redlines(dm_in const dao_call_ctx_st *pstC,
+                                               dm_io dao_json_st *pstOut)
+{
+  size_t uIdx = 0u;
+  size_t uTotal = 0u;
+  size_t uEmitted = 0u;
+  dao_json_st *pstArr = NULL;
+
+  if ((NULL == pstC) || (NULL == pstOut) || (NULL == pstC->pstState) ||
+      (NULL == pstC->pstState->pstSettled) || (0u == pstC->pstState->uSettledLen))
+  {
+    return;
+  }
+  for (uIdx = pstC->pstState->uSettledLen; uIdx > 0u; uIdx--)
+  {
+    const dao_settled_st *pstS = &pstC->pstState->pstSettled[uIdx - 1u];
+    if (NULL != pstS->pcRevoked)
+    {
+      continue;
+    }
+    if ((NULL == pstS->pcScope) || (0 != strcmp(pstS->pcScope, "\xe5\x85\xa8\xe5\xb1\x80")))
+    {
+      continue;
+    }
+    uTotal++;
+    if (uEmitted < DAO_ACTIVE_REDLINE_MAX)
+    {
+      dao_json_st *pstRow = dao_json_new_obj();
+      if (NULL == pstArr)
+      {
+        pstArr = dao_json_new_arr();
+      }
+      if ((NULL != pstRow) && (NULL != pstArr))
+      {
+        dao_jset_str(pstRow, "id", (NULL != pstS->pcId) ? pstS->pcId : "");
+        dao_jset_str(pstRow, "date", (NULL != pstS->pcDate) ? pstS->pcDate : "");
+        dao_jset_str(pstRow, "scope", pstS->pcScope);
+        dao_jset_str(pstRow, "quote", (NULL != pstS->pcQuote) ? pstS->pcQuote : "");
+        dao_jset_str(pstRow, "content", (NULL != pstS->pcContent) ? pstS->pcContent : "");
+        (void)dao_json_arr_push(pstArr, pstRow);
+        uEmitted++;
+      }
+      else if (NULL != pstRow)
+      {
+        dao_json_free(pstRow);
+      }
+    }
+  }
+  if ((uTotal > 0u) && (NULL != pstArr))
+  {
+    (void)dao_json_obj_set(pstOut, "active_redlines", pstArr);
+    dao_jset_int(pstOut, "redline_total", (int64)uTotal);
+    dao_jset_bool(pstOut, "redline_truncated",
+                  (uTotal > DAO_ACTIVE_REDLINE_MAX) ? DM_TRUE : DM_FALSE);
+  }
+  else if (NULL != pstArr)
+  {
+    dao_json_free(pstArr);
+  }
+  return;
+}
+
 void dao_gate_attach_role_drift_start(dm_in const dao_call_ctx_st *pstC,
                                       dm_io dao_json_st *pstOut)
 {
   size_t uOpenBefore = 0u;
 
-  if ((NULL == pstC) || (NULL == pstC->pstActor) || (NULL == pstOut))
+  if ((NULL == pstC) || (NULL == pstOut))
+  {
+    return;
+  }
+  /* M-2: 必早于 dao__is_main_actor_name 早退，确保非主控/领域架构师等全岗位均可收到 active_redlines */
+  dao__attach_active_global_redlines(pstC, pstOut);
+  if (NULL == pstC->pstActor)
   {
     return;
   }

@@ -1052,6 +1052,138 @@ static size_t dao__first_bad_section(dm_in const dao_sv_st *pstSecs,
   return (uExpect < 8u) ? (uExpect + 1u) : 1u;
 }
 
+static bool_t dao__is_sku_ident_ch(dm_in unsigned char u8Ch)
+{
+  return (((u8Ch >= 'a') && (u8Ch <= 'z')) || ((u8Ch >= 'A') && (u8Ch <= 'Z')) ||
+          ((u8Ch >= '0') && (u8Ch <= '9')) || ('-' == u8Ch) || ('_' == u8Ch))
+             ? DM_TRUE
+             : DM_FALSE;
+}
+
+static unsigned char dao__ascii_lower_ch(dm_in unsigned char u8Ch)
+{
+  return ((u8Ch >= 'A') && (u8Ch <= 'Z')) ? (unsigned char)(u8Ch + ('a' - 'A')) : u8Ch;
+}
+
+static const char *dao__find_model_sku_in_line(dm_in const char *pcLine, dm_in size_t uLen)
+{
+  static const char *const s_apcModelSkus[] = {
+      "claude-3",    "claude-4",     "claude-sonnet", "claude-opus", "claude-haiku",
+      "sonnet-4",    "opus-4",       "haiku-4",       "gpt-3.5",     "gpt-4",
+      "gpt-5",       "o1-mini",      "o1-preview",    "o3-mini",     "gemini-1.5",
+      "gemini-2",    "gemini-3",     "deepseek-v3",   "deepseek-r1", "qwen2",
+      "qwen3",       "llama-3",      "llama-4"};
+  size_t uT = 0u;
+
+  for (uT = 0u; uT < (sizeof(s_apcModelSkus) / sizeof(s_apcModelSkus[0])); uT++)
+  {
+    const char *pcTok = s_apcModelSkus[uT];
+    size_t uTokLen = strlen(pcTok);
+    size_t uPos = 0u;
+
+    if (uLen < uTokLen)
+    {
+      continue;
+    }
+    for (uPos = 0u; (uPos + uTokLen) <= uLen; uPos++)
+    {
+      size_t uK = 0u;
+      bool_t bEq = DM_TRUE;
+
+      if ((uPos > 0u) && (DM_TRUE == dao__is_sku_ident_ch((unsigned char)pcLine[uPos - 1u])))
+      {
+        continue;
+      }
+      for (uK = 0u; uK < uTokLen; uK++)
+      {
+        if (dao__ascii_lower_ch((unsigned char)pcLine[uPos + uK]) != (unsigned char)pcTok[uK])
+        {
+          bEq = DM_FALSE;
+          break;
+        }
+      }
+      if (DM_TRUE == bEq)
+      {
+        return pcTok;
+      }
+    }
+  }
+  return NULL;
+}
+
+static void dao__check_ti_model_neutrality(dm_in const dao_card_st *pstC,
+                                           dm_io dao_check_report_st *pstOut)
+{
+  const char *apcHay[3];
+  size_t uH = 0u;
+
+  if ((DAO_DOMAIN_TI != pstC->u8Domain) || (0u != pstC->u8Visibility))
+  {
+    return;
+  }
+  apcHay[0] = pstC->pcRawFrontmatter;
+  apcHay[1] = pstC->pcTitle;
+  apcHay[2] = pstC->pcBody;
+  for (uH = 0u; uH < 3u; uH++)
+  {
+    const char *pcCur = apcHay[uH];
+    bool_t bTrackFence = (2u == uH) ? DM_TRUE : DM_FALSE;
+    bool_t bInFence = DM_FALSE;
+
+    if ((NULL == pcCur) || ('\0' == pcCur[0]))
+    {
+      continue;
+    }
+    while ('\0' != *pcCur)
+    {
+      const char *pcNl = strchr(pcCur, '\n');
+      size_t uLl = (NULL != pcNl) ? (size_t)(pcNl - pcCur) : strlen(pcCur);
+
+      if (DM_TRUE == bTrackFence)
+      {
+        size_t uLead = 0u;
+        while ((uLead < uLl) && ((' ' == pcCur[uLead]) || ('\t' == pcCur[uLead])))
+        {
+          uLead++;
+        }
+        if (((uLl - uLead) >= 3u) && (0 == memcmp(pcCur + uLead, "```", 3u)))
+        {
+          bInFence = (DM_TRUE == bInFence) ? DM_FALSE : DM_TRUE;
+          if (NULL == pcNl)
+          {
+            break;
+          }
+          pcCur = pcNl + 1u;
+          continue;
+        }
+      }
+      if (DM_FALSE == bInFence)
+      {
+        const char *pcHit = dao__find_model_sku_in_line(pcCur, uLl);
+        if (NULL != pcHit)
+        {
+          dao_sb_st stMsg;
+          dao_sb_init(&stMsg);
+          (void)dao_sb_appendf(&stMsg,
+                               "ti public card must stay model/vendor-neutral (found hardcoded "
+                               "model SKU %s); select models dynamically by task "
+                               "complexity/risk/quota",
+                               pcHit);
+          dao__push_issue(pstOut, DAO_LVL_ERROR, pstC->pcId, pstC->pcRelPath, stMsg.pcData);
+          dao_sb_free(&stMsg);
+          return;
+        }
+      }
+      if (NULL == pcNl)
+      {
+        break;
+      }
+      pcCur = pcNl + 1u;
+    }
+  }
+  return;
+}
+
 static void dao__check_card_body_and_hygiene(dm_in const dao_card_st *pstC,
                                              dm_in const dao_cfg_cards_st *pstRules,
                                              dm_in const dao_sv_st *pstPrivTerms,
@@ -1228,6 +1360,8 @@ static void dao__check_card_body_and_hygiene(dm_in const dao_card_st *pstC,
       }
     }
   }
+  /* 门禁 M3：体层公开卡严禁硬编码具体 LLM 厂商/模型 SKU（跳过围栏代码块） */
+  dao__check_ti_model_neutrality(pstC, pstOut);
   dao_sb_free(&stLine);
   dao_sb_free(&stSnip);
   dao_sb_free(&stMsg);

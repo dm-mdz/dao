@@ -726,6 +726,76 @@ static void h__tc04_gates_m1_and_m2(void)
   return;
 }
 
+/* TC-099-05: 门禁 M3（体层公开卡模型/厂商中立，跳过围栏代码块，豁免私有卡） */
+static void h__tc05_gate_m3_model_neutrality(void)
+{
+  dao_sb_st stRoot;
+  dao_config_st stCfg;
+  dao_lib_st stLib;
+  dao_check_report_st stRep;
+  dao_error_st stErr;
+  static const char s_acCfg[] =
+      "[harness.default]\nlayer = \"runtime\"\ncard = \"shi-ti-harness-default\"\n";
+
+  dao_sb_init(&stRoot);
+  h__make_tmp_dir("dao099_m3", &stRoot);
+  h__write_file(stRoot.pcData, "ti/config.toml", s_acCfg);
+  h__write_card(stRoot.pcData, "ti/shi/public/shi-ti-lead.md", "shi-ti-lead", "\xe5\x8a\xbf", NULL,
+                NULL);
+  h__write_card(stRoot.pcData, "ti/shi/public/harness/shi-ti-harness-default.md",
+                "shi-ti-harness-default", "\xe5\x8a\xbf", "shi-ti-lead", NULL);
+
+  /* 1. 正例：中性体卡 + 围栏代码块内 CLI 模型示例 + ti/<layer>/private/ 私有卡均 0 错 */
+  h__write_card(
+      stRoot.pcData, "ti/dao/public/dao-ti-neutral-ok.md", "dao-ti-neutral-ok", "\xe9\x81\x93", "",
+      "\xe6\x8c\x89\xe4\xbb\xbb\xe5\x8a\xa1\xe5\xa4\x8d\xe6\x9d\x82\xe5\xba\xa6\xe5\x8a\xa8\xe6"
+      "\x80\x81\xe5\xae\x9a\xe6\xa1\xa3\xe3\x80\x82\n\n```bash\n# fenced example exempt\necho "
+      "claude-sonnet gpt-4o gemini-2\n```\n");
+  h__write_card(stRoot.pcData, "ti/dao/private/dao-ti-priv-model.md", "dao-ti-priv-model",
+                "\xe9\x81\x93", "",
+                "\xe7\xa7\x81\xe6\x9c\x89\xe5\x8d\xa1\xe5\x8f\xaf\xe8\xae\xb0\xe5\xbd\x95 "
+                "claude-sonnet \xe4\xb8\x8e gpt-4o\xe3\x80\x82");
+  dao_err_clear(&stErr);
+  H_CHECK(DAO_ERR_OK == dao_config_load(stRoot.pcData, "ti", &stCfg, &stErr),
+          "DAO-099 M3 pos: load config");
+  H_CHECK(DAO_ERR_OK == dao_lib_load(stRoot.pcData, "ti", &stLib, &stErr),
+          "DAO-099 M3 pos: load lib");
+  (void)dao_check_library(&stLib, &stCfg, &stRep);
+  H_CHECK(0u == stRep.uErrors,
+          "DAO-099 M3 pos: neutral card + fenced code block + private card pass with 0 error");
+  dao_check_report_free(&stRep);
+  dao_lib_free(&stLib);
+  dao_config_free(&stCfg);
+
+  /* 2. 反例：公开体卡正文硬编码 claude-sonnet 与大写 GPT-4o 均触发 DAO_LVL_ERROR */
+  h__write_card(stRoot.pcData, "ti/dao/public/dao-ti-bad-claude.md", "dao-ti-bad-claude",
+                "\xe9\x81\x93", "",
+                "\xe5\xbc\xba\xe5\x88\xb6\xe4\xbd\xbf\xe7\x94\xa8 claude-sonnet \xe6\x89\xa7\xe8"
+                "\xa1\x8c\xe3\x80\x82");
+  h__write_card(stRoot.pcData, "ti/dao/public/dao-ti-bad-gpt.md", "dao-ti-bad-gpt",
+                "\xe9\x81\x93", "",
+                "\xe5\xbc\xba\xe5\x88\xb6\xe4\xbd\xbf\xe7\x94\xa8 GPT-4o \xe6\x89\xa7\xe8\xa1\x8c"
+                "\xe3\x80\x82");
+  dao_err_clear(&stErr);
+  H_CHECK(DAO_ERR_OK == dao_config_load(stRoot.pcData, "ti", &stCfg, &stErr),
+          "DAO-099 M3 neg: load config");
+  H_CHECK(DAO_ERR_OK == dao_lib_load(stRoot.pcData, "ti", &stLib, &stErr),
+          "DAO-099 M3 neg: load lib");
+  (void)dao_check_library(&stLib, &stCfg, &stRep);
+  H_CHECK(DM_TRUE == h__report_has_msg(&stRep, DAO_LVL_ERROR,
+                                       "found hardcoded model SKU claude-sonnet"),
+          "DAO-099 M3 neg: public ti card with claude-sonnet triggers DAO_LVL_ERROR");
+  H_CHECK(DM_TRUE == h__report_has_msg(&stRep, DAO_LVL_ERROR, "found hardcoded model SKU gpt-4"),
+          "DAO-099 M3 neg: public ti card with GPT-4o (case-insensitive) triggers DAO_LVL_ERROR");
+  dao_check_report_free(&stRep);
+  dao_lib_free(&stLib);
+  dao_config_free(&stCfg);
+
+  (void)dm_fs_rm_rf(stRoot.pcData);
+  dao_sb_free(&stRoot);
+  return;
+}
+
 static void h__check_slub_zero_leak(void)
 {
   size_t uTagCount = dm_mem_tag_count();
@@ -759,6 +829,7 @@ int main(void)
   h__tc02_dual_layer_probe_and_exits();
   h__tc03_dir_naming_depth_and_write_routing();
   h__tc04_gates_m1_and_m2();
+  h__tc05_gate_m3_model_neutrality();
   h__check_slub_zero_leak();
 
   printf("test_dao_harness: %d passed, %d failed\n", g_iPass, g_iFail);

@@ -29,18 +29,13 @@ targets = [
 ]
 
 [couple.ti_update_and_skill]
-name = "体层自升级流程 -> 体层总技能与 6 张升级角色卡"
+name = "体层自升级流程 -> 体层总技能与升级岗位总纲同步"
 trigger = [
   "ti/shi/public/update/shi-ti-update-flow.md",
 ]
 targets = [
   "ti/skill/dao/SKILL.md",
-  "ti/shi/public/update/roles/shi-ti-update-common.md",
-  "ti/shi/public/update/roles/shi-ti-update-design.md",
-  "ti/shi/public/update/roles/shi-ti-update-dev.md",
-  "ti/shi/public/update/roles/shi-ti-update-qa.md",
   "ti/shi/public/update/roles/shi-ti-update-roles.md",
-  "ti/shi/public/update/roles/shi-ti-update-test.md",
 ]
 
 [couple.opencode_probe_install]
@@ -128,7 +123,7 @@ targets = [
 ]
 
 [couple.ti_handoff_sync]
-name = "交接与工头换班术正本 -> 入口势卡/一线基线/技能/注入模板同步"
+name = "交接与纵向领域带队术正本 -> 入口势卡/一线基线/技能/注入模板同步"
 trigger = [
   "ti/shu/public/shu-ti-handoff.md",
   "ti/shu/public/shu-ti-wave-foreman.md",
@@ -149,4 +144,27 @@ targets = [
   "ti/shi/public/harness/shi-ti-harness-botflow.md",
   "ti/shi/public/entry/shi-ti-entry-flow.md",
   "ti/qi/public/qi-ti-dao-engine.md",
+]
+
+[couple.ti_roles_and_orchestrate_sync]
+name = "体层统筹法与四维角色正本 -> 带队术/薄主控入口/总技能同步"
+trigger = [
+  "ti/fa/public/fa-ti-orchestrate.md",
+  "ti/shi/public/base/shi-ti-base-roles.md",
+]
+targets = [
+  "ti/shu/public/shu-ti-wave-foreman.md",
+  "ti/shi/public/shi-ti-lead.md",
+  "ti/skill/dao/SKILL.md",
+]
+
+[couple.code_flow_concurrency_sync]
+name = "code-flow 并发甜点法卡 -> Worktree双轨/总路由/技能同步"
+trigger = [
+  "yong/code-flow/fa/public/fa-code-wbs-concurrency.md",
+]
+targets = [
+  "yong/code-flow/shu/public/shu-code-worktree-merge.md",
+  "yong/code-flow/shi/public/workflow/shi-code-workflow.md",
+  "yong/code-flow/skill/code-flow/SKILL.md",
 ]

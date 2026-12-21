@@ -148,6 +148,9 @@ static void dao__sg_scan_file_no_deprecated(dm_in const char *pcRepoRoot, dm_in 
       "\xe4\xb8\xa5\xe7\xa6\x81\xe8\xb6\x8a\xe4\xbd\x8d",
       "\xe7\xbb\x9d\xe4\xb8\x8d\xe6\x9b\xbf\xe4\xba\xba\xe6\xb7\xb1\xe6\x83\xb3",
       "\xe8\xae\xbe\xe8\xae\xa1\xe5\xb7\xa5\xe5\xa4\xb4",
+      "\xe8\x96\x84\xe4\xb8\xbb\xe6\x8e\xa7 + \xe6\xb3\xa2\xe6\xac\xa1\xe5\xb7\xa5\xe5\xa4\xb4",
+      "\xe4\xbb\x85\xe8\x90\xbd\xe5\x9c\xb0\xe3\x80\x8c\xe5\x81\x9a\xe3\x80\x8d\xe9\x98\xb6\xe6\xae\xb5\xe5\xa4\xa7\xe6\xb4\xbb\xe5\x90\xaf\xe7\x94\xa8",
+      "\xe4\xbb\x85\xe8\xb6\x85 `15m`",
       "4-tier",
       "four-tier",
       "4-Layer"};
@@ -949,6 +952,113 @@ static void dao__sg_normalize_lf(dm_in const char *pcBuf, dm_in size_t uLen,
   return;
 }
 
+static unsigned char dao__sg_ascii_lower(dm_in unsigned char u8Ch)
+{
+  return ((u8Ch >= 'A') && (u8Ch <= 'Z')) ? (unsigned char)(u8Ch + ('a' - 'A')) : u8Ch;
+}
+
+static bool_t dao__sg_contains_ci(dm_in const char *pcHay, dm_in size_t uHayLen,
+                                  dm_in const char *pcNeedle)
+{
+  size_t uNeedLen = (NULL != pcNeedle) ? strlen(pcNeedle) : 0u;
+  size_t uPos = 0u;
+
+  if ((NULL == pcHay) || (0u == uNeedLen) || (uHayLen < uNeedLen))
+  {
+    return DM_FALSE;
+  }
+  for (uPos = 0u; (uPos + uNeedLen) <= uHayLen; uPos++)
+  {
+    size_t uK = 0u;
+    bool_t bMatch = DM_TRUE;
+
+    for (uK = 0u; uK < uNeedLen; uK++)
+    {
+      if (dao__sg_ascii_lower((unsigned char)pcHay[uPos + uK]) !=
+          dao__sg_ascii_lower((unsigned char)pcNeedle[uK]))
+      {
+        bMatch = DM_FALSE;
+        break;
+      }
+    }
+    if (DM_TRUE == bMatch)
+    {
+      return DM_TRUE;
+    }
+  }
+  return DM_FALSE;
+}
+
+/* Guard 7b (DAO-102/103): 体积 <=18432B、必含正反例与电报体锚点、0 嵌套中文括号、0 违禁词 */
+static void dao__sg_check_agents_inject_guard7b(dm_in const char *pcData, dm_in size_t uLen)
+{
+  static const char *const s_apcForbidden[] = {
+      "\xe8\x8b\xb1\xe6\x96\x87\xe5\xad\xa6\xe4\xb9\xa0",
+      "\xe8\x8b\xb1\xe8\xaf\xad\xe7\xbb\x83\xe4\xb9\xa0",
+      "\xe8\x8b\xb1\xe6\x96\x87\xe6\x95\x99\xe5\xad\xa6",
+      "personal English",
+      "botflow_",
+      "/" "Users" "/",
+      "/" "Volumes" "/",
+      "C:" "\\",
+      "D:" "\\",
+      "claude-",
+      "gpt-4",
+      "gemini-",
+      "qwen"};
+  size_t uIdx = 0u;
+  size_t uDepth = 0u;
+  size_t uMaxCnParenDepth = 0u;
+  bool_t bNeutralClean = DM_TRUE;
+
+  SG_CHECK(uLen <= 18432u, "SG7b agents_inject_template.md <= 18432 bytes");
+  SG_CHECK((NULL != pcData) && (NULL != strstr(pcData, "\xe6\xad\xa3\xe4\xbe\x8b")),
+           "SG7b template includes positive example");
+  SG_CHECK((NULL != pcData) && (NULL != strstr(pcData, "\xe5\x8f\x8d\xe4\xbe\x8b")),
+           "SG7b template includes counter-example");
+  SG_CHECK((NULL != pcData) && (NULL != strstr(pcData, "status=")),
+           "SG7b template includes telegraphic example");
+
+  for (uIdx = 0u; (NULL != pcData) && (uIdx < uLen); uIdx++)
+  {
+    if ('\n' == pcData[uIdx])
+    {
+      uDepth = 0u;
+    }
+    else if (((uIdx + 3u) <= uLen) && (0 == memcmp(pcData + uIdx, "\xef\xbc\x88", 3u)))
+    {
+      uDepth++;
+      if (uDepth > uMaxCnParenDepth)
+      {
+        uMaxCnParenDepth = uDepth;
+      }
+      uIdx += 2u;
+    }
+    else if (((uIdx + 3u) <= uLen) && (0 == memcmp(pcData + uIdx, "\xef\xbc\x89", 3u)))
+    {
+      if (uDepth > 0u)
+      {
+        uDepth--;
+      }
+      uIdx += 2u;
+    }
+  }
+  SG_CHECK(uMaxCnParenDepth <= 1u, "SG7b template has zero nested Chinese parentheses");
+
+  for (uIdx = 0u; uIdx < (sizeof(s_apcForbidden) / sizeof(s_apcForbidden[0])); uIdx++)
+  {
+    if (DM_TRUE == dao__sg_contains_ci(pcData, uLen, s_apcForbidden[uIdx]))
+    {
+      fprintf(stderr, "  SG7b forbidden pattern found in agents_inject_template.md: %s\n",
+              s_apcForbidden[uIdx]);
+      bNeutralClean = DM_FALSE;
+    }
+  }
+  SG_CHECK(DM_TRUE == bNeutralClean,
+           "SG7b template has zero personal-habit/host/path/model-SKU leaks");
+  return;
+}
+
 static void dao__sg_tc_agents_inject_sync(dm_in const char *pcRepoRoot)
 {
   dao_sb_st stTplPath;
@@ -1018,6 +1128,7 @@ static void dao__sg_tc_agents_inject_sync(dm_in const char *pcRepoRoot)
     }
     SG_CHECK(DM_TRUE == bSame,
              "SG7 agents_inject_template.md is byte-for-byte 0-diff with dao_inject.c");
+    dao__sg_check_agents_inject_guard7b(stTplNorm.pcData, stTplNorm.uLen);
   }
 
   if (NULL != pcGenBuf)

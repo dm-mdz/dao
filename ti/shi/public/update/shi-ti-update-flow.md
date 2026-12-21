@@ -13,8 +13,8 @@ preconditions:
   - 默认必装基准研发流 yong/code-flow 已就绪，通用工程规矩直接复用
   - 全部体层维护操作显式带 --flow ti 独立体账本
 lifecycle: 在用
-version: 12
-derived_from: dao 0.2.1 体层自升级闭环流程；v10–v11（DAO-068/083）；v12（DAO-088）齐口两档升级轨与 85% 提醒线、删旧 >2m 看门狗改指 L0 S2 并压双联表复读
+version: 13
+derived_from: dao 0.2.1 体层自升级闭环流程；v10–v12（DAO-068/083/088）；v13（DAO-098）齐口 P11 默认 10–15m 事件取消保底保险丝与唤醒守恒并压回正文 <85%
 ---
 # shi-ti-update-flow 体层自我升级总流程（U0–U5）
 
@@ -86,15 +86,15 @@ flowchart TD
 1. **直接复用必装 `code-flow`**：`ti/update` 不抄通用工程、4 层测试、diff 防降标与 QA 护栏，直接复用 `shi-code-think-flow`/`shi-code-exec-flow`/`shi-code-team-test`/`shi-code-team-qa`，本目录只留 5 项框架硬差异。
 2. **框架升级 5 项硬差异与「增一删一」**：
    - **① 加锁保护**：日常 `dao lock`；升级前用户 `dao unlock`，收口必重锁；
-   - **② 定向体检、同步守卫与 85% 提醒线**：按改动域定向实跑——改 C 引擎/配置必跑全流 `dao check`（体层禁 `roles:`）、`test_dao_sync_guard`、CTest 与 `dao couple-check --diff-fidelity`；**纯改卡/改文档（`0` 行 C 引擎改动）严禁重跑无关 CTest**，只跑受影响流 `check` + `dao couple-check --diff-fidelity` + `oss-check`（秒级闭环）；**85% 仅作提醒线而非死红线**，优先「增一删一」，但卡片确需写透而超 85% 时直接报体积请用户特批 `size_exempt`（不豁免 48 KB 级联，禁 AI 擅打，详 `qi-ti-dao-engine`），严禁为抠百来字节空耗时间；
-   - **③ 导出树复检**：涉及公开目录结构/多卡或发版前跑 `dao oss-check` 0 发现并 `dao oss-export` 至仓外临时目录原地复跑 `check`；纯单卡小改仅需 `oss-check` 0 发现即可；
+   - **② 定向体检、同步守卫与 85% 提醒线**：动引擎/配置全跑全流 `dao check`（体层禁 `roles:`）、`test_dao_sync_guard`、CTest 与 `dao couple-check --diff-fidelity`；**纯改卡/改文档（`0` 行 C 引擎改动）严禁重跑无关 CTest**，仅跑受影响流 `check` + `dao couple-check --diff-fidelity` + `oss-check`；**85% 仅作提醒线**，优先「增一删一」，确需写透超 85% 报请用户特批 `size_exempt`（不豁免 48 KB 级联，禁 AI 擅打，详 `qi-ti-dao-engine`）；
+   - **③ 导出树复检**：涉公开目录结构/多卡或发版前跑 `dao oss-check` 0 发现并 `dao oss-export` 至仓外临时目录复跑 `check`；纯单卡小改仅需 `oss-check` 0 发现；
    - **④ 原子装机与重读**：仅改 C 引擎/脚本时经 `scripts/install.{sh,ps1}` 装 `~/.local/bin/`，纯改卡免重编装机；更新后提醒老会话接班或 `read_file` 重读新版 `SKILL.md`/`AGENTS.md`；
    - **⑤ 批写分离与 `resolve-gap` 销账**：显式 `--flow ti`，严守 `batch-draft → approve(含 review_ref 与 quote) → 体·开发 write`，U5 必跑 **`dao resolve-gap`** 销账（带 `source_chat` 已落地硬验 `--u4b <PASS|SKIP_CLOSED|SKIP_USER>` 与 `--u4b-note <≥2字>`）。
-3. **反浅表独立 `体·设计`、纯单卡轻量快轨与防 0 审计**：动引擎/配置/顶层道法/跨层多卡（`> 2` 文件）必派独立只读 `体·设计` 落盘实证详设（`ti/config.toml` `require_artifacts_stages=["U2","做"]` 硬拦，详 `shi-ti-update-design`），禁主控代写浅表大纲；**纯单卡/小卡文档改语义（`≤ 2` 卡且 0 引擎/0 配置）走轻量快轨**：只写 1 页核心改动与边界、禁检出数千文件重 worktree 或串行 5 轮冷启、定向校验后过 1 次 0 压缩只读质检即落盘重锁（仍守防 0 审计，不牺牲真实质量，仅砍无效仪式）。纯注释/格式/单行错别字折叠附 3 行改点与验证法走 `--scale small --brief-design` 免审。**禁迎合质疑砍真验与终审底线。**
-4. **隔离施工、开工双联表与 S2 防僵死**：两档升级轨按改动域隔离（动引擎/配置/多卡用独立工作树，纯 `≤ 2` 卡快轨禁检出重 worktree）；开工与跨大阶段按 `shi-ti-lead` 晒 `U0–U5` 表 A（U2 多波配表 B），禁刷屏；可机检项按 `fa-ti-revise` 下沉门禁/单测/`ti/coupled.toml`；S2 防僵死按 **`shi-ti-harness-default`** 执行（硬超时 + 事件驱动免轮询 + 仅超 `15m` 无人值守/跨机重构建允许单次粗保险丝，禁 `< 3m` 轮询）；实测明标证据类型。
+3. **反浅表独立 `体·设计`、纯单卡轻量快轨与防 0 审计**：动引擎/配置/顶层道法/跨层多卡（`> 2` 文件）必派独立只读 `体·设计` 落盘详设（`ti/config.toml` `require_artifacts_stages=["U2","做"]` 硬拦，详 `shi-ti-update-design`），禁主控代写浅表大纲；**纯 `≤ 2` 卡文档改语义（0 引擎/0 配置）走轻量快轨**：写 1 页核心改动与边界、禁检出重 worktree 或 5 轮冷启、定向校验后过 1 次 0 压缩只读质检即落盘重锁（仍守防 0 审计）。纯注释/格式/单行错别字附 3 行改点走 `--scale small --brief-design` 免审。**禁迎合质疑砍真验与终审底线。**
+4. **隔离施工、开工双联表与 S2 防僵死**：动引擎/配置/多卡用独立工作树，纯 `≤ 2` 卡快轨禁检出重 worktree；开工与跨大阶段按 `shi-ti-lead` 晒 `U0–U5` 表 A（U2 多波配表 B）；可机检项按 `fa-ti-revise` 下沉门禁/单测/`ti/coupled.toml`；S2 防僵死按 **`shi-ti-harness-default`** 执行（硬超时 + 跨体派活默认 `10–15m` 事件取消保底保险丝与遇阻显式反醒，禁 `< 3m` 轮询）；实测明标证据类型。
 5. **MPSC 单写者与 U4b 双轨回审**：
    - **提案收口（U0）**：业务对话只读禁自改，加锁期 `dao report-gap` 交四要素提案（`evidence`/`goal`/`layer`/`boundary` + `source_chat`；仅私有包走 `dao draft`）；专职「道维护」用 `dao queue --all-flows` 收敛攒批解锁施工。
-   - **双轨互补**：U4 守技术/内存/锁/体积/跨流/防泄及反浅表倒查；U4 `PASS` 后仅业务提单触发 U4b（`≤ 1` 轮 3 问回审：痛点解没解/有没翻偏/顺不顺手，分歧交用户 `A/B/C`）；**跨机或自动化受阻时主控出 10 行精简 3 问回执交用户转交或直认，禁静默跳过**；双轨均过进 U5 销账重锁。
+   - **双轨互补**：U4 守技术/内存/锁/体积/跨流/防泄及反浅表倒查；U4 `PASS` 后仅业务提单触发 U4b（`≤ 1` 轮 3 问回审：痛点解没解/有没翻偏/顺不顺手，分歧交用户 `A/B/C`）；**跨机或受阻时主控出 10 行精简 3 问回执交用户转交或直认，禁静默跳过**；双轨均过进 U5 销账重锁。
 
 ## 执行清单
 
@@ -136,4 +136,4 @@ flowchart TD
 
 ## 来源与继承
 
-- 挂在 `shi-ti-lead` 下，下挂 `shi-ti-update-roles`；v10–v11（DAO-068/083）；v12（DAO-088）统一两档升级轨与 85% 提醒线、删旧看门狗改指 `shi-ti-harness-default` L0 S2。
+- 挂在 `shi-ti-lead` 下，下挂 `shi-ti-update-roles`；v10–v12（DAO-068/083/088）；v13（DAO-098）齐口 P11 默认 `10–15m` 事件取消保底保险丝与唤醒守恒并压回正文 `<85%`。

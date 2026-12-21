@@ -132,6 +132,7 @@ set(DAO_CORE_SOURCES
   src/engine/dao_problems.c
   src/engine/dao_session.c
   src/engine/dao_session_gates.c
+  src/engine/dao_rework_gate.c
   src/engine/dao_session_ops.c
   src/engine/dao_review.c
   src/engine/dao_evolve.c
@@ -324,5 +325,13 @@ if(DAO_BUILD_TESTS)
   dao_apply_strict_flags(test_dao_w3_denoise)
   add_test(NAME test_dao_w3_denoise COMMAND test_dao_w3_denoise)
   set_tests_properties(test_dao_w3_denoise PROPERTIES
+    ENVIRONMENT "DAO_TEST_BIN_PATH=$<TARGET_FILE:dao>")
+
+  add_executable(test_dao_rework_bypass test/test_dao_rework_bypass.c)
+  target_include_directories(test_dao_rework_bypass PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+  target_link_libraries(test_dao_rework_bypass PRIVATE dao_core)
+  dao_apply_strict_flags(test_dao_rework_bypass)
+  add_test(NAME test_dao_rework_bypass COMMAND test_dao_rework_bypass)
+  set_tests_properties(test_dao_rework_bypass PROPERTIES
     ENVIRONMENT "DAO_TEST_BIN_PATH=$<TARGET_FILE:dao>")
 endif()
