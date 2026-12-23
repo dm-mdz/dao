@@ -22,69 +22,16 @@
 #include <dm/mem.h>
 #include <dm/proc_ext.h>
 
-#include <ctype.h>  /* isdigit / isspace / isxdigit / tolower / toupper */
-#include <errno.h>  /* errno / ERANGE */
+#include <ctype.h>  /* isdigit / isspace / tolower / toupper */
 #include <stdio.h>  /* snprintf */
-#include <stdlib.h> /* qsort / strtol / strtoul */
-#include <string.h> /* memchr / memcmp / memcpy / memset / strchr / strcmp / strlen / strncmp */
+#include <stdlib.h> /* qsort / strtol */
+#include <string.h> /* memcmp / memcpy / memset / strchr / strcmp / strlen / strncmp */
 
 #define DAO__PROXY_HEALTH_TIMEOUT_MS 300u
 #define DAO__PROXY_NORMAL_TIMEOUT_MS 5000u
-#define DAO__PROXY_LONG_TIMEOUT_MS 65000u
-#define DAO__PROXY_MAX_RESP_BODY ((size_t)16u * 1024u * 1024u)
-#define DAO__PROXY_MAX_RESP_HDR ((size_t)16384u)
-#define DAO__PROXY_READ_CHUNK 8192u
+#define DAO__PROXY_LONG_TIMEOUT_MS 60000u
 #define DAO__PROXY_MAX_CANDS 64u
 #define DAO__PROXY_MAX_PROBES 8u
-
-typedef struct dao__proxy_http_req
-{
-  uint16 u16Port;
-  const char *pcMethod;
-  const char *pcTarget;
-  const char *pcContentType;
-  const char *pcSidecarTok;
-  const char *pcActor;
-  const char *pcBody;
-  size_t uBodyLen;
-  uint32 u32TimeoutMs;
-} dao__proxy_http_req_st;
-
-typedef struct dao__proxy_http_resp
-{
-  bool_t bConnected;
-  bool_t bTimedOut;
-  bool_t bTooLarge;
-  bool_t bBadGateway;
-  int iStatus;
-  char acContentType[128];
-  dao_sb_st stBody;
-} dao__proxy_http_resp_st;
-
-typedef struct dao__cli_state
-{
-  dm_tcp_st stTcp;
-  dm_connect_st stConn;
-  dm_write_st stWrite;
-  dm_timer_st stTimer;
-  const char *pcWire;
-  size_t uWireLen;
-  dao_sb_st stRaw;
-  bool_t bTcpOpen;
-  bool_t bTcpClosing;
-  bool_t bTimerOpen;
-  bool_t bTimerClosing;
-  bool_t bConnected;
-  bool_t bTimedOut;
-  bool_t bTooLarge;
-  bool_t bBadResp;
-  bool_t bHdrParsed;
-  bool_t bHasContentLen;
-  bool_t bChunked;
-  size_t uScanPos;
-  size_t uHdrEnd;
-  size_t uContentLen;
-} dao__cli_state_st;
 
 typedef struct dao__cand_file
 {
@@ -122,26 +69,6 @@ static void dao__proxy_set_err(dm_out dao_proxy_resp_st *pstResp, dm_in int iSta
                          dao_json_new_str((NULL != pcMsg) ? pcMsg : "proxy error"));
   (void)dao_json_serialize(pstRoot, DM_FALSE, &pstResp->stBody);
   dao_json_free(pstRoot);
-  return;
-}
-
-static void dao__append_sanitized_hdr_val(dm_io dao_sb_st *pstSb, dm_in const char *pcVal)
-{
-  size_t uIdx = 0u;
-
-  if (NULL == pcVal)
-  {
-    return;
-  }
-  for (uIdx = 0u; '\0' != pcVal[uIdx]; uIdx++)
-  {
-    unsigned char uCh = (unsigned char)pcVal[uIdx];
-    if ((uCh < 0x20u) || (0x7Fu == uCh))
-    {
-      continue;
-    }
-    (void)dao_sb_append_ch(pstSb, (char)uCh);
-  }
   return;
 }
 
@@ -207,541 +134,8 @@ bool_t dao_serve_proxy_validate_path(dm_in const char *pcUpPath, dm_in const cha
 }
 
 /* ==========================================================================
- * 纯 DM v3.4.1 本地回环 HTTP/1.1 客户端（零 OS 头文件，16 MiB 体积上限）
- * ========================================================================== */
-
-static void dao__cli_close_all(dm_io dao__cli_state_st *pstCli)
-{
-  if ((DM_TRUE == pstCli->bTimerOpen) && (DM_FALSE == pstCli->bTimerClosing))
-  {
-    pstCli->bTimerClosing = DM_TRUE;
-    (void)dm_timer_stop(&pstCli->stTimer);
-    dm_close((dm_handle_st *)&pstCli->stTimer, NULL);
-  }
-  if ((DM_TRUE == pstCli->bTcpOpen) && (DM_FALSE == pstCli->bTcpClosing))
-  {
-    pstCli->bTcpClosing = DM_TRUE;
-    (void)dm_read_stop((dm_stream_st *)&pstCli->stTcp);
-    dm_close((dm_handle_st *)&pstCli->stTcp, NULL);
-  }
-  return;
-}
-
-static void dao__cli_alloc_cb(dm_io dm_handle_st *pstHandle, dm_in size_t uSug,
-                              dm_out dm_buf_st *pstBuf)
-{
-  size_t uLen = (uSug > DAO__PROXY_READ_CHUNK) ? DAO__PROXY_READ_CHUNK : uSug;
-
-  (void)pstHandle;
-  if (0u == uLen)
-  {
-    uLen = DAO__PROXY_READ_CHUNK;
-  }
-  pstBuf->base = (char *)dao_mem_alloc(uLen, DAO_MEM_TAG_HTTP);
-  pstBuf->len = (NULL != pstBuf->base) ? (unsigned int)uLen : 0u;
-  return;
-}
-
-static bool_t dao__parse_strict_cl(dm_in const char *pcVal, dm_in size_t uLen, dm_out size_t *puOut)
-{
-  size_t uBeg = 0u;
-  size_t uEnd = uLen;
-  size_t uVal = 0u;
-  size_t uDigits = 0u;
-
-  while ((uBeg < uEnd) && ((' ' == pcVal[uBeg]) || ('\t' == pcVal[uBeg])))
-  {
-    uBeg++;
-  }
-  while ((uEnd > uBeg) && ((' ' == pcVal[uEnd - 1u]) || ('\t' == pcVal[uEnd - 1u])))
-  {
-    uEnd--;
-  }
-  if (uBeg >= uEnd)
-  {
-    return DM_FALSE;
-  }
-  while (uBeg < uEnd)
-  {
-    unsigned char uCh = (unsigned char)pcVal[uBeg++];
-    if ((0 == isdigit(uCh)) || (uDigits >= 12u))
-    {
-      return DM_FALSE;
-    }
-    uVal = uVal * 10u + (size_t)(uCh - '0');
-    uDigits++;
-  }
-  *puOut = uVal;
-  return DM_TRUE;
-}
-
-static bool_t dao__val_has_chunked(dm_in const char *pcVal, dm_in size_t uLen)
-{
-  size_t uIdx = 0u;
-
-  for (uIdx = 0u; uIdx + 7u <= uLen; uIdx++)
-  {
-    if (0 == dao_strncasecmp(pcVal + uIdx, "chunked", 7u))
-    {
-      return DM_TRUE;
-    }
-  }
-  return DM_FALSE;
-}
-
-static void dao__cli_inspect_hdrs(dm_io dao__cli_state_st *pstCli)
-{
-  const char *pcData = pstCli->stRaw.pcData;
-  size_t uPos = pstCli->uScanPos;
-  size_t uEnd = 0u;
-  bool_t bFound = DM_FALSE;
-
-  if ((DM_TRUE == pstCli->bHdrParsed) || (NULL == pcData) || (pstCli->stRaw.uLen < 4u))
-  {
-    return;
-  }
-  while (uPos + 3u < pstCli->stRaw.uLen)
-  {
-    if (0 == memcmp(pcData + uPos, "\r\n\r\n", 4u))
-    {
-      uEnd = uPos + 4u;
-      bFound = DM_TRUE;
-      break;
-    }
-    uPos++;
-  }
-  if (DM_FALSE == bFound)
-  {
-    pstCli->uScanPos = (pstCli->stRaw.uLen > 3u) ? (pstCli->stRaw.uLen - 3u) : 0u;
-    if (pstCli->stRaw.uLen > DAO__PROXY_MAX_RESP_HDR)
-    {
-      pstCli->bBadResp = DM_TRUE;
-    }
-    return;
-  }
-  if (uEnd > DAO__PROXY_MAX_RESP_HDR)
-  {
-    pstCli->bBadResp = DM_TRUE;
-    return;
-  }
-  pstCli->bHdrParsed = DM_TRUE;
-  pstCli->uHdrEnd = uEnd;
-  uPos = 0u;
-  while (uPos + 2u < uEnd)
-  {
-    const char *pcCr = (const char *)memchr(pcData + uPos, '\r', uEnd - uPos);
-    size_t uLLen = 0u;
-    if (NULL == pcCr)
-    {
-      break;
-    }
-    uLLen = (size_t)(pcCr - (pcData + uPos));
-    if ((uLLen > 15u) && (0 == dao_strncasecmp(pcData + uPos, "Content-Length:", 15u)))
-    {
-      size_t uParsed = 0u;
-      if ((DM_TRUE == pstCli->bHasContentLen) ||
-          (DM_FALSE == dao__parse_strict_cl(pcData + uPos + 15u, uLLen - 15u, &uParsed)))
-      {
-        pstCli->bBadResp = DM_TRUE;
-        return;
-      }
-      pstCli->bHasContentLen = DM_TRUE;
-      pstCli->uContentLen = uParsed;
-    }
-    else if ((uLLen > 18u) && (0 == dao_strncasecmp(pcData + uPos, "Transfer-Encoding:", 18u)))
-    {
-      if (DM_TRUE == dao__val_has_chunked(pcData + uPos + 18u, uLLen - 18u))
-      {
-        pstCli->bChunked = DM_TRUE;
-      }
-    }
-    uPos = (size_t)(pcCr - pcData) + 2u;
-  }
-  if ((DM_TRUE == pstCli->bHasContentLen) && (DM_TRUE == pstCli->bChunked))
-  {
-    pstCli->bBadResp = DM_TRUE;
-  }
-  return;
-}
-
-static void dao__cli_read_cb(dm_io dm_stream_st *pstStream, dm_in ssize_t iNread,
-                             dm_in const dm_buf_st *pstBuf)
-{
-  dao__cli_state_st *pstCli = (dao__cli_state_st *)dm_handle_get_data((dm_handle_st *)pstStream);
-
-  if (iNread > 0)
-  {
-    size_t uMaxTotal = DAO__PROXY_MAX_RESP_HDR + DAO__PROXY_MAX_RESP_BODY;
-    if (pstCli->stRaw.uLen + (size_t)iNread > uMaxTotal)
-    {
-      dao_mem_free(pstBuf->base);
-      pstCli->bTooLarge = DM_TRUE;
-      dao__cli_close_all(pstCli);
-      return;
-    }
-    if (DAO_ERR_OK != dao_sb_append_n(&pstCli->stRaw, pstBuf->base, (size_t)iNread))
-    {
-      dao_mem_free(pstBuf->base);
-      pstCli->bBadResp = DM_TRUE;
-      dao__cli_close_all(pstCli);
-      return;
-    }
-    dao_mem_free(pstBuf->base);
-    dao__cli_inspect_hdrs(pstCli);
-    if (DM_TRUE == pstCli->bBadResp)
-    {
-      dao__cli_close_all(pstCli);
-      return;
-    }
-    if ((DM_TRUE == pstCli->bHdrParsed) && (DM_FALSE == pstCli->bChunked) &&
-        (DM_TRUE == pstCli->bHasContentLen))
-    {
-      if (pstCli->uContentLen > DAO__PROXY_MAX_RESP_BODY)
-      {
-        pstCli->bTooLarge = DM_TRUE;
-        dao__cli_close_all(pstCli);
-        return;
-      }
-      if (pstCli->stRaw.uLen >= pstCli->uHdrEnd + pstCli->uContentLen)
-      {
-        dao__cli_close_all(pstCli);
-      }
-    }
-    return;
-  }
-  if (NULL != pstBuf->base)
-  {
-    dao_mem_free(pstBuf->base);
-  }
-  if (iNread < 0)
-  {
-    dao__cli_close_all(pstCli);
-  }
-  return;
-}
-
-static void dao__cli_write_cb(dm_io dm_write_st *pstW, dm_in int iStatus)
-{
-  (void)pstW;
-  (void)iStatus;
-  /* 不在写出错(如上游提前回 413/400 并关闭)时立刻关读端，由 read_cb 读尽响应至 EOF */
-  return;
-}
-
-static void dao__cli_connect_cb(dm_io dm_connect_st *pstConn, dm_in int iStatus)
-{
-  dao__cli_state_st *pstCli = (dao__cli_state_st *)dm_req_get_data((dm_req_st *)pstConn);
-  dm_buf_st stBuf;
-
-  if ((DM_TRUE == pstCli->bTimedOut) || (DM_TRUE == pstCli->bTcpClosing))
-  {
-    return;
-  }
-  if (0 != iStatus)
-  {
-    dao__cli_close_all(pstCli);
-    return;
-  }
-  pstCli->bConnected = DM_TRUE;
-  if (0 != dm_read_start((dm_stream_st *)&pstCli->stTcp, dao__cli_alloc_cb, dao__cli_read_cb))
-  {
-    dao__cli_close_all(pstCli);
-    return;
-  }
-  stBuf = dm_buf_init((char *)pstCli->pcWire, (unsigned int)pstCli->uWireLen);
-  dm_req_set_data((dm_req_st *)&pstCli->stWrite, pstCli);
-  if (0 !=
-      dm_write(&pstCli->stWrite, (dm_stream_st *)&pstCli->stTcp, &stBuf, 1u, dao__cli_write_cb))
-  {
-    dao__cli_close_all(pstCli);
-  }
-  return;
-}
-
-static void dao__cli_timer_cb(dm_io dm_timer_st *pstTimer)
-{
-  dao__cli_state_st *pstCli = (dao__cli_state_st *)dm_handle_get_data((dm_handle_st *)pstTimer);
-
-  pstCli->bTimedOut = DM_TRUE;
-  dao__cli_close_all(pstCli);
-  return;
-}
-
-static bool_t dao__parse_chunk_size(dm_in const char *pcLine, dm_in const char *pcCr,
-                                    dm_out size_t *puOutLen, dm_out bool_t *pbTooLarge)
-{
-  char *pcEnd = NULL;
-  unsigned long uVal = 0ul;
-
-  if ((pcLine >= pcCr) || (0 == isxdigit((unsigned char)*pcLine)))
-  {
-    return DM_FALSE;
-  }
-  errno = 0;
-  uVal = strtoul(pcLine, &pcEnd, 16);
-  if ((pcEnd <= pcLine) || (pcEnd > pcCr))
-  {
-    return DM_FALSE;
-  }
-  if ((pcEnd < pcCr) && (';' != *pcEnd))
-  {
-    return DM_FALSE;
-  }
-  if ((ERANGE == errno) || (uVal > (unsigned long)DAO__PROXY_MAX_RESP_BODY))
-  {
-    *pbTooLarge = DM_TRUE;
-    return DM_FALSE;
-  }
-  *puOutLen = (size_t)uVal;
-  return DM_TRUE;
-}
-
-static bool_t dao__decode_chunked(dm_in const char *pcSrc, dm_in size_t uLen,
-                                  dm_out dao_sb_st *pstOut, dm_out bool_t *pbTooLarge)
-{
-  size_t uPos = 0u;
-
-  *pbTooLarge = DM_FALSE;
-  while (uPos < uLen)
-  {
-    const char *pcCr = (const char *)memchr(pcSrc + uPos, '\r', uLen - uPos);
-    size_t uChunkLen = 0u;
-    size_t uBodyPos = 0u;
-
-    if ((NULL == pcCr) || ((size_t)(pcCr - pcSrc) + 1u >= uLen) || ('\n' != pcCr[1]))
-    {
-      return DM_FALSE;
-    }
-    if (DM_FALSE == dao__parse_chunk_size(pcSrc + uPos, pcCr, &uChunkLen, pbTooLarge))
-    {
-      return DM_FALSE;
-    }
-    uBodyPos = (size_t)(pcCr - pcSrc) + 2u;
-    if (0u == uChunkLen)
-    {
-      return ((uLen - uBodyPos >= 2u) && ('\r' == pcSrc[uBodyPos]) &&
-              ('\n' == pcSrc[uBodyPos + 1u]))
-                 ? DM_TRUE
-                 : DM_FALSE;
-    }
-    if ((uLen - uBodyPos < 2u) || (uChunkLen > uLen - uBodyPos - 2u))
-    {
-      return DM_FALSE;
-    }
-    if (('\r' != pcSrc[uBodyPos + uChunkLen]) || ('\n' != pcSrc[uBodyPos + uChunkLen + 1u]))
-    {
-      return DM_FALSE;
-    }
-    if (uChunkLen > DAO__PROXY_MAX_RESP_BODY - pstOut->uLen)
-    {
-      *pbTooLarge = DM_TRUE;
-      return DM_FALSE;
-    }
-    if (DAO_ERR_OK != dao_sb_append_n(pstOut, pcSrc + uBodyPos, uChunkLen))
-    {
-      return DM_FALSE;
-    }
-    uPos = uBodyPos + uChunkLen + 2u;
-  }
-  return DM_FALSE;
-}
-
-static void dao__parse_upstream_resp(dm_in const dao__cli_state_st *pstCli,
-                                     dm_out dao__proxy_http_resp_st *pstOut)
-{
-  const char *pcRaw = (NULL != pstCli->stRaw.pcData) ? pstCli->stRaw.pcData : "";
-  size_t uRawLen = pstCli->stRaw.uLen;
-  size_t uHdrEnd = 0u;
-  size_t uPos = 0u;
-  size_t uBodyLen = 0u;
-  int iStatus = 0;
-
-  if (DM_TRUE == pstCli->bBadResp)
-  {
-    pstOut->bBadGateway = DM_TRUE;
-    return;
-  }
-  if ((DM_FALSE == pstCli->bHdrParsed) || (uRawLen < 12u) || (0 != memcmp(pcRaw, "HTTP/1.", 7u)) ||
-      (('0' != pcRaw[7]) && ('1' != pcRaw[7])) || (' ' != pcRaw[8]) ||
-      (0 == isdigit((unsigned char)pcRaw[9])) || (0 == isdigit((unsigned char)pcRaw[10])) ||
-      (0 == isdigit((unsigned char)pcRaw[11])))
-  {
-    if (DM_TRUE == pstCli->bConnected)
-    {
-      pstOut->bBadGateway = DM_TRUE;
-    }
-    return;
-  }
-  iStatus = (pcRaw[9] - '0') * 100 + (pcRaw[10] - '0') * 10 + (pcRaw[11] - '0');
-  if ((iStatus < 100) || (iStatus > 599))
-  {
-    pstOut->bBadGateway = DM_TRUE;
-    return;
-  }
-  pstOut->iStatus = iStatus;
-  uHdrEnd = pstCli->uHdrEnd;
-  uPos = 0u;
-  while (uPos + 2u < uHdrEnd)
-  {
-    const char *pcCr = (const char *)memchr(pcRaw + uPos, '\r', uHdrEnd - uPos);
-    size_t uLLen = 0u;
-    if (NULL == pcCr)
-    {
-      break;
-    }
-    uLLen = (size_t)(pcCr - (pcRaw + uPos));
-    if ((uLLen > 13u) && (0 == dao_strncasecmp(pcRaw + uPos, "Content-Type:", 13u)))
-    {
-      const char *pcV = pcRaw + uPos + 13u;
-      size_t uOutIdx = 0u;
-      while ((pcV < pcCr) && ((' ' == *pcV) || ('\t' == *pcV)))
-      {
-        pcV++;
-      }
-      while ((pcV < pcCr) && (uOutIdx + 1u < sizeof(pstOut->acContentType)))
-      {
-        unsigned char uCh = (unsigned char)*pcV++;
-        if ((uCh >= 0x20u) && (uCh < 0x7Fu))
-        {
-          pstOut->acContentType[uOutIdx++] = (char)uCh;
-        }
-      }
-      pstOut->acContentType[uOutIdx] = '\0';
-    }
-    uPos = (size_t)(pcCr - pcRaw) + 2u;
-  }
-  uBodyLen = (uRawLen > uHdrEnd) ? (uRawLen - uHdrEnd) : 0u;
-  if (DM_TRUE == pstCli->bChunked)
-  {
-    if ((0u == uBodyLen) || (DM_FALSE == dao__decode_chunked(pcRaw + uHdrEnd, uBodyLen,
-                                                             &pstOut->stBody, &pstOut->bTooLarge)))
-    {
-      pstOut->bBadGateway = DM_TRUE;
-    }
-    return;
-  }
-  if ((DM_TRUE == pstCli->bHasContentLen) && (uBodyLen < pstCli->uContentLen))
-  {
-    pstOut->bBadGateway = DM_TRUE;
-    return;
-  }
-  if ((DM_TRUE == pstCli->bHasContentLen) && (pstCli->uContentLen < uBodyLen))
-  {
-    uBodyLen = pstCli->uContentLen;
-  }
-  if (uBodyLen > DAO__PROXY_MAX_RESP_BODY)
-  {
-    pstOut->bTooLarge = DM_TRUE;
-    return;
-  }
-  if ((uBodyLen > 0u) &&
-      (DAO_ERR_OK != dao_sb_append_n(&pstOut->stBody, pcRaw + uHdrEnd, uBodyLen)))
-  {
-    pstOut->bBadGateway = DM_TRUE;
-  }
-  return;
-}
-
-static void dao__proxy_http_call(dm_in const dao__proxy_http_req_st *pstReq,
-                                 dm_out dao__proxy_http_resp_st *pstResp)
-{
-  dm_loop_st stLoop;
-  dao__cli_state_st stCli;
-  dao_sb_st stWire;
-  struct sockaddr_in stAddr;
-  char acLine[160];
-  uint32 u32Timeout =
-      (pstReq->u32TimeoutMs > 0u) ? pstReq->u32TimeoutMs : DAO__PROXY_NORMAL_TIMEOUT_MS;
-
-  memset(pstResp, 0, sizeof(*pstResp));
-  dao_sb_init(&pstResp->stBody);
-  dao_sb_init(&stWire);
-
-  (void)dao_sb_append(&stWire, pstReq->pcMethod);
-  (void)dao_sb_append_ch(&stWire, ' ');
-  (void)dao_sb_append(&stWire, pstReq->pcTarget);
-  (void)snprintf(acLine, sizeof(acLine), " HTTP/1.1\r\nHost: 127.0.0.1:%u\r\nConnection: close\r\n",
-                 (unsigned int)pstReq->u16Port);
-  (void)dao_sb_append(&stWire, acLine);
-  if ((NULL != pstReq->pcSidecarTok) && ('\0' != pstReq->pcSidecarTok[0]))
-  {
-    (void)dao_sb_append(&stWire, "X-Dao-Token: ");
-    dao__append_sanitized_hdr_val(&stWire, pstReq->pcSidecarTok);
-    (void)dao_sb_append(&stWire, "\r\n");
-  }
-  if ((NULL != pstReq->pcActor) && ('\0' != pstReq->pcActor[0]))
-  {
-    (void)dao_sb_append(&stWire, "X-Dao-Actor: ");
-    dao__append_sanitized_hdr_val(&stWire, pstReq->pcActor);
-    (void)dao_sb_append(&stWire, "\r\n");
-  }
-  if ((NULL != pstReq->pcContentType) && ('\0' != pstReq->pcContentType[0]))
-  {
-    (void)dao_sb_append(&stWire, "Content-Type: ");
-    dao__append_sanitized_hdr_val(&stWire, pstReq->pcContentType);
-    (void)dao_sb_append(&stWire, "\r\n");
-  }
-  if ((pstReq->uBodyLen > 0u) || (0 == strcmp(pstReq->pcMethod, "POST")) ||
-      (0 == strcmp(pstReq->pcMethod, "PATCH")))
-  {
-    (void)snprintf(acLine, sizeof(acLine), "Content-Length: %zu\r\n", pstReq->uBodyLen);
-    (void)dao_sb_append(&stWire, acLine);
-  }
-  (void)dao_sb_append(&stWire, "\r\n");
-  if ((pstReq->uBodyLen > 0u) && (NULL != pstReq->pcBody))
-  {
-    (void)dao_sb_append_n(&stWire, pstReq->pcBody, pstReq->uBodyLen);
-  }
-
-  memset(&stCli, 0, sizeof(stCli));
-  stCli.pcWire = stWire.pcData;
-  stCli.uWireLen = stWire.uLen;
-  dao_sb_init(&stCli.stRaw);
-
-  if (0 != dm_loop_init(&stLoop))
-  {
-    dao_sb_free(&stWire);
-    return;
-  }
-  if (0 == dm_timer_init(&stLoop, &stCli.stTimer))
-  {
-    stCli.bTimerOpen = DM_TRUE;
-    dm_handle_set_data((dm_handle_st *)&stCli.stTimer, &stCli);
-    (void)dm_timer_start(&stCli.stTimer, dao__cli_timer_cb, (uint64)u32Timeout, 0u);
-  }
-  if (0 == dm_tcp_init(&stLoop, &stCli.stTcp))
-  {
-    stCli.bTcpOpen = DM_TRUE;
-    dm_handle_set_data((dm_handle_st *)&stCli.stTcp, &stCli);
-    dm_req_set_data((dm_req_st *)&stCli.stConn, &stCli);
-    (void)dm_ip4_addr("127.0.0.1", (int)pstReq->u16Port, &stAddr);
-    if (0 != dm_tcp_connect(&stCli.stConn, &stCli.stTcp, (const struct sockaddr *)&stAddr,
-                            dao__cli_connect_cb))
-    {
-      dao__cli_close_all(&stCli);
-    }
-  }
-  else
-  {
-    dao__cli_close_all(&stCli);
-  }
-  (void)dm_run(&stLoop, DM_RUN_DEFAULT);
-  (void)dm_loop_close(&stLoop);
-
-  pstResp->bConnected = stCli.bConnected;
-  pstResp->bTimedOut = stCli.bTimedOut;
-  pstResp->bTooLarge = stCli.bTooLarge;
-  if ((DM_FALSE == stCli.bTimedOut) && (DM_FALSE == stCli.bTooLarge))
-  {
-    dao__parse_upstream_resp(&stCli, pstResp);
-  }
-  dao_sb_free(&stCli.stRaw);
-  dao_sb_free(&stWire);
-  return;
-}
-
-/* ==========================================================================
  * 侧车自动发现（serve-code-*.json / serve-video-*.json + /api/health 探活）
+ * HTTP/1.1 传输统一复用 dao_core 的 dao_http_client_call()（src/core/dao_http_client.c）
  * ========================================================================== */
 
 static dao_err_code_et dao__proxy_local_dir(dm_out dao_sb_st *pstDir)
@@ -845,8 +239,8 @@ static bool_t dao__read_sidecar_token_file(dm_in const char *pcPath, dm_in uint1
 static bool_t dao__probe_sidecar_health(dm_in uint16 u16Port, dm_in const char *pcWantSvc,
                                         dm_out char acVerOut[64])
 {
-  dao__proxy_http_req_st stReq;
-  dao__proxy_http_resp_st stResp;
+  dao_http_cli_req_st stReq;
+  dao_http_cli_resp_st stResp;
   dao_json_st *pstDoc = NULL;
   const dao_json_st *pstOk = NULL;
   const dao_json_st *pstSvc = NULL;
@@ -856,11 +250,12 @@ static bool_t dao__probe_sidecar_health(dm_in uint16 u16Port, dm_in const char *
 
   acVerOut[0] = '\0';
   memset(&stReq, 0, sizeof(stReq));
+  stReq.pcHost = "127.0.0.1";
   stReq.u16Port = u16Port;
   stReq.pcMethod = "GET";
   stReq.pcTarget = "/api/health";
   stReq.u32TimeoutMs = DAO__PROXY_HEALTH_TIMEOUT_MS;
-  dao__proxy_http_call(&stReq, &stResp);
+  dao_http_client_call(&stReq, &stResp);
   if ((200 == stResp.iStatus) && (NULL != stResp.stBody.pcData))
   {
     dao_err_clear(&stIgn);
@@ -1639,8 +1034,10 @@ void dao_serve_proxy_forward(dm_in const dao_serve_opt_st *pstOpt,
   const char *pcSvcName = NULL;
   dao_sidecar_info_st stInfo;
   dao_sb_st stTarget;
-  dao__proxy_http_req_st stUpReq;
-  dao__proxy_http_resp_st stUpResp;
+  dao_http_cli_req_st stUpReq;
+  dao_http_cli_resp_st stUpResp;
+  dao_http_hdr_st astHdrs[3];
+  size_t uHdrCnt = 0u;
 
   pstResp->iStatus = 500;
   pstResp->acContentType[0] = '\0';
@@ -1715,12 +1112,30 @@ void dao_serve_proxy_forward(dm_in const dao_serve_opt_st *pstOpt,
     (void)dao_sb_append(&stTarget, pstReq->pcQuery);
   }
   memset(&stUpReq, 0, sizeof(stUpReq));
+  stUpReq.pcHost = "127.0.0.1";
   stUpReq.u16Port = stInfo.u16Port;
   stUpReq.pcMethod = pstReq->pcMethod;
   stUpReq.pcTarget = stTarget.pcData;
-  stUpReq.pcContentType = pstReq->pcContentType;
-  stUpReq.pcSidecarTok = stInfo.acToken;
-  stUpReq.pcActor = pstReq->pcActor;
+  if ('\0' != stInfo.acToken[0])
+  {
+    astHdrs[uHdrCnt].pcName = "X-Dao-Token";
+    astHdrs[uHdrCnt].pcValue = stInfo.acToken;
+    uHdrCnt++;
+  }
+  if ((NULL != pstReq->pcActor) && ('\0' != pstReq->pcActor[0]))
+  {
+    astHdrs[uHdrCnt].pcName = "X-Dao-Actor";
+    astHdrs[uHdrCnt].pcValue = pstReq->pcActor;
+    uHdrCnt++;
+  }
+  if ((NULL != pstReq->pcContentType) && ('\0' != pstReq->pcContentType[0]))
+  {
+    astHdrs[uHdrCnt].pcName = "Content-Type";
+    astHdrs[uHdrCnt].pcValue = pstReq->pcContentType;
+    uHdrCnt++;
+  }
+  stUpReq.pstHdrs = astHdrs;
+  stUpReq.uHdrLen = uHdrCnt;
   stUpReq.pcBody = pstReq->pcBody;
   stUpReq.uBodyLen = pstReq->uBodyLen;
   if ((DM_TRUE == dao__path_matches_prefix(pcUpPath, "/api/verify")) ||
@@ -1732,7 +1147,7 @@ void dao_serve_proxy_forward(dm_in const dao_serve_opt_st *pstOpt,
   {
     stUpReq.u32TimeoutMs = DAO__PROXY_NORMAL_TIMEOUT_MS;
   }
-  dao__proxy_http_call(&stUpReq, &stUpResp);
+  dao_http_client_call(&stUpReq, &stUpResp);
   dao_sb_free(&stTarget);
 
   if (DM_TRUE == stUpResp.bTooLarge)

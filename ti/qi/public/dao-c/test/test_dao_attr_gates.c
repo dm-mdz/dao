@@ -3623,7 +3623,7 @@ static void dao__test_dao068_ti_design_gate(void)
 
     /* 4. scale=small + brief_design (>= 12 non-whitespace UTF-8 chars) -> DAO_ERR_OK */
     eRc = dao__call(pstTi, &stPost2, "dao_start_task",
-                    "{\"episode\":\"DAO-068\",\"subtask\":\"u2-small-ok\","
+                    "{\"episode\":\"DAO-068-typo\",\"subtask\":\"u2-small-ok\","
                     "\"goal\":\"极小错别字微调放行\",\"kind\":\"固定\",\"stage\":\"U2\","
                     "\"scale\":\"small\","
                     "\"brief_design\":\"改两处错别字并跑全流check确认零告警\"}",

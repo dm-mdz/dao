@@ -242,7 +242,7 @@ static dao_json_st *dao__schema_param_obj(dm_in const char *pcTool, dm_in const 
       (void)dao_json_arr_push(pstEnum, dao_json_new_str("partial"));
       (void)dao_json_obj_set(pstP, "enum", pstEnum);
     }
-    else if (0 == strcmp(pcName, "scale"))
+    else if ((0 == strcmp(pcName, "scale")) || (0 == strcmp(pcName, "expected_scale")))
     {
       dao_json_st *pstEnum = dao_json_new_arr();
       (void)dao_json_arr_push(pstEnum, dao_json_new_str("small"));
@@ -490,13 +490,6 @@ static dao_json_st *dao__handle_tools_call(dm_io dao__mcp_srv_st *pstSrv,
       }
     }
   }
-  dao_err_clear(&stErr);
-  pstCtx = dao__mcp_resolve_ctx(pstSrv, pcTargetFlow, &stErr);
-  if (NULL == pstCtx)
-  {
-    return dao__rpc_ok(pstId, dao__make_tool_content(stErr.acMessage, DM_TRUE));
-  }
-
   dao_sb_init(&stArgsJson);
   dao_sb_init(&stOutJson);
   if ((NULL != pstArgs) && (DAO_JSON_OBJ == pstArgs->eType))
@@ -508,15 +501,47 @@ static dao_json_st *dao__handle_tools_call(dm_io dao__mcp_srv_st *pstSrv,
     (void)dao_sb_append(&stArgsJson, "{}");
   }
 
-  memset(&stReq, 0, sizeof(stReq));
-  stReq.pstCtx = pstCtx;
-  stReq.pstActor = pstSrv->pstActor;
-  stReq.pcTool = pstName->u.pcStr;
-  stReq.pcArgsJson = (NULL != stArgsJson.pcData) ? stArgsJson.pcData : "{}";
   dao_err_clear(&stErr);
+  if (DM_TRUE == dao_hub_should_forward(pstName->u.pcStr, DM_FALSE))
+  {
+    dao_hub_fwd_req_st stFwd;
+    memset(&stFwd, 0, sizeof(stFwd));
+    stFwd.pcRoot = pstSrv->pcRoot;
+    stFwd.pcTool = pstName->u.pcStr;
+    if (0 == strcmp(pstName->u.pcStr, "dao_resolve_gap"))
+    {
+      stFwd.pcFlow = pcTargetFlow;
+    }
+    else
+    {
+      stFwd.pcFlow = ((NULL != pcTargetFlow) && ('\0' != pcTargetFlow[0])) ? pcTargetFlow
+                                                                           : pstSrv->acDefaultFlow;
+    }
+    stFwd.pstActor = pstSrv->pstActor;
+    stFwd.pcArgsJson = (NULL != stArgsJson.pcData) ? stArgsJson.pcData : "{}";
+    DM_LOG_DEBUG("tools/call hub-forward name=%s", pstName->u.pcStr);
+    eRc = dao_hub_forward_call(&stFwd, &stOutJson, &stErr);
+  }
+  else
+  {
+    pstCtx = dao__mcp_resolve_ctx(pstSrv, pcTargetFlow, &stErr);
+    if (NULL == pstCtx)
+    {
+      dao_sb_free(&stArgsJson);
+      dao_sb_free(&stOutJson);
+      return dao__rpc_ok(pstId, dao__make_tool_content(stErr.acMessage, DM_TRUE));
+    }
 
-  DM_LOG_DEBUG("tools/call name=%s", pstName->u.pcStr);
-  eRc = dao_call(&stReq, &stOutJson, &stErr);
+    memset(&stReq, 0, sizeof(stReq));
+    stReq.pstCtx = pstCtx;
+    stReq.pstActor = pstSrv->pstActor;
+    stReq.pcTool = pstName->u.pcStr;
+    stReq.pcArgsJson = (NULL != stArgsJson.pcData) ? stArgsJson.pcData : "{}";
+    dao_err_clear(&stErr);
+
+    DM_LOG_DEBUG("tools/call name=%s", pstName->u.pcStr);
+    eRc = dao_call(&stReq, &stOutJson, &stErr);
+  }
   if (DAO_ERR_OK == eRc)
   {
     pstReply = dao__rpc_ok(

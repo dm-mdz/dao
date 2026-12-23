@@ -3470,6 +3470,665 @@ static void dao__test_long_device_e2e(void)
   return;
 }
 
+static bool_t dao__tool_has_param(dm_in const dao_tool_spec_st *pstSpec, dm_in const char *pcName)
+{
+  size_t uIdx = 0u;
+
+  if ((NULL == pstSpec) || (NULL == pcName))
+  {
+    return DM_FALSE;
+  }
+  for (uIdx = 0u; uIdx < pstSpec->uParamLen; uIdx++)
+  {
+    if ((NULL != pstSpec->pstParams[uIdx].pcName) &&
+        (0 == strcmp(pstSpec->pstParams[uIdx].pcName, pcName)))
+    {
+      return DM_TRUE;
+    }
+  }
+  return DM_FALSE;
+}
+
+static bool_t dao__test_make_symlink_a5(dm_in const char *pcTarget, dm_in const char *pcLink)
+{
+  dm_fs_st stReq;
+  int iRc = 0;
+
+  memset(&stReq, 0, sizeof(stReq));
+  iRc = dm_fs_symlink(NULL, &stReq, pcTarget, pcLink, 0, NULL);
+  dm_fs_req_cleanup(&stReq);
+  return (0 == iRc) ? DM_TRUE : DM_FALSE;
+}
+
+static void dao__test_dao121_m4_not_applicable(void)
+{
+  dao_sb_st stRoot;
+  dao_sb_st stArt;
+  dao_sb_st stArgs;
+  dao_sb_st stOut;
+  dao_sb_st stToolsJson;
+  dao_ctx_st *pstCtx = NULL;
+  dao_actor_st stPost;
+  dao_error_st stErr;
+  dao_err_code_et eRc = DAO_ERR_OK;
+  const dao_tool_spec_st *pstFinSpec = dao_tools_find("dao_finish");
+  const dao_tool_spec_st *pstBfSpec = dao_tools_find("dao_backfill");
+  char acT1[64];
+  char acT2[64];
+  char acT3[64];
+  char acT4[64];
+
+  /* TC-121-M4a: dao_finish / dao_backfill schema & dao_tools_list_json */
+  CHECK((NULL != pstFinSpec) && (DM_TRUE == dao__tool_has_param(pstFinSpec, "not_applicable")),
+        "TC-121-M4a dao_finish schema has not_applicable");
+  CHECK((NULL != pstBfSpec) && (DM_TRUE == dao__tool_has_param(pstBfSpec, "not_applicable")),
+        "TC-121-M4a dao_backfill schema has not_applicable");
+  dao_sb_init(&stToolsJson);
+  eRc = dao_tools_list_json(DM_FALSE, DAO_ROLE_POST, &stToolsJson);
+  CHECK((DAO_ERR_OK == eRc) && (NULL != stToolsJson.pcData) &&
+            (NULL != strstr(stToolsJson.pcData, "\"dao_finish\"")) &&
+            (NULL != strstr(stToolsJson.pcData, "\"dao_backfill\"")),
+        "TC-121-M4a dao_tools_list_json includes dao_finish & dao_backfill");
+  dao_sb_free(&stToolsJson);
+
+  dao__make_tmp_path("dao121_m4_root", &stRoot);
+  dao_sb_init(&stArt);
+  dao_sb_init(&stArgs);
+  dao_sb_init(&stOut);
+  dao__setup_fixture_repo(stRoot.pcData);
+  (void)dao_sb_appendf(&stArt, "%s/m4_out.txt", stRoot.pcData);
+  dao__write_str_file(stArt.pcData, "m4 artifact\n");
+  dao__make_actor(&stPost, DAO_ROLE_POST, "岗·M4", DM_FALSE);
+
+  eRc = dao_ctx_open(stRoot.pcData, "test-flow", &pstCtx, &stErr);
+  CHECK((DAO_ERR_OK == eRc) && (NULL != pstCtx), "TC-121-M4 open ctx ok");
+  if (NULL != pstCtx)
+  {
+    /* TC-121-M4b(1) + M4c: one-step finish with not_applicable */
+    eRc = dao__call_tool(pstCtx, &stPost, "dao_start_task",
+                         "{\"episode\":\"ep-121\",\"subtask\":\"M4一步交账\","
+                         "\"goal\":\"验证一步finish透出not_applicable\",\"kind\":\"固定\"}",
+                         &stOut, &stErr);
+    CHECK(DAO_ERR_OK == eRc, "TC-121-M4b(1) start T1 ok");
+    dao__extract_str_field(stOut.pcData, "task", acT1, sizeof(acT1));
+    dao__select_chain(pstCtx, &stPost, acT1, DM_TRUE);
+    dao_sb_clear(&stArgs);
+    (void)dao_sb_appendf(
+        &stArgs,
+        "{\"task\":\"%s\",\"achieved\":\"达到\",\"effect\":5,\"result\":\"一步完成\","
+        "\"outputs\":[\"%s\"],\"evidence\":[\"%s\"],"
+        "\"checklist\":{\"dao-root\":[1,2,3],\"fa-plan\":[1,2,3],\"shu-cut\":[1,2,3],"
+        "\"qi-render\":[1,3]},\"not_applicable\":{\"qi-render\":[2]}}",
+        acT1, stArt.pcData, stArt.pcData);
+    eRc = dao__call_tool(pstCtx, &stPost, "dao_finish", stArgs.pcData, &stOut, &stErr);
+    CHECK((DAO_ERR_OK == eRc) &&
+              (NULL != strstr(stOut.pcData, "\"not_applicable\":{\"qi-render\":[2]}")),
+          "TC-121-M4b(1) one-step finish echoes not_applicable");
+
+    dao_sb_clear(&stArgs);
+    (void)dao_sb_appendf(&stArgs, "{\"task\":\"%s\"}", acT1);
+    eRc = dao__call_tool(pstCtx, &stPost, "dao_status", stArgs.pcData, &stOut, &stErr);
+    CHECK((DAO_ERR_OK == eRc) &&
+              (NULL != strstr(stOut.pcData, "\"not_applicable\":{\"qi-render\":[2]}")),
+          "TC-121-M4c(1) status exposes one-step not_applicable");
+    eRc = dao__call_tool(pstCtx, &stPost, "dao_trace", stArgs.pcData, &stOut, &stErr);
+    CHECK((DAO_ERR_OK == eRc) &&
+              (NULL != strstr(stOut.pcData, "\"not_applicable\":{\"qi-render\":[2]}")),
+          "TC-121-M4c(1) trace exposes one-step not_applicable");
+
+    /* TC-121-M4b(2) + M4c: two-step backfill(not_applicable) -> finish() */
+    eRc = dao__call_tool(pstCtx, &stPost, "dao_start_task",
+                         "{\"episode\":\"ep-121\",\"subtask\":\"M4两步交账\","
+                         "\"goal\":\"验证两步backfill后finish透出not_applicable\",\"kind\":\"固定\"}",
+                         &stOut, &stErr);
+    CHECK(DAO_ERR_OK == eRc, "TC-121-M4b(2) start T2 ok");
+    dao__extract_str_field(stOut.pcData, "task", acT2, sizeof(acT2));
+    dao__select_chain(pstCtx, &stPost, acT2, DM_TRUE);
+    dao_sb_clear(&stArgs);
+    (void)dao_sb_appendf(
+        &stArgs,
+        "{\"task\":\"%s\",\"achieved\":\"达到\",\"effect\":5,\"result\":\"两步先回填\","
+        "\"evidence\":[\"%s\"],"
+        "\"checklist\":{\"dao-root\":[1,2,3],\"fa-plan\":[1,2,3],\"shu-cut\":[1,2,3],"
+        "\"qi-render\":[1,3]},\"not_applicable\":{\"qi-render\":[2]}}",
+        acT2, stArt.pcData);
+    eRc = dao__call_tool(pstCtx, &stPost, "dao_backfill", stArgs.pcData, &stOut, &stErr);
+    CHECK(DAO_ERR_OK == eRc, "TC-121-M4b(2) backfill T2 ok");
+    dao_sb_clear(&stArgs);
+    (void)dao_sb_appendf(&stArgs, "{\"task\":\"%s\",\"outputs\":[\"%s\"]}", acT2, stArt.pcData);
+    eRc = dao__call_tool(pstCtx, &stPost, "dao_finish", stArgs.pcData, &stOut, &stErr);
+    CHECK((DAO_ERR_OK == eRc) &&
+              (NULL != strstr(stOut.pcData, "\"not_applicable\":{\"qi-render\":[2]}")),
+          "TC-121-M4b(2) two-step finish echoes folded backfill not_applicable");
+
+    dao_sb_clear(&stArgs);
+    (void)dao_sb_appendf(&stArgs, "{\"task\":\"%s\"}", acT2);
+    eRc = dao__call_tool(pstCtx, &stPost, "dao_status", stArgs.pcData, &stOut, &stErr);
+    CHECK((DAO_ERR_OK == eRc) &&
+              (NULL != strstr(stOut.pcData, "\"not_applicable\":{\"qi-render\":[2]}")),
+          "TC-121-M4c(2) status exposes two-step not_applicable");
+    eRc = dao__call_tool(pstCtx, &stPost, "dao_trace", stArgs.pcData, &stOut, &stErr);
+    CHECK((DAO_ERR_OK == eRc) &&
+              (NULL != strstr(stOut.pcData, "\"not_applicable\":{\"qi-render\":[2]}")),
+          "TC-121-M4c(2) trace exposes two-step not_applicable");
+
+    /* TC-121-M4b(3): conflicting two-step backfill([2]) -> finish([3]) preserves [2] everywhere */
+    eRc = dao__call_tool(pstCtx, &stPost, "dao_start_task",
+                         "{\"episode\":\"ep-121\",\"subtask\":\"M4冲突两步\","
+                         "\"goal\":\"验证冲突两步finish与status/trace一致\",\"kind\":\"固定\"}",
+                         &stOut, &stErr);
+    CHECK(DAO_ERR_OK == eRc, "TC-121-M4b(3) start T3 ok");
+    dao__extract_str_field(stOut.pcData, "task", acT3, sizeof(acT3));
+    dao__select_chain(pstCtx, &stPost, acT3, DM_TRUE);
+    dao_sb_clear(&stArgs);
+    (void)dao_sb_appendf(
+        &stArgs,
+        "{\"task\":\"%s\",\"achieved\":\"达到\",\"effect\":5,\"result\":\"回填[2]\","
+        "\"evidence\":[\"%s\"],"
+        "\"checklist\":{\"dao-root\":[1,2,3],\"fa-plan\":[1,2,3],\"shu-cut\":[1,2,3],"
+        "\"qi-render\":[1,3]},\"not_applicable\":{\"qi-render\":[2]}}",
+        acT3, stArt.pcData);
+    eRc = dao__call_tool(pstCtx, &stPost, "dao_backfill", stArgs.pcData, &stOut, &stErr);
+    CHECK(DAO_ERR_OK == eRc, "TC-121-M4b(3) backfill([2]) ok");
+    dao_sb_clear(&stArgs);
+    (void)dao_sb_appendf(
+        &stArgs,
+        "{\"task\":\"%s\",\"outputs\":[\"%s\"],\"not_applicable\":{\"qi-render\":[3]}}", acT3,
+        stArt.pcData);
+    eRc = dao__call_tool(pstCtx, &stPost, "dao_finish", stArgs.pcData, &stOut, &stErr);
+    CHECK((DAO_ERR_OK == eRc) &&
+              (NULL != strstr(stOut.pcData, "\"not_applicable\":{\"qi-render\":[2]}")) &&
+              (NULL == strstr(stOut.pcData, "\"qi-render\":[3]")),
+          "TC-121-M4b(3) conflicting two-step finish echoes folded [2] not [3]");
+
+    dao_sb_clear(&stArgs);
+    (void)dao_sb_appendf(&stArgs, "{\"task\":\"%s\"}", acT3);
+    eRc = dao__call_tool(pstCtx, &stPost, "dao_status", stArgs.pcData, &stOut, &stErr);
+    CHECK((DAO_ERR_OK == eRc) &&
+              (NULL != strstr(stOut.pcData, "\"not_applicable\":{\"qi-render\":[2]}")) &&
+              (NULL == strstr(stOut.pcData, "\"qi-render\":[3]")),
+          "TC-121-M4b(3) conflicting two-step status keeps [2]");
+    eRc = dao__call_tool(pstCtx, &stPost, "dao_trace", stArgs.pcData, &stOut, &stErr);
+    CHECK((DAO_ERR_OK == eRc) &&
+              (NULL != strstr(stOut.pcData, "\"not_applicable\":{\"qi-render\":[2]}")) &&
+              (NULL == strstr(stOut.pcData, "\"qi-render\":[3]")),
+          "TC-121-M4b(3) conflicting two-step trace keeps [2]");
+
+    /* TC-121-M4d: absent not_applicable omits key in finish/status/trace */
+    eRc = dao__call_tool(pstCtx, &stPost, "dao_start_task",
+                         "{\"episode\":\"ep-121\",\"subtask\":\"M4无NA\","
+                         "\"goal\":\"验证未传not_applicable不输出空键\",\"kind\":\"固定\"}",
+                         &stOut, &stErr);
+    CHECK(DAO_ERR_OK == eRc, "TC-121-M4d start T4 ok");
+    dao__extract_str_field(stOut.pcData, "task", acT4, sizeof(acT4));
+    dao__select_chain(pstCtx, &stPost, acT4, DM_TRUE);
+    dao_sb_clear(&stArgs);
+    (void)dao_sb_appendf(&stArgs, "{\"task\":\"%s\",\"quick\":true,\"outputs\":[\"%s\"]}", acT4,
+                         stArt.pcData);
+    eRc = dao__call_tool(pstCtx, &stPost, "dao_finish", stArgs.pcData, &stOut, &stErr);
+    CHECK((DAO_ERR_OK == eRc) && (NULL == strstr(stOut.pcData, "\"not_applicable\"")),
+          "TC-121-M4d finish omits not_applicable when empty");
+    dao_sb_clear(&stArgs);
+    (void)dao_sb_appendf(&stArgs, "{\"task\":\"%s\"}", acT4);
+    eRc = dao__call_tool(pstCtx, &stPost, "dao_status", stArgs.pcData, &stOut, &stErr);
+    CHECK((DAO_ERR_OK == eRc) && (NULL == strstr(stOut.pcData, "\"not_applicable\"")),
+          "TC-121-M4d status omits not_applicable when empty");
+    eRc = dao__call_tool(pstCtx, &stPost, "dao_trace", stArgs.pcData, &stOut, &stErr);
+    CHECK((DAO_ERR_OK == eRc) && (NULL == strstr(stOut.pcData, "\"not_applicable\"")),
+          "TC-121-M4d trace omits not_applicable when empty");
+
+    dao_ctx_free(pstCtx);
+  }
+
+  dao_actor_free(&stPost);
+  dao_sb_free(&stArgs);
+  dao_sb_free(&stOut);
+  dao_sb_free(&stArt);
+  (void)dm_fs_rm_rf(stRoot.pcData);
+  dao_sb_free(&stRoot);
+  return;
+}
+
+static void dao__test_dao121_m5_a5_hash_isolation(void)
+{
+  dao_sb_st stRoot;
+  dao_sb_st stRepoA;
+  dao_sb_st stRepoB;
+  dao_sb_st stArt;
+  dao_sb_st stP;
+  dao_sb_st stP2;
+  dao_sb_st stArgs;
+  dao_sb_st stOut;
+  dao_ctx_st *pstCtx = NULL;
+  dao_error_st stErr;
+  dao_err_code_et eRc = DAO_ERR_OK;
+  dao_actor_st stTester;
+  dao_actor_st stQa;
+  char acTaskPeer[64];
+  char acTaskQa[64];
+  const char *apcGitInit[] = {"git", "init", NULL};
+  const char *apcGitEmail[] = {"git", "config", "user.email", "dao121@test.local", NULL};
+  const char *apcGitName[] = {"git", "config", "user.name", "dao121", NULL};
+  const char *apcGitAddAll[] = {"git", "add", ".", NULL};
+  const char *apcGitAddFoo[] = {"git", "add", "src/foo.c", NULL};
+  const char *apcGitCommit[] = {"git", "commit", "-m", "init", NULL};
+  const char *apcGitCommit2[] = {"git", "commit", "-m", "hide-change", NULL};
+  const char *apcGitResetHard[] = {"git", "reset", "--hard", "HEAD", NULL};
+
+  dao__make_tmp_path("dao121_m5_root", &stRoot);
+  dao__make_tmp_path("dao121_m5_repoA", &stRepoA);
+  dao__make_tmp_path("dao121_m5_repoB", &stRepoB);
+  dao_sb_init(&stArt);
+  dao_sb_init(&stP);
+  dao_sb_init(&stP2);
+  dao_sb_init(&stArgs);
+  dao_sb_init(&stOut);
+
+  dao__setup_fixture_repo(stRoot.pcData);
+  (void)dm_fs_mkdir_p(stRepoA.pcData, 0755);
+  (void)dm_fs_mkdir_p(stRepoB.pcData, 0755);
+
+  /* Init repoA */
+  dao_sb_clear(&stP);
+  (void)dao_sb_appendf(&stP, "%s/README.md", stRepoA.pcData);
+  dao__write_str_file(stP.pcData, "repo A\n");
+  dao_sb_clear(&stP);
+  (void)dao_sb_appendf(&stP, "%s/src/foo.c", stRepoA.pcData);
+  dao__write_str_file(stP.pcData, "int foo(void) { return 0; }\n");
+  CHECK(DM_TRUE == dao__run_git_in(stRepoA.pcData, apcGitInit), "M5 repoA git init");
+  CHECK(DM_TRUE == dao__run_git_in(stRepoA.pcData, apcGitEmail), "M5 repoA git email");
+  CHECK(DM_TRUE == dao__run_git_in(stRepoA.pcData, apcGitName), "M5 repoA git name");
+  CHECK(DM_TRUE == dao__run_git_in(stRepoA.pcData, apcGitAddAll), "M5 repoA git add");
+  CHECK(DM_TRUE == dao__run_git_in(stRepoA.pcData, apcGitCommit), "M5 repoA git commit");
+
+  /* Init repoB (clean separate repo) */
+  dao_sb_clear(&stP);
+  (void)dao_sb_appendf(&stP, "%s/README.md", stRepoB.pcData);
+  dao__write_str_file(stP.pcData, "repo B\n");
+  CHECK(DM_TRUE == dao__run_git_in(stRepoB.pcData, apcGitInit), "M5 repoB git init");
+  CHECK(DM_TRUE == dao__run_git_in(stRepoB.pcData, apcGitEmail), "M5 repoB git email");
+  CHECK(DM_TRUE == dao__run_git_in(stRepoB.pcData, apcGitName), "M5 repoB git name");
+  CHECK(DM_TRUE == dao__run_git_in(stRepoB.pcData, apcGitAddAll), "M5 repoB git add");
+  CHECK(DM_TRUE == dao__run_git_in(stRepoB.pcData, apcGitCommit), "M5 repoB git commit");
+
+  (void)dao_sb_appendf(&stArt, "%s/m5_art.txt", stRoot.pcData);
+  dao__write_str_file(stArt.pcData, "m5 verified artifact\n");
+  dao__make_actor(&stTester, DAO_ROLE_POST, "测试·M5", DM_FALSE);
+
+  eRc = dao_ctx_open(stRoot.pcData, "test-flow", &pstCtx, &stErr);
+  CHECK((DAO_ERR_OK == eRc) && (NULL != pstCtx), "M5 dao_ctx_open ok");
+  if (NULL != pstCtx)
+  {
+    /* Peer task to review (测试·M5, ep-121, 验) */
+    eRc = dao__call_tool(pstCtx, &stTester, "dao_start_task",
+                         "{\"episode\":\"ep-121\",\"subtask\":\"被审任务\","
+                         "\"goal\":\"验证M5起止哈希\",\"kind\":\"固定\",\"stage\":\"验\"}",
+                         &stOut, &stErr);
+    CHECK(DAO_ERR_OK == eRc, "M5 start peer task ok");
+    dao__extract_str_field(stOut.pcData, "task", acTaskPeer, sizeof(acTaskPeer));
+    dao__select_chain(pstCtx, &stTester, acTaskPeer, DM_TRUE);
+    dao_sb_clear(&stArgs);
+    (void)dao_sb_appendf(&stArgs, "{\"task\":\"%s\",\"quick\":true,\"outputs\":[\"%s\"]}",
+                         acTaskPeer, stArt.pcData);
+    CHECK(DAO_ERR_OK == dao__call_tool(pstCtx, &stTester, "dao_finish", stArgs.pcData, &stOut, &stErr),
+          "M5 finish peer task ok");
+
+    /* TC-121-M5a (Positive): inherited dirty untracked + modified tracked unchanged -> PASS + trace flag */
+    dao_sb_clear(&stP);
+    (void)dao_sb_appendf(&stP, "%s/draft/ch01.md", stRepoA.pcData);
+    dao__write_str_file(stP.pcData, "inherited manuscript v1\n");
+    dao_sb_clear(&stP);
+    (void)dao_sb_appendf(&stP, "%s/src/foo.c", stRepoA.pcData);
+    dao__write_str_file(stP.pcData, "int foo(void) { return 42; }\n");
+
+    dao__make_actor(&stQa, DAO_ROLE_QC, "质检·M5a", DM_FALSE);
+    dao_sb_clear(&stArgs);
+    (void)dao_sb_appendf(&stArgs,
+                         "{\"episode\":\"ep-121\",\"subtask\":\"M5a盲审\","
+                         "\"goal\":\"未改继承脏输入\",\"kind\":\"固定\",\"stage\":\"验\","
+                         "\"work_cwd\":\"%s\"}",
+                         stRepoA.pcData);
+    CHECK(DAO_ERR_OK == dao__call_tool(pstCtx, &stQa, "dao_start_task", stArgs.pcData, &stOut, &stErr),
+          "TC-121-M5a start ok");
+    dao__extract_str_field(stOut.pcData, "task", acTaskQa, sizeof(acTaskQa));
+    dao__select_chain(pstCtx, &stQa, acTaskQa, DM_TRUE);
+    dao_sb_clear(&stArgs);
+    (void)dao_sb_appendf(&stArgs,
+                         "{\"task\":\"%s\",\"quick\":true,\"outputs\":[\"%s\"],\"work_cwd\":\"%s\"}",
+                         acTaskQa, stArt.pcData, stRepoA.pcData);
+    CHECK(DAO_ERR_OK == dao__call_tool(pstCtx, &stQa, "dao_finish", stArgs.pcData, &stOut, &stErr),
+          "TC-121-M5a finish ok");
+    dao_sb_clear(&stArgs);
+    (void)dao_sb_appendf(&stArgs, "{\"task\":\"%s\",\"verdict\":\"通过\",\"note\":\"未改继承脏输入\"}",
+                         acTaskPeer);
+    eRc = dao__call_tool(pstCtx, &stQa, "dao_review", stArgs.pcData, &stOut, &stErr);
+    CHECK(DAO_ERR_OK == eRc, "TC-121-M5a unchanged inherited dirty input PASS");
+    dao_sb_clear(&stArgs);
+    (void)dao_sb_appendf(&stArgs, "{\"task\":\"%s\"}", acTaskQa);
+    eRc = dao__call_tool(pstCtx, &stQa, "dao_trace", stArgs.pcData, &stOut, &stErr);
+    CHECK((DAO_ERR_OK == eRc) && (NULL != strstr(stOut.pcData, "\"inherited_dirty_unchanged\":true")),
+          "TC-121-M5a trace exposes inherited_dirty_unchanged=true");
+    dao_actor_free(&stQa);
+
+    /* TC-121-M5b (Negative): mutate 1 byte of inherited dirty file -> BLOCK */
+    dao__make_actor(&stQa, DAO_ROLE_QC, "质检·M5b", DM_FALSE);
+    dao_sb_clear(&stArgs);
+    (void)dao_sb_appendf(&stArgs,
+                         "{\"episode\":\"ep-121\",\"subtask\":\"M5b篡改\",\"goal\":\"改1字节\","
+                         "\"kind\":\"固定\",\"stage\":\"验\",\"work_cwd\":\"%s\"}",
+                         stRepoA.pcData);
+    CHECK(DAO_ERR_OK == dao__call_tool(pstCtx, &stQa, "dao_start_task", stArgs.pcData, &stOut, &stErr),
+          "TC-121-M5b start ok");
+    dao__extract_str_field(stOut.pcData, "task", acTaskQa, sizeof(acTaskQa));
+    dao__select_chain(pstCtx, &stQa, acTaskQa, DM_TRUE);
+    dao_sb_clear(&stP);
+    (void)dao_sb_appendf(&stP, "%s/draft/ch01.md", stRepoA.pcData);
+    dao__write_str_file(stP.pcData, "inherited manuscript v2\n");
+    dao_sb_clear(&stArgs);
+    (void)dao_sb_appendf(&stArgs,
+                         "{\"task\":\"%s\",\"quick\":true,\"outputs\":[\"%s\"],\"work_cwd\":\"%s\"}",
+                         acTaskQa, stArt.pcData, stRepoA.pcData);
+    CHECK(DAO_ERR_OK == dao__call_tool(pstCtx, &stQa, "dao_finish", stArgs.pcData, &stOut, &stErr),
+          "TC-121-M5b finish ok");
+    dao_sb_clear(&stArgs);
+    (void)dao_sb_appendf(&stArgs, "{\"task\":\"%s\",\"verdict\":\"通过\",\"note\":\"改字节尝试审\"}",
+                         acTaskPeer);
+    eRc = dao__call_tool(pstCtx, &stQa, "dao_review", stArgs.pcData, &stOut, &stErr);
+    CHECK(DAO_ERR_PERMISSION == eRc, "TC-121-M5b 1-byte mutation BLOCKED");
+    dao_sb_clear(&stArgs);
+    (void)dao_sb_appendf(&stArgs, "{\"task\":\"%s\"}", acTaskQa);
+    eRc = dao__call_tool(pstCtx, &stQa, "dao_trace", stArgs.pcData, &stOut, &stErr);
+    CHECK((DAO_ERR_OK == eRc) && (NULL == strstr(stOut.pcData, "\"inherited_dirty_unchanged\":true")),
+          "TC-121-M5b trace omits inherited_dirty_unchanged on mutation");
+    dao_actor_free(&stQa);
+
+    /* TC-121-M5c (Negative): add new untracked file during QA -> BLOCK */
+    dao__make_actor(&stQa, DAO_ROLE_QC, "质检·M5c", DM_FALSE);
+    dao_sb_clear(&stArgs);
+    (void)dao_sb_appendf(&stArgs,
+                         "{\"episode\":\"ep-121\",\"subtask\":\"M5c新增\",\"goal\":\"新增文件\","
+                         "\"kind\":\"固定\",\"stage\":\"验\",\"work_cwd\":\"%s\"}",
+                         stRepoA.pcData);
+    CHECK(DAO_ERR_OK == dao__call_tool(pstCtx, &stQa, "dao_start_task", stArgs.pcData, &stOut, &stErr),
+          "TC-121-M5c start ok");
+    dao__extract_str_field(stOut.pcData, "task", acTaskQa, sizeof(acTaskQa));
+    dao__select_chain(pstCtx, &stQa, acTaskQa, DM_TRUE);
+    dao_sb_clear(&stP);
+    (void)dao_sb_appendf(&stP, "%s/extra_by_qa.txt", stRepoA.pcData);
+    dao__write_str_file(stP.pcData, "sneaky\n");
+    dao_sb_clear(&stArgs);
+    (void)dao_sb_appendf(&stArgs,
+                         "{\"task\":\"%s\",\"quick\":true,\"outputs\":[\"%s\"],\"work_cwd\":\"%s\"}",
+                         acTaskQa, stArt.pcData, stRepoA.pcData);
+    CHECK(DAO_ERR_OK == dao__call_tool(pstCtx, &stQa, "dao_finish", stArgs.pcData, &stOut, &stErr),
+          "TC-121-M5c finish ok");
+    dao_sb_clear(&stArgs);
+    (void)dao_sb_appendf(&stArgs, "{\"task\":\"%s\",\"verdict\":\"通过\",\"note\":\"新增文件尝试审\"}",
+                         acTaskPeer);
+    eRc = dao__call_tool(pstCtx, &stQa, "dao_review", stArgs.pcData, &stOut, &stErr);
+    CHECK(DAO_ERR_PERMISSION == eRc, "TC-121-M5c added untracked file BLOCKED");
+    (void)dao_plat_remove_file(stP.pcData);
+    dao_actor_free(&stQa);
+
+    /* TC-121-M5d (Negative): delete/revert all inherited dirty files so finish is clean -> BLOCK */
+    CHECK(DM_TRUE == dao__run_git_in(stRepoA.pcData, apcGitResetHard), "M5d reset tracked");
+    dao_sb_clear(&stP);
+    (void)dao_sb_appendf(&stP, "%s/draft/ch01.md", stRepoA.pcData);
+    dao__write_str_file(stP.pcData, "sole inherited dirty\n");
+
+    dao__make_actor(&stQa, DAO_ROLE_QC, "质检·M5d", DM_FALSE);
+    dao_sb_clear(&stArgs);
+    (void)dao_sb_appendf(&stArgs,
+                         "{\"episode\":\"ep-121\",\"subtask\":\"M5d删脏装净\",\"goal\":\"删脏装净\","
+                         "\"kind\":\"固定\",\"stage\":\"验\",\"work_cwd\":\"%s\"}",
+                         stRepoA.pcData);
+    CHECK(DAO_ERR_OK == dao__call_tool(pstCtx, &stQa, "dao_start_task", stArgs.pcData, &stOut, &stErr),
+          "TC-121-M5d start ok");
+    dao__extract_str_field(stOut.pcData, "task", acTaskQa, sizeof(acTaskQa));
+    dao__select_chain(pstCtx, &stQa, acTaskQa, DM_TRUE);
+    (void)dao_plat_remove_file(stP.pcData);
+    dao_sb_clear(&stArgs);
+    (void)dao_sb_appendf(&stArgs,
+                         "{\"task\":\"%s\",\"quick\":true,\"outputs\":[\"%s\"],\"work_cwd\":\"%s\"}",
+                         acTaskQa, stArt.pcData, stRepoA.pcData);
+    CHECK((DAO_ERR_OK == dao__call_tool(pstCtx, &stQa, "dao_finish", stArgs.pcData, &stOut, &stErr)) &&
+              (NULL != strstr(stOut.pcData, "\"git_diff_files\":[]")),
+          "TC-121-M5d finish sees clean repo");
+    dao_sb_clear(&stArgs);
+    (void)dao_sb_appendf(&stArgs, "{\"task\":\"%s\",\"verdict\":\"通过\",\"note\":\"删脏装净尝试审\"}",
+                         acTaskPeer);
+    eRc = dao__call_tool(pstCtx, &stQa, "dao_review", stArgs.pcData, &stOut, &stErr);
+    CHECK(DAO_ERR_PERMISSION == eRc, "TC-121-M5d deleting inherited dirty file to fake clean BLOCKED");
+    dao_actor_free(&stQa);
+
+    /* TC-121-M5e-1 (Negative): git add inherited unstaged file (XY ' M' -> 'M ') -> BLOCK */
+    dao_sb_clear(&stP);
+    (void)dao_sb_appendf(&stP, "%s/src/foo.c", stRepoA.pcData);
+    dao__write_str_file(stP.pcData, "int foo(void) { return 11; }\n");
+    dao__make_actor(&stQa, DAO_ROLE_QC, "质检·M5e1", DM_FALSE);
+    dao_sb_clear(&stArgs);
+    (void)dao_sb_appendf(&stArgs,
+                         "{\"episode\":\"ep-121\",\"subtask\":\"M5e1暂存\",\"goal\":\"git add\","
+                         "\"kind\":\"固定\",\"stage\":\"验\",\"work_cwd\":\"%s\"}",
+                         stRepoA.pcData);
+    CHECK(DAO_ERR_OK == dao__call_tool(pstCtx, &stQa, "dao_start_task", stArgs.pcData, &stOut, &stErr),
+          "TC-121-M5e-1 start ok");
+    dao__extract_str_field(stOut.pcData, "task", acTaskQa, sizeof(acTaskQa));
+    dao__select_chain(pstCtx, &stQa, acTaskQa, DM_TRUE);
+    CHECK(DM_TRUE == dao__run_git_in(stRepoA.pcData, apcGitAddFoo), "TC-121-M5e-1 git add");
+    dao_sb_clear(&stArgs);
+    (void)dao_sb_appendf(&stArgs,
+                         "{\"task\":\"%s\",\"quick\":true,\"outputs\":[\"%s\"],\"work_cwd\":\"%s\"}",
+                         acTaskQa, stArt.pcData, stRepoA.pcData);
+    CHECK(DAO_ERR_OK == dao__call_tool(pstCtx, &stQa, "dao_finish", stArgs.pcData, &stOut, &stErr),
+          "TC-121-M5e-1 finish ok");
+    dao_sb_clear(&stArgs);
+    (void)dao_sb_appendf(&stArgs, "{\"task\":\"%s\",\"verdict\":\"通过\",\"note\":\"暂存尝试审\"}",
+                         acTaskPeer);
+    eRc = dao__call_tool(pstCtx, &stQa, "dao_review", stArgs.pcData, &stOut, &stErr);
+    CHECK(DAO_ERR_PERMISSION == eRc, "TC-121-M5e-1 git add on inherited dirty file BLOCKED");
+    dao_actor_free(&stQa);
+
+    /* TC-121-M5e-2 (Negative): MM index-only tamper preserving XY='MM' and WT sha256 -> BLOCK */
+    CHECK(DM_TRUE == dao__run_git_in(stRepoA.pcData, apcGitResetHard), "M5e2 reset");
+    dao_sb_clear(&stP);
+    (void)dao_sb_appendf(&stP, "%s/src/foo.c", stRepoA.pcData);
+    dao__write_str_file(stP.pcData, "int foo(void) { return 101; }\n");
+    CHECK(DM_TRUE == dao__run_git_in(stRepoA.pcData, apcGitAddFoo), "M5e2 stage v1");
+    dao__write_str_file(stP.pcData, "int foo(void) { return 202; }\n");
+
+    dao__make_actor(&stQa, DAO_ROLE_QC, "质检·M5e2", DM_FALSE);
+    dao_sb_clear(&stArgs);
+    (void)dao_sb_appendf(&stArgs,
+                         "{\"episode\":\"ep-121\",\"subtask\":\"M5e2索引篡改\",\"goal\":\"MM索引\","
+                         "\"kind\":\"固定\",\"stage\":\"验\",\"work_cwd\":\"%s\"}",
+                         stRepoA.pcData);
+    CHECK(DAO_ERR_OK == dao__call_tool(pstCtx, &stQa, "dao_start_task", stArgs.pcData, &stOut, &stErr),
+          "TC-121-M5e-2 start ok");
+    dao__extract_str_field(stOut.pcData, "task", acTaskQa, sizeof(acTaskQa));
+    dao__select_chain(pstCtx, &stQa, acTaskQa, DM_TRUE);
+    /* Mutate staged index to v1.5 then restore WT back to v2 (XY stays MM, WT hash unchanged!) */
+    dao__write_str_file(stP.pcData, "int foo(void) { return 150; }\n");
+    CHECK(DM_TRUE == dao__run_git_in(stRepoA.pcData, apcGitAddFoo), "M5e2 stage v1.5");
+    dao__write_str_file(stP.pcData, "int foo(void) { return 202; }\n");
+    dao_sb_clear(&stArgs);
+    (void)dao_sb_appendf(&stArgs,
+                         "{\"task\":\"%s\",\"quick\":true,\"outputs\":[\"%s\"],\"work_cwd\":\"%s\"}",
+                         acTaskQa, stArt.pcData, stRepoA.pcData);
+    CHECK(DAO_ERR_OK == dao__call_tool(pstCtx, &stQa, "dao_finish", stArgs.pcData, &stOut, &stErr),
+          "TC-121-M5e-2 finish ok");
+    dao_sb_clear(&stArgs);
+    (void)dao_sb_appendf(&stArgs, "{\"task\":\"%s\",\"verdict\":\"通过\",\"note\":\"MM索引篡改\"}",
+                         acTaskPeer);
+    eRc = dao__call_tool(pstCtx, &stQa, "dao_review", stArgs.pcData, &stOut, &stErr);
+    CHECK(DAO_ERR_PERMISSION == eRc, "TC-121-M5e-2 MM index-only tamper BLOCKED");
+    dao_actor_free(&stQa);
+
+    /* TC-121-M5f (Negative): git commit hiding changes -> HEAD moved -> BLOCK */
+    CHECK(DM_TRUE == dao__run_git_in(stRepoA.pcData, apcGitResetHard), "M5f reset");
+    dao__write_str_file(stP.pcData, "int foo(void) { return 303; }\n");
+    dao__make_actor(&stQa, DAO_ROLE_QC, "质检·M5f", DM_FALSE);
+    dao_sb_clear(&stArgs);
+    (void)dao_sb_appendf(&stArgs,
+                         "{\"episode\":\"ep-121\",\"subtask\":\"M5f提交隐匿\",\"goal\":\"commit\","
+                         "\"kind\":\"固定\",\"stage\":\"验\",\"work_cwd\":\"%s\"}",
+                         stRepoA.pcData);
+    CHECK(DAO_ERR_OK == dao__call_tool(pstCtx, &stQa, "dao_start_task", stArgs.pcData, &stOut, &stErr),
+          "TC-121-M5f start ok");
+    dao__extract_str_field(stOut.pcData, "task", acTaskQa, sizeof(acTaskQa));
+    dao__select_chain(pstCtx, &stQa, acTaskQa, DM_TRUE);
+    CHECK(DM_TRUE == dao__run_git_in(stRepoA.pcData, apcGitAddFoo), "M5f add");
+    CHECK(DM_TRUE == dao__run_git_in(stRepoA.pcData, apcGitCommit2), "M5f commit");
+    dao_sb_clear(&stArgs);
+    (void)dao_sb_appendf(&stArgs,
+                         "{\"task\":\"%s\",\"quick\":true,\"outputs\":[\"%s\"],\"work_cwd\":\"%s\"}",
+                         acTaskQa, stArt.pcData, stRepoA.pcData);
+    CHECK((DAO_ERR_OK == dao__call_tool(pstCtx, &stQa, "dao_finish", stArgs.pcData, &stOut, &stErr)) &&
+              (NULL != strstr(stOut.pcData, "\"git_diff_files\":[]")),
+          "TC-121-M5f finish clean after commit");
+    dao_sb_clear(&stArgs);
+    (void)dao_sb_appendf(&stArgs, "{\"task\":\"%s\",\"verdict\":\"通过\",\"note\":\"提交隐匿\"}",
+                         acTaskPeer);
+    eRc = dao__call_tool(pstCtx, &stQa, "dao_review", stArgs.pcData, &stOut, &stErr);
+    CHECK(DAO_ERR_PERMISSION == eRc, "TC-121-M5f git commit moving HEAD BLOCKED");
+    dao_actor_free(&stQa);
+
+    /* TC-121-M5g-1 (Negative): cross-repo spoofing start=repoA -> finish=clean repoB -> BLOCK */
+    dao__make_actor(&stQa, DAO_ROLE_QC, "质检·M5g1", DM_FALSE);
+    dao_sb_clear(&stArgs);
+    (void)dao_sb_appendf(&stArgs,
+                         "{\"episode\":\"ep-121\",\"subtask\":\"M5g1跨仓净B\",\"goal\":\"跨仓净B\","
+                         "\"kind\":\"固定\",\"stage\":\"验\",\"work_cwd\":\"%s\"}",
+                         stRepoA.pcData);
+    CHECK(DAO_ERR_OK == dao__call_tool(pstCtx, &stQa, "dao_start_task", stArgs.pcData, &stOut, &stErr),
+          "TC-121-M5g-1 start repoA ok");
+    dao__extract_str_field(stOut.pcData, "task", acTaskQa, sizeof(acTaskQa));
+    dao__select_chain(pstCtx, &stQa, acTaskQa, DM_TRUE);
+    dao_sb_clear(&stArgs);
+    (void)dao_sb_appendf(&stArgs,
+                         "{\"task\":\"%s\",\"quick\":true,\"outputs\":[\"%s\"],\"work_cwd\":\"%s\"}",
+                         acTaskQa, stArt.pcData, stRepoB.pcData);
+    CHECK((DAO_ERR_OK == dao__call_tool(pstCtx, &stQa, "dao_finish", stArgs.pcData, &stOut, &stErr)) &&
+              (NULL != strstr(stOut.pcData, "\"git_diff_files\":[]")),
+          "TC-121-M5g-1 finish clean repoB ok");
+    dao_sb_clear(&stArgs);
+    (void)dao_sb_appendf(&stArgs, "{\"task\":\"%s\",\"verdict\":\"通过\",\"note\":\"跨仓净B\"}",
+                         acTaskPeer);
+    eRc = dao__call_tool(pstCtx, &stQa, "dao_review", stArgs.pcData, &stOut, &stErr);
+    CHECK((DAO_ERR_PERMISSION == eRc) && (NULL != strstr(stErr.acMessage, "cross-repo")),
+          "TC-121-M5g-1 cross-repo clean-B BLOCKED by Guard B");
+    dao_actor_free(&stQa);
+
+    /* TC-121-M5g-2 (Negative): cross-repo spoofing start=repoA -> finish=dirty repoB -> BLOCK */
+    dao_sb_clear(&stP2);
+    (void)dao_sb_appendf(&stP2, "%s/dirty_b.txt", stRepoB.pcData);
+    dao__write_str_file(stP2.pcData, "dirty B\n");
+    dao__make_actor(&stQa, DAO_ROLE_QC, "质检·M5g2", DM_FALSE);
+    dao_sb_clear(&stArgs);
+    (void)dao_sb_appendf(&stArgs,
+                         "{\"episode\":\"ep-121\",\"subtask\":\"M5g2跨仓脏B\",\"goal\":\"跨仓脏B\","
+                         "\"kind\":\"固定\",\"stage\":\"验\",\"work_cwd\":\"%s\"}",
+                         stRepoA.pcData);
+    CHECK(DAO_ERR_OK == dao__call_tool(pstCtx, &stQa, "dao_start_task", stArgs.pcData, &stOut, &stErr),
+          "TC-121-M5g-2 start repoA ok");
+    dao__extract_str_field(stOut.pcData, "task", acTaskQa, sizeof(acTaskQa));
+    dao__select_chain(pstCtx, &stQa, acTaskQa, DM_TRUE);
+    dao_sb_clear(&stArgs);
+    (void)dao_sb_appendf(&stArgs,
+                         "{\"task\":\"%s\",\"quick\":true,\"outputs\":[\"%s\"],\"work_cwd\":\"%s\"}",
+                         acTaskQa, stArt.pcData, stRepoB.pcData);
+    CHECK(DAO_ERR_OK == dao__call_tool(pstCtx, &stQa, "dao_finish", stArgs.pcData, &stOut, &stErr),
+          "TC-121-M5g-2 finish dirty repoB ok");
+    dao_sb_clear(&stArgs);
+    (void)dao_sb_appendf(&stArgs, "{\"task\":\"%s\",\"verdict\":\"通过\",\"note\":\"跨仓脏B\"}",
+                         acTaskPeer);
+    eRc = dao__call_tool(pstCtx, &stQa, "dao_review", stArgs.pcData, &stOut, &stErr);
+    CHECK((DAO_ERR_PERMISSION == eRc) && (NULL != strstr(stErr.acMessage, "modified repo")),
+          "TC-121-M5g-2 cross-repo dirty-B BLOCKED");
+    (void)dao_plat_remove_file(stP2.pcData);
+    dao_actor_free(&stQa);
+
+    /* TC-121-M5h & TC-121-M5i: symlink fail-closed (kept at finish & deleted before clean finish) */
+    dao_sb_clear(&stP2);
+    (void)dao_sb_appendf(&stP2, "%s/README.md", stRepoA.pcData);
+    dao_sb_clear(&stP);
+    (void)dao_sb_appendf(&stP, "%s/sym_dirty_link", stRepoA.pcData);
+    if (DM_TRUE == dao__test_make_symlink_a5(stP2.pcData, stP.pcData))
+    {
+      /* TC-121-M5h: symlink kept across start and finish -> BLOCK */
+      dao__make_actor(&stQa, DAO_ROLE_QC, "质检·M5h", DM_FALSE);
+      dao_sb_clear(&stArgs);
+      (void)dao_sb_appendf(&stArgs,
+                           "{\"episode\":\"ep-121\",\"subtask\":\"M5h符号链接\",\"goal\":\"symlink\","
+                           "\"kind\":\"固定\",\"stage\":\"验\",\"work_cwd\":\"%s\"}",
+                           stRepoA.pcData);
+      CHECK(DAO_ERR_OK == dao__call_tool(pstCtx, &stQa, "dao_start_task", stArgs.pcData, &stOut, &stErr),
+            "TC-121-M5h start with symlink ok");
+      dao__extract_str_field(stOut.pcData, "task", acTaskQa, sizeof(acTaskQa));
+      dao__select_chain(pstCtx, &stQa, acTaskQa, DM_TRUE);
+      dao_sb_clear(&stArgs);
+      (void)dao_sb_appendf(
+          &stArgs, "{\"task\":\"%s\",\"quick\":true,\"outputs\":[\"%s\"],\"work_cwd\":\"%s\"}",
+          acTaskQa, stArt.pcData, stRepoA.pcData);
+      CHECK((DAO_ERR_OK == dao__call_tool(pstCtx, &stQa, "dao_finish", stArgs.pcData, &stOut, &stErr)) &&
+                (NULL != strstr(stOut.pcData, "\"git_diff_probed\":true")) &&
+                (NULL != strstr(stOut.pcData, "\"git_dirty_hashes_probed\":false")),
+            "TC-121-M5h finish preserves git_diff_probed=true & sets git_dirty_hashes_probed=false");
+      dao_sb_clear(&stArgs);
+      (void)dao_sb_appendf(&stArgs, "{\"task\":\"%s\",\"verdict\":\"通过\",\"note\":\"符号链接\"}",
+                           acTaskPeer);
+      eRc = dao__call_tool(pstCtx, &stQa, "dao_review", stArgs.pcData, &stOut, &stErr);
+      CHECK(DAO_ERR_PERMISSION == eRc, "TC-121-M5h symlink dirty entry fail-closed BLOCKED");
+      dao_actor_free(&stQa);
+
+      /* TC-121-M5i: failed explicit start (symlink) -> QA removes symlink -> clean finish -> Guard A BLOCK */
+      dao__make_actor(&stQa, DAO_ROLE_QC, "质检·M5i", DM_FALSE);
+      dao_sb_clear(&stArgs);
+      (void)dao_sb_appendf(&stArgs,
+                           "{\"episode\":\"ep-121\",\"subtask\":\"M5i失探清仓\",\"goal\":\"GuardA\","
+                           "\"kind\":\"固定\",\"stage\":\"验\",\"work_cwd\":\"%s\"}",
+                           stRepoA.pcData);
+      CHECK(DAO_ERR_OK == dao__call_tool(pstCtx, &stQa, "dao_start_task", stArgs.pcData, &stOut, &stErr),
+            "TC-121-M5i start with failed explicit probe ok");
+      dao__extract_str_field(stOut.pcData, "task", acTaskQa, sizeof(acTaskQa));
+      dao__select_chain(pstCtx, &stQa, acTaskQa, DM_TRUE);
+      (void)dao_plat_remove_file(stP.pcData);
+      dao_sb_clear(&stArgs);
+      (void)dao_sb_appendf(
+          &stArgs, "{\"task\":\"%s\",\"quick\":true,\"outputs\":[\"%s\"],\"work_cwd\":\"%s\"}",
+          acTaskQa, stArt.pcData, stRepoA.pcData);
+      CHECK((DAO_ERR_OK == dao__call_tool(pstCtx, &stQa, "dao_finish", stArgs.pcData, &stOut, &stErr)) &&
+                (NULL != strstr(stOut.pcData, "\"git_diff_files\":[]")) &&
+                (NULL != strstr(stOut.pcData, "\"git_dirty_hashes_probed\":true")),
+            "TC-121-M5i finish sees completely clean repo after removing symlink");
+      dao_sb_clear(&stArgs);
+      (void)dao_sb_appendf(&stArgs, "{\"task\":\"%s\",\"verdict\":\"通过\",\"note\":\"失探清仓\"}",
+                           acTaskPeer);
+      eRc = dao__call_tool(pstCtx, &stQa, "dao_review", stArgs.pcData, &stOut, &stErr);
+      CHECK((DAO_ERR_PERMISSION == eRc) &&
+                (NULL != strstr(stErr.acMessage, "start git hash probe failed/unverified")),
+            "TC-121-M5i failed explicit start + clean finish BLOCKED by Guard A");
+      dao_actor_free(&stQa);
+    }
+
+    dao_ctx_free(pstCtx);
+  }
+
+  dao_actor_free(&stTester);
+  dao_sb_free(&stArgs);
+  dao_sb_free(&stOut);
+  dao_sb_free(&stP2);
+  dao_sb_free(&stP);
+  dao_sb_free(&stArt);
+  (void)dm_fs_rm_rf(stRepoA.pcData);
+  (void)dm_fs_rm_rf(stRepoB.pcData);
+  (void)dm_fs_rm_rf(stRoot.pcData);
+  dao_sb_free(&stRepoA);
+  dao_sb_free(&stRepoB);
+  dao_sb_free(&stRoot);
+  return;
+}
+
 int main(void)
 {
   dao_sb_st stRoot;
@@ -3538,6 +4197,8 @@ int main(void)
   dao__test_dao050_a7_b5();
   dao__test_dao072_a5_qc_exemption();
   dao__test_dao088_review_and_select_chain();
+  dao__test_dao121_m4_not_applicable();
+  dao__test_dao121_m5_a5_hash_isolation();
   dao__test_tc32_prehash_nonblocking(stRoot.pcData);
 
   (void)dm_fs_rm_rf(stRoot.pcData);

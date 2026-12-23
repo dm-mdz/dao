@@ -4,7 +4,7 @@ layer: 法
 mode: 固定
 title: 分层验证、测试岗(QC)四铁律、多端齐口与跨端实景核验法
 parent: [dao-code-truth]
-uses: [shu-code-tdd-vertical-slice, shu-code-e2e-penetration, shu-code-floor-guard-ratchet, shu-code-ui-render-gate, shu-code-electron-runtime, shu-code-cross-device-net, shu-code-presence-lease, shu-code-cli-multidevice-qa, fa-ti-test-double-boundary]
+uses: [shu-code-tdd-vertical-slice, shu-code-e2e-penetration, shu-code-floor-guard-ratchet, shu-code-ui-render-gate, shu-code-electron-runtime, shu-code-cross-device-net, shu-code-presence-lease, shu-code-cli-multidevice-qa, shu-code-rc-pipeline-verify, shu-code-prepack-funnel-soak, fa-ti-test-double-boundary]
 gates: [G-no-stub, G-core-path, G-live-seam, G-idle-cpu-1pct]
 use_when: 测试岗（QC）前置用例、跑 L1–L3 与硬件探真、多端配置齐口、实景/UI 直证、空载 <1% CPU 或防降标核验时
 not_when: 质检岗（QA）规范审计（shu-ti-blind-review）；纯离线局部单测（shu-code-tdd-vertical-slice）
@@ -13,19 +13,27 @@ preconditions:
   - 明确变更域（Core/Shell/UI/Plugin/Mobile/Driver）与 DoD 基准
   - 具真实运行时（真包/真引擎/双机或真机）且数据隔离不污宿主
 lifecycle: 在用
-version: 17
-derived_from: 继承 dao-code-truth；v9–v16 定 QC/QA、四铁律、四层、探真、L3-live、三级只读、多端齐口与并排核销；v17（DAO-092）补双轴内聚白名单与重大链路改造 L3 实图报告/真进程时序 E2E
+version: 24
+derived_from: 继承 dao-code-truth；v18–19 齐口四档与3照妖镜；v20–22（DAO-110/120/122）真机禁桩、P0槽位与三层增量；v23（DAO-124）双缓冲增量；v24（DAO-125）打包前漏斗与定时器压测
 ---
 # fa-code-verify 分层验证、测试岗(QC)四铁律、多端齐口与跨端实景核验法
 
 ## 原则
 
 1. **QC/QA 分离**：**测试岗（`测试·<名>`）**管实物（前置用例/框架、L2b/L3 实测复测）；**质检岗（`质检·<名>`）**管独立审计（`shu-ti-blind-review`），不混岗。
-2. **前置与务实四铁律 + 小改定向快验**：① 动码前出核心用例与复用框架，开测轻适配直跑；② 直观直测、多轮配脚本，99% 核心测透；③ 80%+ 精力砸主路，守默认实景六必测（`shu-code-e2e-penetration`）；④ 单工具/探针卡超 **60s（或连败 2 次）** 熔断换直测或标 `BLOCKED`/`BLOCKED_HW`；⑤ **小改定向验证优先**：限 1–2 模块且零协议/底座大改的单点修，只增量编目标、跑直接关联单测并在真机直验该题（纯后端禁重打整包或盲跑无关前端/全量 CTest）；全量回归留大波合流、改底座/协议或发版前跑。
+2. **前置与务实四铁律 + 小改定向快验**：
+   - ① 动码前出核心用例与复用框架，开测轻适配直跑；② 直观直测、多轮配脚本，99% 核心测透；③ 80%+ 精力砸主路，守默认实景六必测（`shu-code-e2e-penetration`）；④ 单工具/探针卡超 **60s（或连败 2 次）** 熔断换直测或标 `BLOCKED`/`BLOCKED_HW`；
+   - ⑤ **小改定向验证与 RC 流水线增量**：限 1–2 模块无协议/底座改的单点修，只增量编、跑关联单测并真机直验（纯后端禁重打整包或盲跑全量 CTest）；全量回归留大批合流、改底座/协议或 `S5b`；多端 RC 按 `shu-code-worktree-merge` 三层增量打包、`shu-code-cli-multidevice-qa` 分片并测，并按 **`shu-code-rc-pipeline-verify`** 守双缓冲与增量 `S5b`；打包前 T0/T1/T2 漏斗、净生产预检、定时器长稳与永久 E2E 守 **`shu-code-prepack-funnel-soak`**。
 3. **硬件探真 + 反过度 Mock + 真负载**：涉 USB/驱动/GPU/UAC/Secure Boot/物理网络动码前跑**真机只读探针**（60s 熔断，缺条件标 `BLOCKED_HW`）；守 **`Real > Fake > Mock`**；性能/串流用**真生产分辨率与真后台时钟**。
-4. **四层阶梯、`L3-live`、多端齐口与并排核销（`G-no-stub`）**：严分 **L1 单测（开发）→ L2a 联调（开发+串联）→ L2b 集成（QC 炸接缝/清 P0–P1）→ L3 验收（QC 真包+`doubles=none`）**，按三档裁剪；桌面/托盘/交互 L3 必跑 **`L3-live`**（仿真人实操验屏/控件树，禁 CLI/进程充数）；**重大链路改造（消息流/状态同步/滚动/UI 交互重构）禁静态窗图或纯 Mock 过关**——必实操真实输入/发消息/滚屏/弹窗并交带逐项实图的**《实机功能测试报告》**，同时固化核心**真实进程时序断言**（跨进程早到/乱序竞态等）为自动化 E2E（纯后端 CLI/无 GUI 免桌面截屏，**仍须跑真进程时序 E2E**）；改跨端核心/编码必比**源端真机基线**；多端交付逐项齐口词库、默认配置、开关与离线路径/模型；**禁“单图自嗨”——有既有基准端/定稿原型必并排逐控件（数/序/矢量态）、色值与配置核销，矢量退化/漏项/缩水禁报对齐（纯后端/CLI、无参考首创探索、纯性能/内存重构豁免）**；合流过 `dao-code floor-guard` 与双轴内聚门禁（`dao-code-arch`/`qi-code-build-gates`）：高内聚单域凭 `arch_line_whitelist.json` 放行总行但**永不豁免单函数/复杂度与零泄漏门禁**，禁跨文件寄养避线，减熵先删死码与废分支（禁删入口留旧骨头）；替身遵 `fa-ti-test-double-boundary`。
-5. **活进程接缝、孤儿与空载（`G-live-seam`/`G-idle-cpu-1pct`）**：准出必过① **生产孤儿**（排 `test/`/`tests/`/`*_test.*`，新模块接主入口、存量只减不增）与② **链路集成**（活进程验装配表、停机 0 漏、双机重启重连与持久化开关）；托管插件用真 Electron（`ELECTRON_RUN_AS_NODE=1`），移动 3 连冷启；守 5 铁律、CDP、4 表 TC、10s 空载 `< 1.0%` 与 10m 探索。
-6. **UI/桌面只读梯度、脚本落图、波次批修与必还原**：仅可见桌面/托盘/交互触发（纯后端/CLI 与单步只读豁免）；进程/端口/注册表仅间接线索禁充直证，降阶写因；无 GUI/直连/锁屏受限禁错操无关窗，60s 标 `BLOCKED` 写因。三级只读（不动键鼠）：L0 文本枚举 → L1 目标单窗 → L2 截屏（仅落 `scratch/`，禁入仓外传或读敏感窗）。**多步仿真人实操强制脚本批跑**：默认 `run_script`/`run_steps` 单次连跑且**每步本地落图**，终局用 `ti/qi/public/tools/cua_batch_runner.py` 像素非黑/非空机检 + 拼 1 张 Contact Sheet + 扫双端日志**一次交大模型审**（禁逐点击回传或仅失败处落图）；**波次批修**：Wave 1 跑完攒单根治，Wave 2 复测；**图形/音视频/长连终态 4 准入**：非黑屏 + 跨心跳稳跑（`≥ 15–30s`）+ 真关窗零死锁零残留 + 两端日志 `0 ERROR/超时`。测完复原开关与桌面；**高危控件（删真实数据、清配置、付费、发版推送、系统权限/安全弹窗、口令输入）脚本必停交用户，绝对禁点**。
+4. **四层阶梯、`L3-live`、多端齐口与并排核销（`G-no-stub`）**：
+   - **四层与四档裁剪**：严分 **L1 单测（开发）→ L2a 联调（开发+串联）→ L2b 集成（QC 炸接缝/清 P0–P1）→ L3 验收（QC 真包+`doubles=none`）**，按**四档裁剪**（小活/轻量通道/中型/大与多批，详 `fa-code-wbs-concurrency`）；桌面/托盘/交互 L3 必跑 **`L3-live`**（仿真人实操验屏/控件树，禁 CLI/进程充数）；
+   - **合 `trunk` 前硬门禁与禁伪造桩（`DAO-110`）**：新增/修改/基础功能合入 `trunk` 前必过真数据+真机验收（可见 UI 含真机截图，纯后端/CLI/文档免图仍须真数据），**禁凭 L1 或挂 `BLOCKED_HW` 合干**（缺硬件留专题分支挂起）；`L2b`/`L3-script`/`L3-live` 禁对可接通真功能造桩伪造通过（缺条件判 `BLOCKED`）；确为兼容/简洁保留的桩禁一刀切，须由 QC 全版本清查、逐条标记附理由报用户与 QA 把关（正本 `fa-ti-test-double-boundary`）。
+   - **重大链路与源端对齐**：重大链路（消息流/状态同步/滚动/UI 重构）禁静图/Mock，必交《实机功能测试报告》+ 真进程时序 E2E；改跨端核心/编码必比源端真机基线；多端交付逐项齐口词库、默认配置、开关与离线路径/模型；交互式 GUI 禁以 `jsdom`/mock 充数，必走控件树直操 + 3 照妖镜模板（`yong/code-flow/qi/public/templates/`）并交 3 字段数字回执（纯 CLI/后端豁免；正本 `shu-code-e2e-penetration`）；实机/仿真测试交付严格按做法·二 P0 固定槽位执行，禁跳过交差。
+   - **禁“单图自嗨”与内聚门禁**：有既有基准端/定稿原型必并排逐控件（数/序/矢量态）、色值与配置核销，矢量退化/漏项/缩水禁报对齐（纯后端/CLI、无参考首创探索、纯性能/内存重构豁免）；合流过 `dao-code floor-guard` 与双轴内聚/白名单（`qi-code-build-gates`），合入 RC 前加挂 `<10–30s` 老坑门禁棘轮（`shu-code-floor-guard-ratchet`，绝不替代 `L3-live`），替身遵 `fa-ti-test-double-boundary`。
+5. **活进程接缝、孤儿与空载（`G-live-seam`/`G-idle-cpu-1pct`）**：过① **生产孤儿**（排 `test/`/`tests/`/`*_test.*`，新接主入口、存量只减）与② **链路集成**（活进程验装配/停机 0 漏/双机重连/持久化）；插件用真 Electron（`ELECTRON_RUN_AS_NODE=1`），移动 3 连冷启；守 5 铁律、CDP、4 表 TC、10s 空载 `< 1.0%` 与 10m 探索。
+6. **UI/桌面只读梯度、批修节奏与高危禁点**：
+   - 仅可见桌面/托盘/交互触发（纯后端/CLI 与单步只读豁免）；进程/端口/注册表仅间接线索禁充直证，降阶写因；无 GUI/直连/锁屏受限禁错操无关窗，60s 标 `BLOCKED` 写因。三级只读（不动键鼠）：L0 文本枚举 → L1 目标单窗 → L2 截屏（仅落 `scratch/`，禁入仓外传或读敏感窗）。
+   - 多步 GUI 脚本批跑（`run_script`/`run_steps` + `cua_batch_runner.py` 拼图终局一次审）与终态 4 准入正本见 **`shu-code-e2e-penetration`**；**批次分轮批修**（第 1 轮扫完攒单、第 2 轮复测，详 **`shu-code-rc-pipeline-verify`**）；测完复原开关与桌面；**高危控件（删真实数据、清配置、付费、发版推送、系统权限/安全弹窗、口令输入）脚本必停交用户，绝对禁点**。
 7. **四门禁收尾与 `waive` 边界**：`dao finish` 对 4 门禁交齐 `evidence.<gate>`（`coverage`/`tier`/`doubles`）或 `waive.<gate>`；**`waive.<gate>` 仅物理不适用对象可自豁免（如纯后端/CLI 对桌面 UI/空载），禁借 `waive` 跳适用项或难测项**。
 
 ## 执行清单
@@ -33,7 +41,7 @@ derived_from: 继承 dao-code-truth；v9–v16 定 QC/QA、四铁律、四层、
 1. 动码前出用例与框架；涉硬件/驱动/OS 跑真机只读探针（60s 熔断/缺条件标 `BLOCKED_HW`）
 2. 过 L1 单测（`Real > Fake > Mock`）、`floor-guard` 与零桩（`G-no-stub`）
 3. 过 L2 排测生产孤儿与活进程链路集成（重启重连与持久化，`G-live-seam`）
-4. 过 `L3-live` 六必测、4 表 TC、CDP、真负载、多端齐口与并排核销（`G-core-path`）；重大链路改造交实图《实机功能测试报告》+ 自动化真进程时序 E2E（纯 CLI 免截屏仍须真进程时序 E2E）；跨端核心核源端基线
+4. 过 `L3-live` 六必测、4 表 TC、CDP、真负载、多端齐口与并排核销（`G-core-path`）；重大链路交实图报告+真进程时序 E2E（纯 CLI 免图）；核源端基线、GUI 3 照妖镜回执（纯 CLI/后端豁免）及清查残留桩标记报人
 5. 可见 UI/桌面遵原则 6（L0–L2 直证、受控实操、高危禁点、受限标 `BLOCKED`、测完复原）
 6. 测 10s 空载 `< 1.0%`（`G-idle-cpu-1pct`）+ 10m 探索；`dao finish` 交 4 门禁（`tier=L3-live`/`doubles=none`），缺陷入 tracker
 
@@ -52,6 +60,20 @@ derived_from: 继承 dao-code-truth；v9–v16 定 QC/QA、四铁律、四层、
 | Svelte/跨端 UI | `fe:check`/`lint`/反自证 | 活进程前后端联调 | 4 表+六必测+并排核销+交互实图报告/时序E2E+CDP+10m | `shu-code-ui-render-gate` / `shu-code-e2e-penetration` |
 | Flutter/跨网 | `dart analyze`/`flutter test` | LAN SPKI TLS 对账 | 3 连冷启+重连+多端齐口/并排核销+空载 | `shu-code-cross-device-net` / `shu-code-mobile-flutter-release` |
 | 安装包/驱动/输入法 | 协议/内存 0 漏+`floor-guard` | 真机只读探针/ACL | 脏升级+非管句柄+三类真宿主+签发实查 | `shu-code-e2e-penetration` |
+
+### 二、实机/仿真测试交付 P0 固定槽位（按 `shu-ti-agent-doc-craft` 工艺）
+
+```text
+[P0 槽位 · 实机/仿真测试交付] 触发 IF: S5a/S5b/单点验收涉可运行代码、服务或可见 GUI
+- 时机: 过 require-ancestor 后即跑真机/仿真，禁跳过交差
+- 实操: GUI 走控件树/拼图，服务启真进程验联调与 >=3 次重连
+- 禁替: 禁以 L1/L2 单测、jsdom、进程存活或造桩充 L3-live 通过
+- 回执: 通过填 coverage=<done>/<total> tier=L3-live doubles=none achieved=达到；兼容桩/未全测/阻塞改 achieved=部分 并附清查表
+- 豁免: 仅纯文档/纯注释/静态配置免运行态，仍过静态门禁
+```
+
+- **正例（全量通过 GUI/实机）**：合 `trunk` 前按槽实跑真包控件树与 3 次冷启重连，回执填 `coverage=12/12 tier=L3-live doubles=none achieved=达到` 并附真机拼图；若留有经独立审标的兼容桩或硬件阻塞，单独如实填 `coverage=10/12 tier=L2 doubles=partial achieved=部分` 并在 `result`/QC 包附范围、兼容桩清查表与阻塞项，绝不谎报 `achieved=达到`。
+- **反例（禁）**：仅跑完 L1/L2 单测或 `jsdom` 就填 `tier=L3-live achieved=达到`，或向 `dao finish` 传非法枚举（如 `coverage=全量`/`tier=L2b`/`doubles=已审标`）被引擎拒收。
 
 ## 做到什么算好
 

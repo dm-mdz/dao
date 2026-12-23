@@ -307,14 +307,18 @@ echo "[dao install] 已原始字节同步 SKILL.md 至全部已存在宿主目�
 
 run_clean_dao_env() {
   (
+    local clean_local_dir
+    clean_local_dir="$(mktemp -d "${TMPDIR:-/tmp}/dao_clean_local.XXXXXX")"
+    trap 'rm -rf "${clean_local_dir}"' EXIT
     unset ANTIGRAVITY_CONVERSATION_ID ANTIGRAVITY_TRAJECTORY_ID ANTIGRAVITY_APP_DATA_DIR \
       CODEX_THREAD_ID CODEX_SESSION_ID OPENCODE_SESSION_ID \
-      DAO_TRANSCRIPT_PATH DAO_FLOW DAO_ROOT DAO_ORCHESTRATOR
+      DAO_TRANSCRIPT_PATH DAO_FLOW DAO_ROOT DAO_ORCHESTRATOR \
+      DAO_HUB_URL DAO_HUB_TOKEN DAO_HUB_TOKEN_FILE
     local v
     for v in "${!BOTFLOW_@}"; do
       unset "${v}"
     done
-    "$@"
+    DAO_LOCAL_DIR="${clean_local_dir}" "$@"
   )
 }
 

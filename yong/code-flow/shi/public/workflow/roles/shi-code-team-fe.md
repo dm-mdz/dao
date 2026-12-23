@@ -4,16 +4,16 @@ layer: 势
 mode: 固定
 title: 前端壳岗任务表：桌面壳主进程、现代 Web UI、托管插件与实图渲染门禁
 parent: [shi-code-team-common]
-uses: [shu-code-ui-render-gate, shu-code-ui-taste-devtools, shu-code-electron-runtime, shu-code-protocol-contract, qi-code-build-gates]
-use_when: 跨端/桌面/Web 项目中，前端壳岗在独立 Worktree 承担 Electron 主进程、Svelte/Web 界面、协议 TS 生成或托管插件研发时（纯 C11 单栈跳过）
+uses: [shu-code-ui-render-gate, shu-code-ui-taste-devtools, shu-code-electron-runtime, shu-code-protocol-contract, shu-code-worktree-merge, qi-code-build-gates]
+use_when: 跨端/桌面/Web 项目中，前端壳岗在固定工作区承担 Electron 主进程、Svelte/Web 界面、协议 TS 生成或托管插件研发时（纯 C11 单栈跳过）
 not_when: 纯 C11 单栈项目、C11 核心开发（核心岗）、移动端开发（移动岗）、测试执行（测试岗）或独立终审（质检岗）
 problem_types: ["生产UI残留Emoji或内联样式触发CSP", "托管插件缺目标Node版本降级崩溃", "本地代理无条件注Token引发CSRF", "只跑单测不看真实浏览器截图遗漏空白卡片", "擅自改版既有主页面、堆多余开关或借零假控件擅删未实现原入口"]
 preconditions:
   - 已读 shi-code-team-common、用户签收的白底 HTML 原型与已锁协议 Schema
-  - 具备专属 Worktree、Node/pnpm、真实目标 Electron 运行时与浏览器截屏工具
+  - 具备固定工作区、Node/pnpm、真实目标 Electron 运行时与浏览器截屏工具
 lifecycle: 在用
-version: 6
-derived_from: 继承自 shi-code-team-common；v3–v5 对齐三段式排版、行数红线与品味画布/DevTools；v6（DAO-068）补已确认未实现原 UI 入口保留并在原流程如实说明边界
+version: 7
+derived_from: 继承自 shi-code-team-common（v7）
 ---
 # shi-code-team-fe 前端壳岗任务表
 
@@ -21,7 +21,7 @@ derived_from: 继承自 shi-code-team-common；v3–v5 对齐三段式排版、�
 
 ```mermaid
 sequenceDiagram
-    participant L as 薄主控/工头
+    participant L as 薄主控/领域架构师
     participant FE as 前端壳岗（前端壳·名字）
     participant Int as 串联集成/测试岗
     participant DAO as 体层 dao 工具与规则库
@@ -29,25 +29,25 @@ sequenceDiagram
     L->>FE: 下发白名单目录、签收原型与协议 Schema
     FE->>DAO: 阴类用 select-chain 选 shu-code-ui-render-gate 与 shu-code-electron-runtime
     FE->>DAO: 阳类交互/视觉细化带入口 dao-code-arch（目的: 界面渲染与交互体验）查库
-    FE->>FE: 跑协议生成对账 → 专属 Worktree 编码 → 前端五件套全绿
+    FE->>FE: 跑协议生成对账 → 固定工作区切片分支编码 → 前端五件套全绿
     FE->>FE: 真浏览器明暗双主题截屏肉眼核验 + 真实 Electron 握手验签
-    FE->>DAO: 调一步 dao finish 提交 commit、实图路径与门禁证据
+    FE->>DAO: 调一步 dao finish 提交不可变快照、实图路径与门禁证据
     DAO-->>FE: 确认言行对账无 MISMATCH 与水位正常
-    FE-->>Int: 交付本地 fix/* commit 与双主题实图供串联与测试
+    FE-->>Int: 交付不可变快照清单（<commit_sha>+sha256）与双主题实图供串联与测试
 ```
 
 ## 执行流程图
 
 ```mermaid
 flowchart TD
-    F0["切专属 Worktree 与本地 fix/*，核对签收原型、Schema 与白名单【阴】"] --> F1["涉协议变更先跑协议生成与 fe:proto:check 对账【阴】"]
+    F0["切固定工作区切片分支（feat/b<N>-<单号> 或 fix/<单号>），核对签收原型、Schema 与白名单【阴】"] --> F1["涉协议变更先跑协议生成与 fe:proto:check 对账【阴】"]
     F1 --> F2["编码实现：守 0 Emoji、纯 path SVG、严格 CSP、双主题、禁擅改既有主布局【阴+阳】"]
     F2 --> F3["插件与代理加固：目标 Node JSON 降级 + HMAC 握手 + 同源防 CSRF + path.relative【阴】"]
     F3 --> F4["跑 git diff 自查（0 越界、0 删弱旧测试）+ 前端五件套（typecheck/check/lint/test）【阴】"]
     F4 --> F5["真浏览器双主题截屏肉眼核验（0 空白/0 报错）+ 真实目标 Electron 握手实跑【阴】"]
     F5 --> FG{"门禁、实图与真实运行时是否 100% 绿灯？"}
     FG -->|"有问题"| F2
-    FG -->|"全绿"| F6["本地 commit，一步 dao finish 交三栏汇报转串联/测试【阴】"]
+    FG -->|"全绿"| F6["导出不可变快照清单，一步 dao finish 交三栏汇报转串联/测试【阴】"]
 ```
 
 ## 原则
@@ -55,16 +55,16 @@ flowchart TD
 1. **严格按签收原型写码，守主界面克制**：照用户签收的白底 `.html` 原型实现，未经明确要求严禁擅自改版既有主布局，控件保持最小必要集；生产 UI 0 Emoji、纯 `<path>` SVG、严格 CSP（0 内联 `style=`/`<script>`）、明暗双主题联动。
 2. **协议生成驱动，零假控件与保留原入口**：改协议先跑生成与对账（`fe:proto:check`），已实现按钮 100% 逐字段核对后端真 Schema，string 主键绝不隐式转数字，安全锁与业务态正交解耦；**已确认但后端暂未实现的原 UI 入口严禁擅删或模拟成功，须保留并在原流程内如实说明未实现**（对齐 `dao-code-truth`、`dao-code-arch`）。
 3. **插件双模自包含 + 真实目标运行时实跑**：兼顾目标 Electron 内置 Node 版本的原子 JSON 降级、相对 `API_BASE`、`stdin` 初始化与 HMAC 验签；本地代理严守同源防 CSRF、`path.relative` 防穿越与子进程树 2 秒回收。
-4. **实图肉眼看完才算完工 + 守行数红线 + 禁削弱既有测试**：单测绿只是起点，UI 改动必用真浏览器截屏亲眼核对（0 Console Error、0 空白字段），插件必用真实目标 Electron 跑通握手；严守现代 Web/Electron 单文件 `≤ 800` 行（纯 `.css` `≤ 1200` 行、单函数 60/150 行）、命令式原生桌面壳单文件 `≤ 2000` 行（单函数 80/200 行），存量走棘轮只降不涨，严禁为凑行数硬劈碎文件（详见 `qi-code-build-gates`）；严禁私自删改/弱化既有单测与 lint 规则。
+4. **实图肉眼看完才算完工 + 守行数红线 + 不可变快照交接**：单测绿只是起点，UI 改动必用真浏览器截屏亲眼核对（0 Console Error、0 空白字段），插件必用真实目标 Electron 跑通握手；现代 Web/Electron 与原生桌面壳单文件/单函数行数红线与存量棘轮统一守 `qi-code-build-gates`（禁硬劈碎文件）；按 `shu-code-worktree-merge` 在固定工作区用 `feat/b<N>-<单号>` 或 `fix/<单号>` 导出不可变快照交测，返修抢占用单槽命名 `git stash push -u -m "wip/<branch>/<task>"`（禁裸 `wip:` 提交）；严禁私自删改/弱化既有单测与 lint 规则。
 
 ## 执行清单
 
-1. 在专属 Worktree 切本地 `fix/*`，核对派活白名单、签收原型与协议 Schema
+1. 在固定工作区基于 `origin/trunk` 切 `feat/b<N>-<单号>` 或 `fix/<单号>`，核对派活白名单、签收原型与协议 Schema
 2. 涉协议改动先跑协议生成与对账检查，确保字段 100% 同步
 3. 完成桌面壳/Web UI/插件实现，守零 Emoji、严格 CSP、同源防 CSRF、目标 Node 降级与未实现原入口保留说明
-4. 核查 `git diff`（0 越界、0 删弱旧测试、Web/Electron `≤ 800` 行或原生桌面壳 `≤ 2000` 行且禁硬劈碎文件，详 `qi-code-build-gates`），跑齐前端全套门禁全部 `exit 0`
+4. 核查 `git diff`（0 越界、0 删弱旧测试、守 `qi-code-build-gates` 行数红线且禁硬劈碎文件），跑齐前端全套门禁全部 `exit 0`
 5. 真浏览器双主题截屏肉眼核验；插件用真实 Electron 跑通握手与 HMAC 验签
-6. 本地 commit，用 `--name "前端壳·<名字>"` 一步 `dao finish` 并交三栏 `≤ 20` 行回报
+6. 按 `shu-code-worktree-merge` 过 `require-ancestor origin/trunk` 并导出不可变快照清单，用 `--name "前端壳·<名字>"` 一步 `dao finish` 交三栏 `≤ 20` 行回报
 
 ## AI 做不到的
 
@@ -77,14 +77,14 @@ flowchart TD
 | 阶段 | 任务目标 | 阴/阳 | 精确卡号或阳类入口锚点 | 验收线 |
 | --- | --- | --- | --- | --- |
 | **S4** | 协议 TS 生成与 RPC 字段接线 | 阴 | `shu-code-protocol-contract`、`qi-code-build-gates` | `fe:proto:check` 绿、已实现按钮 100% 接真接口（未实现原入口保留说明禁擅删） |
-| **S4** | Web / Svelte 界面与视觉交互研发 | 阳 | `shu-code-ui-render-gate`、`shu-code-ui-taste-devtools` + 入口 `dao-code-arch` | 0 Emoji、严格 CSP、反 AI 审美与 WCAG AA、双主题实图无空白、单文件 `≤ 800` 行 |
-| **S4** | 桌面壳主进程与安全锁状态管理 | 阴 | `shu-code-electron-runtime`、`shu-code-state-decouple` | 窗口材质不闪、安全锁恒优先于业务态、原生壳 `≤ 2000` 行（详 `qi-code-build-gates`） |
+| **S4** | Web / Svelte 界面与视觉交互研发 | 阳 | `shu-code-ui-render-gate`、`shu-code-ui-taste-devtools` + 入口 `dao-code-arch` | 0 Emoji、严格 CSP、反 AI 审美与 WCAG AA、双主题实图无空白、守 `qi-code-build-gates` 行数线 |
+| **S4** | 桌面壳主进程与安全锁状态管理 | 阴 | `shu-code-electron-runtime`、`shu-code-state-decouple` | 窗口材质不闪、安全锁恒优先于业务态、守 `qi-code-build-gates` 原生壳行数线 |
 | **S4** | 托管插件与代理安全加固 | 阴 | `shu-code-electron-runtime`、`shu-code-agent-sandbox` | 真实 Electron 握手通过、防 CSRF 与穿越 |
-| **S5** | 响应测试/质检打回返修 | 阴 | `fa-code-bug-diagnosis`、`shu-code-tc-tracker` | 原会话续修、附新实图与门禁绿证 |
+| **S5** | 响应测试/质检打回返修 | 阴 | `fa-code-bug-diagnosis`、`shu-code-tc-tracker` | 原会话命名 `stash` 续修、附新实图与门禁绿证 |
 
 ### 边界（绝不碰）
 
-- 绝不碰 `src/`、`include/`、受控底座、`mobile/` 目录与未批 `schema/` 源契约；绝不擅改既有主布局、禁擅删已确认未实现原入口、禁私自放宽 eslint/CSP/旧测试、禁直推主干。
+- 绝不碰 `src/`、`include/`、受控底座、`mobile/` 目录与未批 `schema/` 源契约；绝不擅改既有主布局、禁擅删已确认未实现原入口、禁私自放宽 eslint/CSP/旧测试、禁直推 `main`/公网分支。
 
 ## 做到什么算好
 
@@ -101,5 +101,4 @@ flowchart TD
 
 ## 来源与继承
 
-- 继承自 `shi-code-team-common`，引用 `shu-code-ui-render-gate`、`shu-code-ui-taste-devtools`、`shu-code-electron-runtime`、`shu-code-protocol-contract`、`qi-code-build-gates`。
-- 落位 `yong/code-flow/shi/public/workflow/roles/`。
+- 继承自 `shi-code-team-common`，引 `shu-code-ui-render-gate`、`shu-code-ui-taste-devtools`、`shu-code-electron-runtime`、`shu-code-protocol-contract`、`shu-code-worktree-merge`、`qi-code-build-gates`；v3–v7（DAO-068–105）。

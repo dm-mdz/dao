@@ -14,8 +14,8 @@ preconditions:
   - 已备齐本分期全量细粒度测试用例（分 CLI、注入冒烟、多真机三表）与正式签名安装包
   - 目标测试真机清单与网络出站抓包/监控核查工具已就绪
 lifecycle: 在用
-version: 3
-derived_from: 继承自 fa-code-verify；融合 clig.dev、agent-first-clis 6 项准入与多真机零公网实战；v3（DAO-078，承接 G1216-054054）补齐 Windows PowerShell→SSH 114KB 死锁与 NTFS 0x400/SMB 防卡死护栏
+version: 4
+derived_from: 继承自 fa-code-verify；融合 clig.dev、agent-first-clis 6 项准入与多真机零公网实战；v3（DAO-078，承接 G1216-054054）补齐 Windows PowerShell→SSH 114KB 死锁与 NTFS 0x400/SMB 防卡死护栏；v4（DAO-122）升级同层多物理机按设备分片并发与跨机互联集中快跑
 ---
 # shu-code-cli-multidevice-qa Agent-First CLI、多真机与 CUA 防肉鸡术
 
@@ -29,7 +29,7 @@ derived_from: 继承自 fa-code-verify；融合 clig.dev、agent-first-clis 6 �
    - **⑤ 写前安全探活**：提供只读/dry-run/幂等探测，变更前先只读探活且不越权自动写；
    - **⑥ 可选工具 `preflight + portable fallback`**：凡非必装增强工具先 `command -v <tool> && <tool> --version` 探活，缺失时无缝回退至标准可移植命令，绝不为了美化输出乱加依赖。
 2. **入口 2 严守两关界线：注入冒烟绝不冒充真机**：第一关（注入/组件冒烟 + 全平台打包防漏打）拦掉 90% 字段、空态与打包坑，报告必醒目标注「仅第一关，非真机终验」；第二关必须在真实物理设备上安装正式包跑真实交互、系统权限弹窗与 4 表细粒度用例。
-3. **三形态 × 六大 OS 按依存顺序逐台真机验收**：按「**① 计算节点电脑与无界面服务器（Windows / macOS / Linux）→ ② 手机端（Android / iOS / 鸿蒙 HarmonyOS，必测鸿蒙 ArkTS 原生桥接）→ ③ 平板端（宽屏分栏与横竖屏切换）**」推进，先稳算力底座再验控制端。
+3. **三形态 × 六大 OS 依存推进 + 同层按物理设备并发分片**：按「**① 计算节点电脑与无界面服务器（Windows / macOS / Linux）→ ② 手机端（Android / iOS / 鸿蒙 HarmonyOS，必测鸿蒙 ArkTS 原生桥接）→ ③ 平板端（宽屏分栏与横竖屏切换）**」先稳底座再验控制端；**同层多台物理真机按物理设备切分验收切片（1 机 1 路并发推进本机全用例），跨机双端互联场景单列集中快跑；单波按需临时独占，波次结束立即释放，严禁永久锁死一机一岗**（互斥正本见 `fa-code-wbs-concurrency`）。
 4. **远控与 CUA 组件执行「防肉鸡」零公网安全底线**：打包验收前硬性关闭全部遥测、崩溃上报、自动更新探针与第三方截图上传，并通过运行时网络出站断言确认 **0 条未授权公网连接**（系统化安全审计与供应链扫描联动 `shu-code-security-audit-playbook`）。
 5. **Windows 跨机 SSH 与文件系统防卡死护栏**：经 Windows PowerShell 调远程 `ssh` 严禁裸引号多层拼接或经 OpenSSH stdin 一次灌入超 `114KB` 载荷（易触发管道死锁，须改 base64 编码、`scp` 或落盘临时脚本执行）；在 Windows 执行目录递归扫描或清理时，必须显式跳过 NTFS `ReparsePoint`（属性 `0x400`）与 SMB 网络映射盘，防止符号链接环或离线网络盘导致进程无限挂起。
 
@@ -68,6 +68,9 @@ derived_from: 继承自 fa-code-verify；融合 clig.dev、agent-first-clis 6 �
 | 第二关 · 2 站 | 手机端（Android/iOS/鸿蒙） | 3 连杀冷启连回、**鸿蒙 ArkTS 原生桥接** | 实机截图 + 冷启耗时 + 桥接记录 |
 | 第二关 · 3 站 | 平板端（iPadOS/Android/鸿蒙） | 宽屏分栏控制平面、多面板同步、横竖屏无裁切 | 宽屏实机截图 + 旋转日志 |
 
+- **同层按物理设备并发分片正反例**：
+  - **正例**：同层 3 台物理真机（如 Win/macOS/Linux 或 3 部手机）按设备分 3 路切片各自并发跑完本机全用例，再集中快跑 1 轮跨机互联用例，波次结束立即释放设备池。
+  - **反例（禁）**：多台可用物理机硬排单路串行空等，或把某台真机永久绑定锁死给单一岗位导致其他验收波次阻塞。
 - **CUA 防肉鸡四步**：① 静态确认遥测/上报/外链探针默认强关；② 核对产物二进制与动态库防夹带；③ 受控网络抓包断言非授权公网 TCP/UDP/DNS `= 0`；④ 实测一键急停毫秒级撤权且 0 残余进程与监听端口（深度安全审计见 `shu-code-security-audit-playbook`）。
 
 ## 做到什么算好
@@ -87,4 +90,4 @@ derived_from: 继承自 fa-code-verify；融合 clig.dev、agent-first-clis 6 �
 ## 来源与继承
 
 - 挂 `fa-code-verify` 下，联动 `qi-code-testcases`、`qi-code-build-gates`、`shu-code-security-audit-playbook`。
-- v2（Wave C）：补齐 `addyosmani/agent-skills` `agent-first-clis.md` 6 项准入并收拢深度安全至 `shu-code-security-audit-playbook`；v3（DAO-078）：承接 `G1216-054054` 补齐 Windows PowerShell→SSH `114KB` 管道死锁与 NTFS `0x400`/SMB 防挂护栏。
+- v2（Wave C）：补齐 `addyosmani/agent-skills` `agent-first-clis.md` 6 项准入并收拢深度安全至 `shu-code-security-audit-playbook`；v3（DAO-078）：承接 `G1216-054054` 补齐 Windows PowerShell→SSH `114KB` 管道死锁与 NTFS `0x400`/SMB 防挂护栏；v4（DAO-122）：补同层按物理设备分片并发、跨机互联集中快跑与波完即释防永锁。

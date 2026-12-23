@@ -511,22 +511,22 @@ static void dao__tc_06_07_08_setup(dm_in const char *pcRoot)
       7300u);
   dao__test_write_file(pcRoot, "yong/demo/dao/public/dao-g-root.md", stTxt.pcData);
 
-  /* fa-1 (11 KB WARN) */
+  /* fa-1 (12 KB WARN > 11264, <= 13312) */
   dao__test_build_card_text(
       &stTxt,
       "id: fa-g-one\nlayer: \xe6\xb3\x95\ntitle: fa1\nparent: [dao-g-root]\nuse_when: u\n"
       "not_when: n\nproblem_types: [p]\npreconditions: [a,b]\nlifecycle: \xe5\x9c\xa8\xe7\x94\xa8\n"
       "version: 1",
-      10800u);
+      11800u);
   dao__test_write_file(pcRoot, "yong/demo/fa/public/fa-g-one.md", stTxt.pcData);
 
-  /* fa-2 (13 KB WARN split) */
+  /* fa-2 (14 KB WARN split > 13312) */
   dao__test_build_card_text(
       &stTxt,
       "id: fa-g-two\nlayer: \xe6\xb3\x95\ntitle: fa2\nparent: [dao-g-root]\nuse_when: u\n"
       "not_when: n\nproblem_types: [p]\npreconditions: [a,b]\nlifecycle: \xe5\x9c\xa8\xe7\x94\xa8\n"
       "version: 1",
-      12800u);
+      13800u);
   dao__test_write_file(pcRoot, "yong/demo/fa/public/fa-g-two.md", stTxt.pcData);
 
   /* shu (multi-parent WARN + 7.5KB -> total cascade via fa-1+dao = ~26KB) */
@@ -664,8 +664,8 @@ static void dao__tc_06_07_08_gates(void)
   }
   DAO_CHECK(DM_FALSE == bSawRootIssue, "TC06 7.5KB green zero warnings");
   DAO_CHECK(DM_FALSE == bSawOk31Err, "TC06 4-layer 31KB cascade allowed");
-  DAO_CHECK(DM_TRUE == bSawWarn10k, "TC06 11KB warn_bytes");
-  DAO_CHECK(DM_TRUE == bSawSplit12k, "TC06 13KB split_bytes");
+  DAO_CHECK(DM_TRUE == bSawWarn10k, "TC06 12KB warn_bytes (>11264)");
+  DAO_CHECK(DM_TRUE == bSawSplit12k, "TC06 14KB split_bytes (>13312)");
   DAO_CHECK(DM_TRUE == bSawMultiPar, "TC06 dual parent WARN");
   DAO_CHECK(DM_TRUE == bSawCascadeErr, "TC06 49KB qi cascade ERROR (>48KB)");
   DAO_CHECK(DM_TRUE == bSawPseudo, "TC07 pseudo-frontmatter WARN");

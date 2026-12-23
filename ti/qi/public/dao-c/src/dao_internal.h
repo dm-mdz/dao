@@ -100,6 +100,51 @@ void dao_diff_fidelity_scan(dm_in const char *pcRepo, dm_in const dao_couple_opt
                             dm_in bool_t bUsedStaged, dm_in const char *pcRawDiff,
                             dm_in size_t uRawDiffLen, dm_io dao_couple_report_st *pstRep);
 
+/* 清洗设备名为 [A-Za-z0-9_-]（<= 32B，超长 FNV-1a 截断；dao_records.c，供 LAN Hub 复用） */
+dao_err_code_et dao_records_sanitize_device_name(dm_in const char *pcRaw, dm_in size_t uRawLen,
+                                                 dm_out dao_sb_st *pstOut);
+
+/* ==========================================================================
+ * 纯 DM v3.5.4 HTTP/1.1 客户端（src/core/dao_http_client.c，DAO-107）
+ * ========================================================================== */
+
+typedef struct dao_http_hdr
+{
+  const char *pcName;
+  const char *pcValue;
+} dao_http_hdr_st;
+
+typedef struct dao_http_cli_req
+{
+  const char *pcHost;           /* IPv4 / IPv6 / 局域网主机名 */
+  uint16 u16Port;               /* 1..65535 */
+  const char *pcMethod;         /* "GET" / "POST" / "PATCH" */
+  const char *pcTarget;         /* 以 '/' 开头 */
+  const dao_http_hdr_st *pstHdrs;
+  size_t uHdrLen;               /* <= 16 */
+  const char *pcBody;
+  size_t uBodyLen;
+  uint32 u32TimeoutMs;          /* 默认 5000ms，上限 60000ms */
+} dao_http_cli_req_st;
+
+typedef struct dao_http_cli_resp
+{
+  bool_t bConnected;
+  bool_t bTimedOut;
+  bool_t bTooLarge;
+  bool_t bBadGateway;
+  int iStatus;
+  char acContentType[128];
+  dao_sb_st stBody;
+} dao_http_cli_resp_st;
+
+dao_err_code_et dao_http_parse_url(dm_in const char *pcUrl, dm_out char *pcHostOut,
+                                   dm_in size_t uHostCap, dm_out uint16 *pu16PortOut,
+                                   dm_out dao_error_st *pstErr);
+
+void dao_http_client_call(dm_in const dao_http_cli_req_st *pstReq,
+                          dm_out dao_http_cli_resp_st *pstResp);
+
 /* MCP stdio JSON-RPC 2.0 服务入口（src/shell/dao_mcp.c） */
 int dao_mcp_serve(dm_in const char *pcRoot, dm_in const char *pcFlow,
                   dm_in const dao_actor_st *pstActor, dm_in bool_t bDebugLog,
@@ -137,9 +182,28 @@ bool_t dao_serve_keys_auth(dm_in const dao_serve_keys_st *pstKeys, dm_in const c
 dao_err_code_et dao_serve_token_read_for(dm_in uint16 u16Port, dm_in dao_role_et eRole,
                                          dm_in const char *pcName, dm_out dao_sb_st *pstOutTok,
                                          dm_out dao_error_st *pstErr);
+typedef enum dao_auth_tier
+{
+  DAO_AUTH_NONE = 0,
+  DAO_AUTH_LOCAL = 1,
+  DAO_AUTH_HUB_FULL = 2,
+  DAO_AUTH_HUB_PROPOSE = 3
+} dao_auth_tier_et;
+
+typedef struct dao_host_policy
+{
+  bool_t bLanMode;
+  char acBindIp[64];
+  char aacAllowHosts[16][128];
+  size_t uAllowHostLen;
+} dao_host_policy_st;
+
 bool_t dao_serve_host_ok(dm_in const char *pcHost, dm_in uint16 u16Port);
+bool_t dao_serve_host_ok_ex(dm_in const char *pcHost, dm_in uint16 u16Port,
+                            dm_in const dao_host_policy_st *pstPolicy);
 bool_t dao_serve_allowed_origin(dm_in const char *pcOrigin);
 void dao_serve_percent_decode(dm_in const char *pcIn, dm_out dao_sb_st *pstOut);
+void dao_serve_percent_encode(dm_in const char *pcIn, dm_out dao_sb_st *pstOut);
 bool_t dao_serve_query_value(dm_in const char *pcQuery, dm_in const char *pcKey,
                              dm_out dao_sb_st *pstOut);
 dao_err_code_et dao_serve_build_page(dm_out dao_sb_st *pstOutHtml);
@@ -150,6 +214,10 @@ typedef struct dao_serve_opt
 {
   const char *pcRoot;
   const char *pcFlow;
+  const char *pcBind;           /* 可选: NULL/"" -> "127.0.0.1" */
+  const char *pcAllowHosts;     /* 可选: --allow-host CSV (或 env DAO_SERVE_ALLOW_HOSTS) */
+  const char *pcHubTokenFile;   /* 可选: --hub-token-file (优先于 env DAO_HUB_TOKEN) */
+  const char *pcHubProposeFile; /* 可选: --hub-propose-token-file (或 env DAO_HUB_PROPOSE_TOKEN) */
   uint16 u16Port;
   uint16 u16CodePort;
   uint16 u16VideoPort;
@@ -157,6 +225,45 @@ typedef struct dao_serve_opt
   bool_t bNoAutoSidecar;
   dao_sidecar_mgr_st *pstSidecarMgr;
 } dao_serve_opt_st;
+
+/* 可选 LAN Hub 配置解析（src/core/dao_hub_cfg.c，DAO-115） */
+typedef enum dao_hub_cfg_source
+{
+  DAO_HUB_SRC_NONE = 0,
+  DAO_HUB_SRC_ENV = 1,
+  DAO_HUB_SRC_FILE = 2
+} dao_hub_cfg_source_et;
+
+typedef struct dao_hub_cfg
+{
+  dao_hub_cfg_source_et eSource;
+  char acUrl[512];
+  char acTokenFile[1024];
+  char acConfigPath[1024];
+  uint32 u32TimeoutMs; /* 0 = 未设置，调用方回退默认 5000ms */
+} dao_hub_cfg_st;
+
+dao_err_code_et dao_hub_local_dir(dm_out dao_sb_st *pstOutDir);
+dao_err_code_et dao_hub_config_resolve(dm_in bool_t bNoHub, dm_out dao_hub_cfg_st *pstOut,
+                                       dm_out dao_error_st *pstErr);
+bool_t dao_hub_config_present(dm_in bool_t bNoHub);
+dao_err_code_et dao_hub_load_token_ex(dm_in const dao_hub_cfg_st *pstCfg, dm_out char *pcTokOut,
+                                      dm_in size_t uCap, dm_out dao_error_st *pstErr);
+
+/* CLI/MCP 远端 Hub 转发器（src/shell/dao_hub_client.c，DAO-107/115） */
+typedef struct dao_hub_fwd_req
+{
+  const char *pcRoot;
+  const char *pcTool;
+  const char *pcFlow;
+  const dao_actor_st *pstActor;
+  const char *pcArgsJson;
+} dao_hub_fwd_req_st;
+
+bool_t dao_hub_is_forward_tool(dm_in const char *pcTool);
+bool_t dao_hub_should_forward(dm_in const char *pcTool, dm_in bool_t bNoHub);
+dao_err_code_et dao_hub_forward_call(dm_in const dao_hub_fwd_req_st *pstReq,
+                                     dm_out dao_sb_st *pstOutJson, dm_out dao_error_st *pstErr);
 
 typedef enum dao_sidecar_kind
 {

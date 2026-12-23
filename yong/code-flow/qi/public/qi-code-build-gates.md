@@ -12,15 +12,15 @@ preconditions:
   - 当前目录为目标业务或底座仓库根目录，本机配置已指明工具路径
   - 测试运行目录与用户真实配置目录已物理隔离
 lifecycle: 在用
-version: 10
-derived_from: 跨栈门禁、内存护栏与复核；v4–v9（DAO-092/094）定5档行数、白名单、五防线与--report-bloat/死码反寄养闭环；v10（DAO-100）补verify祖先防旧包与工作区定额门禁
+version: 11
+derived_from: 跨栈门禁、内存护栏与复核正本；v10（DAO-100）；v11（DAO-105）对齐 trunk 祖先门禁与批次术语（保留 5 档行数与五防线唯一正本）
 ---
 # qi-code-build-gates 跨栈静态门禁、泄密扫描与交付一键复核工具集
 
 ## 原则
 
 1. **机器能查的绝不靠肉眼**：头文件卫生、5 类技术栈分级软告警（~85%）与单文件/单函数上限（高内聚单域凭审计白名单 `arch_line_whitelist.json` 放行总行但不豁免函数级红线，详做法二）、C11/TS/Dart 规范、协议一致性、Emoji/CSP、泄密与假数据扫描，全部门禁自动一票否决。
-2. **降轮次提速：批量脚本 1 轮、调试 1 个定向单测、收口唯一 1 次全量**：机械检索/打包/校验合成**单条批量脚本 1 轮出结果**（禁碎片多轮命令）；开发调试期按端精准跑（改前端跑前端五件套，改 C11 跑 `build.py check`）且**仅跑对应 1 个定向单测（如 `ctest` 单用例）**；波次收口、合入或封版前再跑**唯一 1 次全量回归**与独立 `verify_claims` 复核。
+2. **降轮次提速：批量脚本 1 轮、调试 1 个定向单测、收口唯一 1 次全量**：机械检索/打包/校验合成**单条批量脚本 1 轮出结果**（禁碎片多轮命令）；开发调试期按端精准跑（改前端跑前端五件套，改 C11 跑 `build.py check`）且**仅跑对应 1 个定向单测（如 `ctest` 单用例）**；批次收口、合入或封版前再跑**唯一 1 次全量回归**与独立 `verify_claims` 复核。
 3. **退出码为王，0 告警即红线**：`dart analyze --fatal-infos`、`eslint --max-warnings 0`、`gcc/clang -Wall -Wextra -Werror`、`scan_release.mjs`（`0 findings`）均以 0 错 0 告警为唯一判据，禁注释静音真缺陷。
 4. **门禁防钻空子与降熵闭环**：架构门禁必配五防线（做法四），并定期联跑 `--report-bloat`、零生产引用死文件/级联孤儿扫描与反寄养硬拦，杜绝指标绿而结构外溢、死码残留或寄养压行。
 
@@ -52,7 +52,7 @@ derived_from: 跨栈门禁、内存护栏与复核；v4–v9（DAO-092/094）定
 | 前端单测实图 | `pnpm run fe:test`、`node tool/verify/verify_html.mjs` | Vitest 单测；真实 Chrome 点击截图 + 0 JS 报错 | 全绿 + 0 Error |
 | Flutter 强检 | `cd mobile && dart analyze --fatal-infos && flutter test` | Dart 静态强检（含 info）与移动端单测 | `No issues found!` + 全绿 |
 | 泄密与假数据 | `node tool/scan_release.mjs` | 密钥、凭证、个人配置、生产目录 fixture 与路径泄漏 | `PASS: 0 findings` |
-| 独立 QA 复核 | `dao-code verify --cwd . --require-ancestor origin/<dev-branch> --max-worktrees <K> --cmd "<命令>" --out <产物> --report-out <json>` | 防旧包回滚与工作区超额/僵尸、验 commit/净区、重跑门禁、算 SHA-256 | `exit 0` / `RESULT: PASS` |
+| 独立 QA 复核 | `dao-code verify --cwd . --require-ancestor origin/trunk --max-worktrees <K> --cmd "<命令>" --out <产物> --report-out <json>` | 防旧包回滚与工作区超额/僵尸、验 commit/净区、重跑门禁、算 SHA-256 | `exit 0` / `RESULT: PASS` |
 | `dao` 开源门禁 | `dao --root "$DAO_ROOT" oss-check` / `oss-export <dest>` | 三档边界、零硬编码路径与密钥扫描（见 `qi-ti-oss-gate`） | `findings=0` |
 | 架构打包门禁 | `python3 tools/check_arch.py --all` / `--check-packaging <os>` | 分层依赖、表读写隔离、敏感帧、零业务缓存、双阶段 SHA-256 打包与白名单 diff | `exit 0` |
 | 降熵死码闭环 | `check_arch.py --report-bloat` + 零引用/级联扫描 | 膨胀报表、动态导入/barrel/路由零生产引用死文件与级联探测 + 反寄养硬拦（详做法四.5） | `exit 0`（0 死码/0 寄养） |

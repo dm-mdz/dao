@@ -15,14 +15,14 @@ preconditions:
   - 具备 OS 级只读隔离沙箱（无外网、空 allowlist env、只读目标/工具链、仅写独立 scratch/）与 `dao-code audit-check`
   - 已读取历次 `coverage-ledger.json` 与 `findings.json`（如有）并核实当前源码变化
 lifecycle: 在用
-version: 1
-derived_from: 继承自 fa-code-redteam；融合 cloudflare/security-audit-skill（覆盖台账/三态裁决/独立反驳验证器/沙箱父控提级/5大深水区攻击面）与 addyosmani security-checklist（STRIDE/破坏性路径/Install-Script Gate/OWASP 2025 & LLM），直连纯 C11 `dao-code audit-check`
+version: 2
+derived_from: 继承自 fa-code-redteam；直连纯 C11 dao-code audit-check；v2（DAO-105）齐口批次术语
 ---
 # shu-code-security-audit-playbook 安全审计覆盖台账、三态裁决与五大攻击面术
 
 ## 原则
 
-1. **先建确定性覆盖台账 + 预算先留 Critic/Verifier（绑定 `G-sec-coverage-ledger`）**：按 `surface::boundary::subsystem::attack_class`（可选 `lifecycle`）建立确定性 `coverage-ledger.json`（状态机严守 `planned / not_applicable / out_of_scope / deferred / in_progress / blocked / covered / candidate`，重派只追加 `attempts` 归档，跨次保留 `prior_status`）。预算扣除铁律：**先扣侦察 + 每波后 Post-Wave Critic + 独立 Final-Clean Critic + Verifier 预留（约余额 30%），Hunter 绝不侵占验证与盲区审计额度**；无足够预算立即停跑标 `incomplete`，绝不把口头“已审 auth”或静默截断当完整覆盖。
+1. **先建确定性覆盖台账 + 预算先留 Critic/Verifier（绑定 `G-sec-coverage-ledger`）**：按 `surface::boundary::subsystem::attack_class`（可选 `lifecycle`）建立确定性 `coverage-ledger.json`（状态机严守 `planned / not_applicable / out_of_scope / deferred / in_progress / blocked / covered / candidate`，重派只追加 `attempts` 归档，跨次保留 `prior_status`）。预算扣除铁律：**先扣侦察 + 每批后 Post-Wave Critic + 独立 Final-Clean Critic + Verifier 预留（约余额 30%），Hunter 绝不侵占验证与盲区审计额度**；无足够预算立即停跑标 `incomplete`，绝不把口头“已审 auth”或静默截断当完整覆盖。
 2. **三态严格互斥裁决 + 独立反驳验证器（绑定 `G-sec-verdict-schema`）**：每条发现按稳定 `fingerprint` 归入三态之一并由**未参与狩猎的独立 Verifier 专司反驳**：
    - **`confirmed`**：源码链完整 + 沙箱最小本地实证 + `overall_severity <= impact.score`；
    - **`needs_validation`**：决定性事实在仓外（如部署策略/缺失沙箱能力），**严禁标任何 `severity` 字段**，必填 `blockers` 与可执行非破坏性 `validation_plan.{local,deployment}`；
@@ -34,7 +34,7 @@ derived_from: 继承自 fa-code-redteam；融合 cloudflare/security-audit-skill
 ## 执行清单
 
 1. 明确档位（`quick`/`standard`/`deep`）、作用域与预算预留（先锁 Critic 与 Verifier 额度），读历次账本并初始化 `coverage-ledger.json`
-2. 按信任边界做 STRIDE + Abuse Cases，对照下方五大深水区攻击面分配独立 Hunter 单元，每波后跑 Post-Wave Critic 与收官 Final-Clean Critic
+2. 按信任边界做 STRIDE + Abuse Cases，对照下方五大深水区攻击面分配独立 Hunter 单元，每批后跑 Post-Wave Critic 与收官 Final-Clean Critic
 3. 将全部候选按稳定 `fingerprint` 交独立反驳 Verifier 在 OS 沙箱最小实证，严格按 `confirmed` / `needs_validation`（禁标严重度）/ `rejected`（留指纹与反证）归类；实质升级交第三验证器
 4. 运行 `dao-code audit-check --ledger <ledger.json> --findings <findings.json> --json` 校验 0 违规（通过 `G-sec-coverage-ledger` 与 `G-sec-verdict-schema`）
 5. 核验依赖 **Install-Script Gate**（单锁文件、先禁脚本审源码）与 OWASP Top 10:2025 / LLM Top 10（模型输出视不可信、权限强制在代码而非 Prompt）

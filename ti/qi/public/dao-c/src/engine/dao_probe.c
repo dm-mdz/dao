@@ -12,6 +12,7 @@
 
 #include <dm/fs_util.h>
 #include <dm/mem.h>
+#include <dm/sha256.h>
 
 #include <ctype.h>  /* isspace */
 #include <stdio.h>  /* snprintf */
@@ -2294,19 +2295,42 @@ static void dao__build_state_capsule(dm_in const dao_call_ctx_st *pstC,
 {
   static const char s_acTruncMark[] =
       "\n...[TRUNCATED: \xe8\xaf\xb7\xe8\xaf\xbb\xe5\xae\x8c\xe6\x95\xb4 STATE.md]";
+  static const char s_acHdr[] = "--- STATE.md ---\n";
+  /* DAO-110/111/120: redlines=TOP1:合trunk前必过真机实数实图验收+测试禁伪造桩(兼容桩必审标报人)+QA一票否决;
+   *                  TOP2:双向防裸回—提审/遇阻/补发/关单及异步派活/打回/催办必显式唤醒(纯ACK带[no-wake]防乒乓)禁裸回IDLE\n */
+  static const char s_acTopRedlines[] =
+      "redlines=TOP1:\xe5\x90\x88" "trunk\xe5\x89\x8d\xe5\xbf\x85\xe8\xbf\x87\xe7\x9c\x9f\xe6"
+      "\x9c\xba\xe5\xae\x9e\xe6\x95\xb0\xe5\xae\x9e\xe5\x9b\xbe\xe9\xaa\x8c\xe6\x94\xb6+"
+      "\xe6\xb5\x8b\xe8\xaf\x95\xe7\xa6\x81\xe4\xbc\xaa\xe9\x80\xa0\xe6\xa1\xa9(\xe5\x85"
+      "\xbc\xe5\xae\xb9\xe6\xa1\xa9\xe5\xbf\x85\xe5\xae\xa1\xe6\xa0\x87\xe6\x8a\xa5\xe4\xba"
+      "\xba)+QA\xe4\xb8\x80\xe7\xa5\xa8\xe5\x90\xa6\xe5\x86\xb3; TOP2:\xe5\x8f\x8c\xe5\x90"
+      "\x91\xe9\x98\xb2\xe8\xa3\xb8\xe5\x9b\x9e\xe2\x80\x94\xe6\x8f\x90\xe5\xae\xa1/\xe9"
+      "\x81\x87\xe9\x98\xbb/\xe8\xa1\xa5\xe5\x8f\x91/\xe5\x85\xb3\xe5\x8d\x95\xe5\x8f\x8a"
+      "\xe5\xbc\x82\xe6\xad\xa5\xe6\xb4\xbe\xe6\xb4\xbb/\xe6\x89\x93\xe5\x9b\x9e/\xe5\x82"
+      "\xac\xe5\x8a\x9e\xe5\xbf\x85\xe6\x98\xbe\xe5\xbc\x8f\xe5\x94\xa4\xe9\x86\x92(\xe7"
+      "\xba\xaf" "ACK\xe5\xb8\xa6[no-wake]\xe9\x98\xb2\xe4\xb9\x92\xe4\xb9\x93)\xe7\xa6\x81"
+      "\xe8\xa3\xb8\xe5\x9b\x9e" "IDLE\n";
   size_t uMarkLen = sizeof(s_acTruncMark) - 1u;
+  size_t uHdrLen = sizeof(s_acHdr) - 1u;
+  size_t uRedLen = sizeof(s_acTopRedlines) - 1u; /* 254 B */
   size_t uMaxBytes =
-      ((NULL != pstC) && (NULL != pstC->pstCfg) && (pstC->pstCfg->stCtxHealth.uStateCapsuleMaxBytes > 0u))
+      ((NULL != pstC) && (NULL != pstC->pstCfg) &&
+       (pstC->pstCfg->stCtxHealth.uStateCapsuleMaxBytes > 0u))
           ? pstC->pstCfg->stCtxHealth.uStateCapsuleMaxBytes
           : 2048u;
   const char *pcStateFile = dao_arg_opt_str(pstArgs, "state_file");
   dao_sb_st stAbs;
+  dao_sb_st stMeta;
   char *pcRaw = NULL;
   size_t uRawLen = 0u;
   dao_sv_st stChosen;
   dao_sv_st stGates;
   size_t uIdx = 0u;
   bool_t bTrunc = DM_FALSE;
+  bool_t bHasState = DM_FALSE;
+  bool_t bEmitMark = DM_FALSE;
+  size_t uStateNeed = 0u;
+  size_t uBodyCap = uMaxBytes;
 
   dao_sb_init(pstOut);
   if (NULL != pbTruncated)
@@ -2337,10 +2361,13 @@ static void dao__build_state_capsule(dm_in const dao_call_ctx_st *pstC,
       }
     }
   }
-  (void)dao_sb_append(pstOut, "[POST_COMPACT_CAPSULE]\n");
+
+  /* 1. 组装可变元数据到局部 stMeta */
+  dao_sb_init(&stMeta);
+  (void)dao_sb_append(&stMeta, "[POST_COMPACT_CAPSULE]\n");
   if ((NULL != pstTask) && (NULL != pstTask->pcId))
   {
-    (void)dao_sb_appendf(pstOut, "task=%s post=%s goal=%s\n", pstTask->pcId,
+    (void)dao_sb_appendf(&stMeta, "task=%s post=%s goal=%s\n", pstTask->pcId,
                          (NULL != pstTask->pcPost) ? pstTask->pcPost : "",
                          (NULL != pstTask->pcGoal) ? pstTask->pcGoal : "");
     dao_sv_init(&stChosen);
@@ -2348,16 +2375,16 @@ static void dao__build_state_capsule(dm_in const dao_call_ctx_st *pstC,
     (void)dao_state_task_chosen_cards(pstTask, &stChosen);
     if (stChosen.uLen > 0u)
     {
-      (void)dao_sb_append(pstOut, "cards=");
+      (void)dao_sb_append(&stMeta, "cards=");
       for (uIdx = 0u; uIdx < stChosen.uLen; uIdx++)
       {
         const dao_card_st *pstCard =
             (NULL != pstC) ? dao_lib_get(pstC->pstLib, stChosen.ppcItems[uIdx]) : NULL;
         if (uIdx > 0u)
         {
-          (void)dao_sb_append_ch(pstOut, ',');
+          (void)dao_sb_append_ch(&stMeta, ',');
         }
-        (void)dao_sb_append(pstOut, stChosen.ppcItems[uIdx]);
+        (void)dao_sb_append(&stMeta, stChosen.ppcItems[uIdx]);
         if (NULL != pstCard)
         {
           size_t uG = 0u;
@@ -2370,69 +2397,115 @@ static void dao__build_state_capsule(dm_in const dao_call_ctx_st *pstC,
           }
         }
       }
-      (void)dao_sb_append_ch(pstOut, '\n');
+      (void)dao_sb_append_ch(&stMeta, '\n');
     }
     if (stGates.uLen > 0u)
     {
-      (void)dao_sb_append(pstOut, "gates=");
+      (void)dao_sb_append(&stMeta, "gates=");
       for (uIdx = 0u; uIdx < stGates.uLen; uIdx++)
       {
         if (uIdx > 0u)
         {
-          (void)dao_sb_append_ch(pstOut, ',');
+          (void)dao_sb_append_ch(&stMeta, ',');
         }
-        (void)dao_sb_append(pstOut, stGates.ppcItems[uIdx]);
+        (void)dao_sb_append(&stMeta, stGates.ppcItems[uIdx]);
       }
-      (void)dao_sb_append_ch(pstOut, '\n');
+      (void)dao_sb_append_ch(&stMeta, '\n');
     }
     dao_sv_free(&stChosen);
     dao_sv_free(&stGates);
   }
+
+  /* 2. 预读 STATE.md（若存在）并立即释放 stAbs，计算三段总需字节与截断态 */
   if ((stAbs.uLen > 0u) && (DM_TRUE == dao_plat_path_is_file(stAbs.pcData)) &&
       (DM_OK == dm_fs_read_file(stAbs.pcData, (size_t)256u * 1024u, &pcRaw, &uRawLen)) &&
       (NULL != pcRaw) && (uRawLen > 0u))
   {
-    static const char s_acHdr[] = "--- STATE.md ---\n";
-    size_t uHdrLen = sizeof(s_acHdr) - 1u;
-    if ((pstOut->uLen + uHdrLen + uRawLen) > uMaxBytes)
+    bHasState = DM_TRUE;
+    uStateNeed = uHdrLen + uRawLen;
+  }
+  dao_sb_free(&stAbs);
+
+  /* 溢出防护加法判断：三段总长 > uMaxBytes 即进入截断态；仅当 uMaxBytes >= 292 B 才启用 38 B 标记 */
+  if ((stMeta.uLen > uMaxBytes) || (uRedLen > (uMaxBytes - stMeta.uLen)) ||
+      (uStateNeed > (uMaxBytes - stMeta.uLen - uRedLen)))
+  {
+    bTrunc = DM_TRUE;
+    if (uMaxBytes >= (uRedLen + uMarkLen))
     {
-      size_t uBudget = (uMaxBytes > uMarkLen) ? (uMaxBytes - uMarkLen) : 0u;
-      bTrunc = DM_TRUE;
-      if (uBudget > (pstOut->uLen + uHdrLen))
-      {
-        size_t uCopy = uBudget - pstOut->uLen - uHdrLen;
-        if (uCopy > uRawLen)
-        {
-          uCopy = uRawLen;
-        }
-        (void)dao_sb_append_n(pstOut, s_acHdr, uHdrLen);
-        (void)dao_sb_append_n(pstOut, pcRaw, uCopy);
-      }
+      bEmitMark = DM_TRUE;
+      uBodyCap = uMaxBytes - uMarkLen;
     }
     else
     {
-      (void)dao_sb_append_n(pstOut, s_acHdr, uHdrLen);
-      (void)dao_sb_append_n(pstOut, pcRaw, uRawLen);
+      /* Band 2 (254..291 B) & Band 3 (<254 B): 红线绝对优先于可选 38 B 标记；截断态由 *pbTruncated 独立上报 */
+      bEmitMark = DM_FALSE;
+      uBodyCap = uMaxBytes;
     }
-    dm_free(pcRaw);
   }
-  dao_sb_free(&stAbs);
-  if (pstOut->uLen > uMaxBytes)
+
+  /* 3. 按 uBodyCap 与 uRedLen (254 B) 分流组装，保证 Band 1/2 100% 完整保留红线，Band 3 确定性 UTF-8 安全 */
+  if (uBodyCap >= uRedLen)
   {
-    bTrunc = DM_TRUE;
-  }
-  if (DM_TRUE == bTrunc)
-  {
-    size_t uBodyCap = (uMaxBytes > uMarkLen) ? (uMaxBytes - uMarkLen) : 0u;
-    dao__cap_utf8_bytes(pstOut, uBodyCap);
-    if (uMaxBytes >= uMarkLen)
+    size_t uMetaBudget = uBodyCap - uRedLen;
+    if (stMeta.uLen > uMetaBudget)
     {
-      (void)dao_sb_append_n(pstOut, s_acTruncMark, uMarkLen);
+      if (uMetaBudget > 1u)
+      {
+        dao__cap_utf8_bytes(&stMeta, uMetaBudget - 1u);
+        if ((stMeta.uLen > 0u) && ('\n' != stMeta.pcData[stMeta.uLen - 1u]))
+        {
+          (void)dao_sb_append_ch(&stMeta, '\n');
+        }
+      }
+      else
+      {
+        dao_sb_clear(&stMeta);
+      }
+    }
+    if (stMeta.uLen > 0u)
+    {
+      (void)dao_sb_append_n(pstOut, stMeta.pcData, stMeta.uLen);
+    }
+    (void)dao_sb_append_n(pstOut, s_acTopRedlines, uRedLen);
+
+    if ((DM_TRUE == bHasState) && (uBodyCap > (pstOut->uLen + uHdrLen)))
+    {
+      size_t uCopy = uBodyCap - pstOut->uLen - uHdrLen;
+      if (uCopy > uRawLen)
+      {
+        uCopy = uRawLen;
+      }
+      (void)dao_sb_append_n(pstOut, s_acHdr, uHdrLen);
+      (void)dao_sb_append_n(pstOut, pcRaw, uCopy);
+      /* 仅裁剪 STATE.md 尾部残缺 UTF-8 字节，绝不回退侵入 s_acTopRedlines */
+      dao__cap_utf8_bytes(pstOut, uBodyCap);
     }
   }
   else
   {
-    dao__cap_utf8_bytes(pstOut, uMaxBytes);
+    /* Band 3 (<254 B): 省略元数据/STATE/标记，输出 <= uBodyCap 的有效 UTF-8 红线前缀，*pbTruncated=DM_TRUE */
+    if (uBodyCap > 0u)
+    {
+      (void)dao_sb_append_n(pstOut, s_acTopRedlines, uBodyCap);
+      dao__cap_utf8_bytes(pstOut, uBodyCap);
+    }
+  }
+  dao_sb_free(&stMeta);
+  if (NULL != pcRaw)
+  {
+    dm_free(pcRaw);
+    pcRaw = NULL;
+  }
+
+  /* 4. 仅在 bEmitMark == DM_TRUE (uMaxBytes >= 292 B 且截断) 时追加 38 B 标记 */
+  if (pstOut->uLen > uBodyCap)
+  {
+    dao__cap_utf8_bytes(pstOut, uBodyCap);
+  }
+  if (DM_TRUE == bEmitMark)
+  {
+    (void)dao_sb_append_n(pstOut, s_acTruncMark, uMarkLen);
   }
   if (NULL != pbTruncated)
   {
@@ -2961,6 +3034,465 @@ static bool_t dao__collect_git_diff_files(dm_in const char *pcWorkCwd, dm_io dao
   return bProbed;
 }
 
+void dao_git_dirty_snap_init(dm_out dao_git_dirty_snap_st *pstSnap)
+{
+  if (NULL == pstSnap)
+  {
+    return;
+  }
+  pstSnap->bProbed = DM_FALSE;
+  dao_sb_init(&pstSnap->stTopLevel);
+  dao_sb_init(&pstSnap->stHead);
+  dao_sv_init(&pstSnap->stFiles);
+  dao_kv_init(&pstSnap->stHashes);
+  return;
+}
+
+void dao_git_dirty_snap_free(dm_io dao_git_dirty_snap_st *pstSnap)
+{
+  if (NULL == pstSnap)
+  {
+    return;
+  }
+  pstSnap->bProbed = DM_FALSE;
+  dao_sb_free(&pstSnap->stTopLevel);
+  dao_sb_free(&pstSnap->stHead);
+  dao_sv_free(&pstSnap->stFiles);
+  dao_kv_free(&pstSnap->stHashes);
+  return;
+}
+
+static bool_t dao__git_is_hex_oid(dm_in const char *pcStr, dm_in size_t uLen)
+{
+  size_t uIdx = 0u;
+
+  if ((NULL == pcStr) || ((40u != uLen) && (64u != uLen)))
+  {
+    return DM_FALSE;
+  }
+  for (uIdx = 0u; uIdx < uLen; uIdx++)
+  {
+    char cCh = pcStr[uIdx];
+    if (!(((cCh >= '0') && (cCh <= '9')) || ((cCh >= 'a') && (cCh <= 'f'))))
+    {
+      return DM_FALSE;
+    }
+  }
+  return DM_TRUE;
+}
+
+static bool_t dao__git_query_index_binding(dm_in const char *pcTopLevel, dm_in const char *pcRel,
+                                           dm_in char cX, dm_out char acOut[96])
+{
+  const char *apcLs[6];
+  dao_spawn_cfg_st stCfg;
+  dao_spawn_res_st stRes;
+  bool_t bOk = DM_FALSE;
+  int iRc = 0;
+
+  acOut[0] = '\0';
+  if ((NULL == pcTopLevel) || (NULL == pcRel) || ('\0' == pcRel[0]))
+  {
+    return DM_FALSE;
+  }
+  apcLs[0] = "git";
+  apcLs[1] = "ls-files";
+  apcLs[2] = "-s";
+  apcLs[3] = "--";
+  apcLs[4] = pcRel;
+  apcLs[5] = NULL;
+
+  memset(&stCfg, 0, sizeof(stCfg));
+  memset(&stRes, 0, sizeof(stRes));
+  stCfg.pcFile = "git";
+  stCfg.ppcArgv = apcLs;
+  stCfg.pcCwd = pcTopLevel;
+  stCfg.u32TimeoutMs = 3000u;
+  stCfg.uMaxOutBytes = 4096u;
+  iRc = dao_plat_spawn_sync(&stCfg, &stRes);
+  if ((0 == iRc) && (DM_FALSE == stRes.bTimedOut) && (DM_FALSE == stRes.bTruncated) &&
+      (0 == stRes.i64ExitCode))
+  {
+    if ('D' == cX)
+    {
+      if ((NULL == stRes.stStdout.pcData) || (0u == stRes.stStdout.uLen))
+      {
+        (void)snprintf(acOut, 96u, "DELETED");
+        bOk = DM_TRUE;
+      }
+    }
+    else if ((NULL != stRes.stStdout.pcData) && (stRes.stStdout.uLen > 0u))
+    {
+      const char *pcBuf = stRes.stStdout.pcData;
+      size_t uLen = stRes.stStdout.uLen;
+      if ((uLen > 0u) && ('\n' == pcBuf[uLen - 1u]))
+      {
+        uLen--;
+      }
+      if ((uLen > 0u) && ('\r' == pcBuf[uLen - 1u]))
+      {
+        uLen--;
+      }
+      if ((uLen > 0u) && (NULL == memchr(pcBuf, '\n', uLen)))
+      {
+        const char *pcSp1 = (const char *)memchr(pcBuf, ' ', uLen);
+        if ((NULL != pcSp1) && (6u == (size_t)(pcSp1 - pcBuf)) &&
+            ((0 == memcmp(pcBuf, "100644", 6u)) || (0 == memcmp(pcBuf, "100755", 6u))))
+        {
+          const char *pcOid = pcSp1 + 1u;
+          size_t uRem1 = uLen - (size_t)(pcOid - pcBuf);
+          const char *pcSp2 = (const char *)memchr(pcOid, ' ', uRem1);
+          if (NULL != pcSp2)
+          {
+            size_t uOidLen = (size_t)(pcSp2 - pcOid);
+            const char *pcStage = pcSp2 + 1u;
+            size_t uRem2 = uLen - (size_t)(pcStage - pcBuf);
+            if ((DM_TRUE == dao__git_is_hex_oid(pcOid, uOidLen)) && (uRem2 >= 2u) &&
+                ('0' == pcStage[0]) && ('\t' == pcStage[1]))
+            {
+              (void)snprintf(acOut, 96u, "%.6s:%.*s", pcBuf, (int)uOidLen, pcOid);
+              bOk = DM_TRUE;
+            }
+          }
+        }
+      }
+    }
+  }
+  dao_spawn_res_free(&stRes);
+  return bOk;
+}
+
+bool_t dao_probe_collect_git_dirty_hashes(dm_in const char *pcWorkCwd,
+                                          dm_out dao_git_dirty_snap_st *pstOut)
+{
+  const char *apcTop[] = {"git", "rev-parse", "--show-toplevel", NULL};
+  const char *apcHead[] = {"git", "rev-parse", "--verify", "-q", "HEAD", NULL};
+  const char *apcSymHead[] = {"git", "symbolic-ref", "-q", "HEAD", NULL};
+  const char *apcStatus[] = {"git", "-c", "core.quotepath=false", "status", "--porcelain", "-uall",
+                             NULL};
+  dao_spawn_cfg_st stCfg;
+  dao_spawn_res_st stRes;
+  dao_sb_st stFallbackCwd;
+  dao_sv_st stRealDiff;
+  const char *pcEffCwd = pcWorkCwd;
+  bool_t bRealDiffQueried = DM_FALSE;
+  bool_t bRealDiffOk = DM_FALSE;
+  bool_t bOk = DM_FALSE;
+  int iRc = 0;
+
+  if (NULL == pstOut)
+  {
+    return DM_FALSE;
+  }
+  dao_git_dirty_snap_free(pstOut);
+  dao_git_dirty_snap_init(pstOut);
+  dao_sb_init(&stFallbackCwd);
+  dao_sv_init(&stRealDiff);
+
+  if ((NULL == pcEffCwd) || ('\0' == pcEffCwd[0]))
+  {
+    if ((DAO_ERR_OK == dao_plat_path_getcwd(&stFallbackCwd)) && (stFallbackCwd.uLen > 0u))
+    {
+      pcEffCwd = stFallbackCwd.pcData;
+    }
+  }
+  if ((NULL == pcEffCwd) || ('\0' == pcEffCwd[0]) || (DM_FALSE == dao_plat_path_is_dir(pcEffCwd)))
+  {
+    dao_sv_free(&stRealDiff);
+    dao_sb_free(&stFallbackCwd);
+    return DM_FALSE;
+  }
+
+  /* Step 2: toplevel (realpath + norm_slashes) */
+  memset(&stCfg, 0, sizeof(stCfg));
+  memset(&stRes, 0, sizeof(stRes));
+  stCfg.pcFile = "git";
+  stCfg.ppcArgv = apcTop;
+  stCfg.pcCwd = pcEffCwd;
+  stCfg.u32TimeoutMs = 3000u;
+  stCfg.uMaxOutBytes = 4096u;
+  iRc = dao_plat_spawn_sync(&stCfg, &stRes);
+  if ((0 == iRc) && (DM_FALSE == stRes.bTimedOut) && (DM_FALSE == stRes.bTruncated) &&
+      (0 == stRes.i64ExitCode) && (NULL != stRes.stStdout.pcData))
+  {
+    size_t uTLen = stRes.stStdout.uLen;
+    while ((uTLen > 0u) && (('\n' == stRes.stStdout.pcData[uTLen - 1u]) ||
+                            ('\r' == stRes.stStdout.pcData[uTLen - 1u])))
+    {
+      uTLen--;
+    }
+    if (uTLen > 0u)
+    {
+      dao_sb_st stRawTop;
+      dao_sb_st stRealTop;
+      dao_sb_init(&stRawTop);
+      dao_sb_init(&stRealTop);
+      (void)dao_sb_append_n(&stRawTop, stRes.stStdout.pcData, uTLen);
+      if ((DAO_ERR_OK == dao_plat_path_realpath(stRawTop.pcData, &stRealTop)) &&
+          (stRealTop.uLen > 0u))
+      {
+        (void)dao_sb_append(&pstOut->stTopLevel, stRealTop.pcData);
+      }
+      else
+      {
+        (void)dao_sb_append(&pstOut->stTopLevel, stRawTop.pcData);
+      }
+      if (NULL != pstOut->stTopLevel.pcData)
+      {
+        dao_path_norm_slashes(pstOut->stTopLevel.pcData);
+        while ((pstOut->stTopLevel.uLen > 1u) &&
+               ('/' == pstOut->stTopLevel.pcData[pstOut->stTopLevel.uLen - 1u]) &&
+               !((3u == pstOut->stTopLevel.uLen) && (':' == pstOut->stTopLevel.pcData[1])))
+        {
+          pstOut->stTopLevel.pcData[--pstOut->stTopLevel.uLen] = '\0';
+        }
+      }
+      dao_sb_free(&stRealTop);
+      dao_sb_free(&stRawTop);
+    }
+  }
+  dao_spawn_res_free(&stRes);
+  if ((NULL == pstOut->stTopLevel.pcData) || (0u == pstOut->stTopLevel.uLen))
+  {
+    dao_sv_free(&stRealDiff);
+    dao_sb_free(&stFallbackCwd);
+    dao_git_dirty_snap_free(pstOut);
+    dao_git_dirty_snap_init(pstOut);
+    return DM_FALSE;
+  }
+
+  /* Step 3: HEAD or UNBORN */
+  memset(&stCfg, 0, sizeof(stCfg));
+  memset(&stRes, 0, sizeof(stRes));
+  stCfg.pcFile = "git";
+  stCfg.ppcArgv = apcHead;
+  stCfg.pcCwd = pstOut->stTopLevel.pcData;
+  stCfg.u32TimeoutMs = 3000u;
+  stCfg.uMaxOutBytes = 256u;
+  iRc = dao_plat_spawn_sync(&stCfg, &stRes);
+  if ((0 == iRc) && (DM_FALSE == stRes.bTimedOut) && (DM_FALSE == stRes.bTruncated) &&
+      (0 == stRes.i64ExitCode) && (NULL != stRes.stStdout.pcData))
+  {
+    size_t uHLen = stRes.stStdout.uLen;
+    while ((uHLen > 0u) && (('\n' == stRes.stStdout.pcData[uHLen - 1u]) ||
+                            ('\r' == stRes.stStdout.pcData[uHLen - 1u])))
+    {
+      uHLen--;
+    }
+    if (uHLen > 0u)
+    {
+      (void)dao_sb_append_n(&pstOut->stHead, stRes.stStdout.pcData, uHLen);
+    }
+  }
+  else if ((0 == iRc) && (DM_FALSE == stRes.bTimedOut) && (DM_FALSE == stRes.bTruncated) &&
+           (0 != stRes.i64ExitCode))
+  {
+    dao_spawn_res_st stSymRes;
+    memset(&stCfg, 0, sizeof(stCfg));
+    memset(&stSymRes, 0, sizeof(stSymRes));
+    stCfg.pcFile = "git";
+    stCfg.ppcArgv = apcSymHead;
+    stCfg.pcCwd = pstOut->stTopLevel.pcData;
+    stCfg.u32TimeoutMs = 3000u;
+    stCfg.uMaxOutBytes = 256u;
+    if ((0 == dao_plat_spawn_sync(&stCfg, &stSymRes)) && (DM_FALSE == stSymRes.bTimedOut) &&
+        (DM_FALSE == stSymRes.bTruncated) && (0 == stSymRes.i64ExitCode) &&
+        (stSymRes.stStdout.uLen > 0u))
+    {
+      (void)dao_sb_append(&pstOut->stHead, "UNBORN");
+    }
+    dao_spawn_res_free(&stSymRes);
+  }
+  dao_spawn_res_free(&stRes);
+  if ((NULL == pstOut->stHead.pcData) || (0u == pstOut->stHead.uLen))
+  {
+    dao_sv_free(&stRealDiff);
+    dao_sb_free(&stFallbackCwd);
+    dao_git_dirty_snap_free(pstOut);
+    dao_git_dirty_snap_init(pstOut);
+    return DM_FALSE;
+  }
+
+  /* Step 4 & 5: porcelain -uall + strict fail-closed hash collection */
+  memset(&stCfg, 0, sizeof(stCfg));
+  memset(&stRes, 0, sizeof(stRes));
+  stCfg.pcFile = "git";
+  stCfg.ppcArgv = apcStatus;
+  stCfg.pcCwd = pstOut->stTopLevel.pcData;
+  stCfg.u32TimeoutMs = 3000u;
+  stCfg.uMaxOutBytes = 256u * 1024u;
+  iRc = dao_plat_spawn_sync(&stCfg, &stRes);
+  if ((0 == iRc) && (DM_FALSE == stRes.bTimedOut) && (DM_FALSE == stRes.bTruncated) &&
+      (0 == stRes.i64ExitCode))
+  {
+    const char *pcCur = stRes.stStdout.pcData;
+    bOk = DM_TRUE;
+    if (NULL != pcCur)
+    {
+      while ('\0' != *pcCur)
+      {
+        const char *pcNl = strchr(pcCur, '\n');
+        size_t uLen = (NULL != pcNl) ? (size_t)(pcNl - pcCur) : strlen(pcCur);
+        if (uLen > 3u)
+        {
+          char cX = pcCur[0];
+          char cY = pcCur[1];
+          const char *pcPath = pcCur + 3u;
+          size_t uPLen = uLen - 3u;
+          const char *pcArrow = strstr(pcPath, " -> ");
+          if ((NULL != pcArrow) && ((size_t)(pcArrow - pcPath) < uPLen))
+          {
+            pcPath = pcArrow + 4u;
+            uPLen = (size_t)((pcCur + uLen) - pcPath);
+          }
+          while ((uPLen > 0u) && (('\r' == pcPath[uPLen - 1u]) || (' ' == pcPath[uPLen - 1u])))
+          {
+            uPLen--;
+          }
+          if ((uPLen >= 2u) && ('"' == pcPath[0]) && ('"' == pcPath[uPLen - 1u]))
+          {
+            pcPath++;
+            uPLen -= 2u;
+          }
+          if (uPLen > 0u)
+          {
+            dao_sb_st stRel;
+            dao_sb_init(&stRel);
+            (void)dao_sb_append_n(&stRel, pcPath, uPLen);
+            if (NULL != stRel.pcData)
+            {
+              dao_path_norm_slashes(stRel.pcData);
+            }
+            if ((NULL != stRel.pcData) &&
+                (DM_FALSE == dao__git_is_ignored_noise_path(stRel.pcData)))
+            {
+              bool_t bSkipCrlf = DM_FALSE;
+              if ((' ' == cX) && ('M' == cY))
+              {
+                if (DM_FALSE == bRealDiffQueried)
+                {
+                  bRealDiffQueried = DM_TRUE;
+                  bRealDiffOk = dao__git_collect_real_unstaged_diff(pstOut->stTopLevel.pcData,
+                                                                    &stRealDiff);
+                }
+                if ((DM_TRUE == bRealDiffOk) &&
+                    (DM_FALSE == dao_sv_contains(&stRealDiff, stRel.pcData)))
+                {
+                  bSkipCrlf = DM_TRUE;
+                }
+              }
+              if (DM_FALSE == bSkipCrlf)
+              {
+                bool_t bStaged = ((' ' != cX) && ('?' != cX)) ? DM_TRUE : DM_FALSE;
+                char acIdxPart[96];
+                char acWtPart[80];
+                char acVal[200];
+                dao_sb_st stAbs;
+
+                if (('U' == cX) || ('U' == cY) || (('A' == cX) && ('A' == cY)) ||
+                    (('D' == cX) && ('D' == cY)))
+                {
+                  dao_sb_free(&stRel);
+                  bOk = DM_FALSE;
+                  break;
+                }
+                if ((pstOut->stHashes.uLen >= DAO_GIT_DIRTY_HASH_MAX_FILES) ||
+                    (NULL != dao_kv_get(&pstOut->stHashes, stRel.pcData)))
+                {
+                  dao_sb_free(&stRel);
+                  bOk = DM_FALSE;
+                  break;
+                }
+                (void)dao_sv_push(&pstOut->stFiles, stRel.pcData);
+                acIdxPart[0] = '\0';
+                acWtPart[0] = '\0';
+                if (DM_TRUE == bStaged)
+                {
+                  if (DM_FALSE ==
+                      dao__git_query_index_binding(pstOut->stTopLevel.pcData, stRel.pcData, cX,
+                                                   acIdxPart))
+                  {
+                    dao_sb_free(&stRel);
+                    bOk = DM_FALSE;
+                    break;
+                  }
+                }
+                dao_sb_init(&stAbs);
+                (void)dao_plat_path_join(&stAbs, pstOut->stTopLevel.pcData, stRel.pcData);
+                if ((NULL == stAbs.pcData) || (0u == stAbs.uLen) ||
+                    (DM_TRUE == dao_plat_path_is_symlink(stAbs.pcData)) ||
+                    (DM_TRUE == dao_plat_path_is_dir(stAbs.pcData)))
+                {
+                  dao_sb_free(&stAbs);
+                  dao_sb_free(&stRel);
+                  bOk = DM_FALSE;
+                  break;
+                }
+                if (DM_FALSE == dao_plat_path_exists(stAbs.pcData))
+                {
+                  (void)snprintf(acWtPart, sizeof(acWtPart), "DELETED");
+                }
+                else
+                {
+                  uint64 u64Sz = 0u;
+                  uint8 auDigest[DM_SHA256_DIGEST_SIZE];
+                  char acHex65[DM_SHA256_HEX_SIZE];
+                  if ((DM_FALSE == dao_plat_path_is_file(stAbs.pcData)) ||
+                      (DM_FALSE == dao_plat_file_mtime_size(stAbs.pcData, NULL, &u64Sz)) ||
+                      (u64Sz > DAO_GIT_DIRTY_HASH_MAX_FILE_BYTES) ||
+                      (DM_OK != dm_sha256_file(stAbs.pcData, auDigest)) ||
+                      (DM_OK != dm_sha256_to_hex(auDigest, acHex65, sizeof(acHex65))))
+                  {
+                    dao_sb_free(&stAbs);
+                    dao_sb_free(&stRel);
+                    bOk = DM_FALSE;
+                    break;
+                  }
+                  (void)snprintf(acWtPart, sizeof(acWtPart), "%s", acHex65);
+                }
+                dao_sb_free(&stAbs);
+                if (DM_TRUE == bStaged)
+                {
+                  (void)snprintf(acVal, sizeof(acVal), "%c%c:%s:%s", cX, cY, acIdxPart, acWtPart);
+                }
+                else
+                {
+                  (void)snprintf(acVal, sizeof(acVal), "%c%c:%s", cX, cY, acWtPart);
+                }
+                if (DAO_ERR_OK != dao_kv_set(&pstOut->stHashes, stRel.pcData, acVal))
+                {
+                  dao_sb_free(&stRel);
+                  bOk = DM_FALSE;
+                  break;
+                }
+              }
+            }
+            dao_sb_free(&stRel);
+          }
+        }
+        if (NULL == pcNl)
+        {
+          break;
+        }
+        pcCur = pcNl + 1u;
+      }
+    }
+  }
+  dao_spawn_res_free(&stRes);
+  dao_sv_free(&stRealDiff);
+  dao_sb_free(&stFallbackCwd);
+
+  if (DM_FALSE == bOk)
+  {
+    dao_git_dirty_snap_free(pstOut);
+    dao_git_dirty_snap_init(pstOut);
+    return DM_FALSE;
+  }
+  dao_kv_sort_by_key(&pstOut->stHashes);
+  pstOut->bProbed = DM_TRUE;
+  return DM_TRUE;
+}
+
 static void dao__norm_slash_path(dm_in const char *pcIn, dm_io dao_sb_st *pstOut)
 {
   size_t uIdx = 0u;
@@ -3249,6 +3781,8 @@ void dao_probe_reconcile_finish(dm_io dao_call_ctx_st *pstC, dm_in const dao_tas
   dao_probe_locate_req_st stLocReq;
   bool_t bProbed = DM_FALSE;
   bool_t bGitProbed = DM_FALSE;
+  bool_t bFinishExplicitCwd = DM_FALSE;
+  dao_git_dirty_snap_st stEndGit;
   char acModel[64];
   const char *pcRole = NULL;
   const char *pcWorkCwd = dao_arg_opt_str(pstArgs, "work_cwd");
@@ -3259,8 +3793,11 @@ void dao_probe_reconcile_finish(dm_io dao_call_ctx_st *pstC, dm_in const dao_tas
   size_t uIdx = 0u;
   dao_error_st stIgn;
 
+  dao_git_dirty_snap_init(&stEndGit);
+  bFinishExplicitCwd = ((NULL != pcWorkCwd) && ('\0' != pcWorkCwd[0])) ? DM_TRUE : DM_FALSE;
   if ((NULL == pstC) || (NULL == pstTask) || (NULL == pstOutObj))
   {
+    dao_git_dirty_snap_free(&stEndGit);
     dao_json_free(pstOutVer);
     dao_json_free(pstSnap);
     return;
@@ -3437,7 +3974,23 @@ void dao_probe_reconcile_finish(dm_io dao_call_ctx_st *pstC, dm_in const dao_tas
   {
     dao_sb_st stGitTop;
     dao_sb_init(&stGitTop);
-    bGitProbed = dao__collect_git_diff_files(pcWorkCwd, &stGitFiles, &stGitTop);
+    if (DM_TRUE == dao_probe_collect_git_dirty_hashes(pcWorkCwd, &stEndGit))
+    {
+      size_t uFi = 0u;
+      bGitProbed = DM_TRUE;
+      if (NULL != stEndGit.stTopLevel.pcData)
+      {
+        (void)dao_sb_append(&stGitTop, stEndGit.stTopLevel.pcData);
+      }
+      for (uFi = 0u; uFi < stEndGit.stFiles.uLen; uFi++)
+      {
+        (void)dao_sv_push(&stGitFiles, stEndGit.stFiles.ppcItems[uFi]);
+      }
+    }
+    else
+    {
+      bGitProbed = dao__collect_git_diff_files(pcWorkCwd, &stGitFiles, &stGitTop);
+    }
     if ((NULL != pcWorkCwd) && ('\0' != pcWorkCwd[0]) && (DM_TRUE == bGitProbed) &&
         (stGitFiles.uLen > 0u) && (pstTask->stFinish.uOutputsLen > 0u) &&
         (DM_TRUE == dao__any_output_in_repo(pstTask, stGitTop.pcData)))
@@ -3542,10 +4095,29 @@ void dao_probe_reconcile_finish(dm_io dao_call_ctx_st *pstC, dm_in const dao_tas
   (void)dao_json_obj_set(pstSnap, "outputs_verified", pstOutVer);
   dao_jset_bool(pstSnap, "git_diff_probed", bGitProbed);
   dao_jset_sv(pstSnap, "git_diff_files", &stGitFiles);
+  dao_jset_bool(pstSnap, "git_dirty_hashes_probed", stEndGit.bProbed);
+  dao_jset_bool(pstSnap, "git_explicit_cwd", bFinishExplicitCwd);
+  if (DM_TRUE == stEndGit.bProbed)
+  {
+    dao_jset_str(pstSnap, "git_toplevel",
+                 (NULL != stEndGit.stTopLevel.pcData) ? stEndGit.stTopLevel.pcData : "");
+    dao_jset_str(pstSnap, "git_head",
+                 (NULL != stEndGit.stHead.pcData) ? stEndGit.stHead.pcData : "");
+    dao_jset_kv(pstSnap, "git_dirty_hashes", &stEndGit.stHashes);
+  }
   dao_jset_int(pstSnap, "compact_count", (int64)u32Comp);
   dao_jset_int(pstSnap, "current_context", (int64)u64Cur);
   dao_jset_int(pstSnap, "peak_context", (int64)u64Peak);
   dao_jset_str(pstSnap, "zone", dao_probe_zone_str(eZone));
+  dao_jset_str(pstSnap, "scale",
+               ((NULL != pstTask->pcScale) && ('\0' != pstTask->pcScale[0])) ? pstTask->pcScale
+                                                                             : "medium");
+  dao_jset_bool(pstSnap, "scale_downgrade", pstTask->bScaleDowngrade);
+  if (DM_TRUE == pstTask->bScaleDowngrade)
+  {
+    dao_jset_opt_str(pstSnap, "scale_downgrade_from", pstTask->pcScaleDowngradeFrom);
+    dao_jset_opt_str(pstSnap, "scale_override_ref", pstTask->pcScaleOverrideRef);
+  }
   dao_jset_str(pstSnap, "claim_vs_actual", (0u == stDisc.uLen) ? "MATCH" : "MISMATCH");
   dao_jset_sv(pstSnap, "discrepancies", &stDisc);
   if (NULL != pstGates)
@@ -3578,5 +4150,6 @@ void dao_probe_reconcile_finish(dm_io dao_call_ctx_st *pstC, dm_in const dao_tas
   dao_sv_free(&stWaivGates);
   dao_sv_free(&stGitFiles);
   dao_sv_free(&stDisc);
+  dao_git_dirty_snap_free(&stEndGit);
   return;
 }

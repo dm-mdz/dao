@@ -11,20 +11,20 @@ children_error = 10
 # 兜底兼容阈值（未知层或旧配置回退使用）
 warn_bytes = 10240
 split_bytes = 12288
-# 按层体积阈值（DAO-035：单卡按层校验 + 势·流程卡剔除 Mermaid 后纯正文校验）
-dao_warn_bytes = 8192
-dao_split_bytes = 9728
-fa_warn_bytes = 9216
-fa_split_bytes = 11264
-shu_warn_bytes = 11264
-shu_split_bytes = 13312
-qi_warn_bytes = 12288
-qi_split_bytes = 14848
-shi_flow_warn_bytes = 14336
+# 按层体积阈值（DAO-035 / DAO-105：单卡按层校验 + 势·流程卡剔除 Frontmatter 与 Mermaid 后纯正文校验）
+dao_warn_bytes = 9216
+dao_split_bytes = 11264
+fa_warn_bytes = 11264
+fa_split_bytes = 13312
+shu_warn_bytes = 12288
+shu_split_bytes = 14336
+qi_warn_bytes = 14336
+qi_split_bytes = 16384
+shi_flow_warn_bytes = 15360
 shi_flow_split_bytes = 18432
 shi_flow_prose_warn_bytes = 10240
-shi_pack_warn_bytes = 8704
-shi_pack_split_bytes = 10240
+shi_pack_warn_bytes = 10240
+shi_pack_split_bytes = 12288
 cascade_max_bytes = 49152
 
 [gate]

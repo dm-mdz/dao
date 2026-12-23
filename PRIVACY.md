@@ -6,7 +6,13 @@
 
 - `dao` collects **zero** telemetry, usage analytics, crash reports, or behavioral tracking data.
 - `dao` performs **no** automatic background network calls or phone-home checks.
+- Pure local mode (**zero network I/O**) holds by default when **both** `DAO_HUB_URL` is unset **and** no local `~/.dao-local/hub.json` (`$DAO_LOCAL_DIR/hub.json`) is configured.
 - The local web UI (`dao serve`) bundles its static assets (including the Inter font in `web/inter.css`) offline and makes no third-party CDN requests.
+
+## Optional Trusted-LAN Hub (User-Configured)
+
+- When you explicitly configure a trusted LAN Hub via `DAO_HUB_URL` or `~/.dao-local/hub.json` (`$DAO_LOCAL_DIR/hub.json`), CLI and MCP forward **only** the 3 proposal-loop tools (`report-gap`, `queue`, `resolve-gap`), and `dao doctor` probes hub connectivity (`GET /api/lock-status` and unpushed-gap diff check).
+- Forwarded calls transmit caller headers (`X-Dao-Caller-Role`, `X-Dao-Caller-Name`, `X-Dao-Caller-Platform`, `X-Dao-Caller-Device`) and the proposal payload solely to that user-configured LAN hub, which stores caller identity and `origin_device` in its own local ledger. Pass `--no-hub` to bypass hub forwarding per call.
 
 ## Local Storage Model
 

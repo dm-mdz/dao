@@ -757,6 +757,7 @@ typedef struct dao_call_req
   const dao_actor_st *pstActor; /* 调用者身份 */
   const char *pcTool;           /* 工具名 */
   const char *pcArgsJson;       /* JSON 参数文本 */
+  const char *pcOriginDevice;   /* 可选：LAN Hub 转发时的远端来源设备名（本地为 NULL） */
 } dao_call_req_st;
 
 /* 非卡跳过记录 */
@@ -1351,6 +1352,12 @@ typedef struct dao_task
   char *pcEscalationRef;           /* 熔断升级后合法放行凭证 S-*（DAO-097） */
   uint64 u64StartSeq;              /* 状态折叠期单调事件序号（DAO-097） */
   char *pcScale;                   /* 任务规模：small / medium / large（DAO-059） */
+  char *pcParentTask;              /* 父任务 ID（纵向体量继承锚点，DAO-119） */
+  char *pcExpectedScale;           /* 派单契约锁定体量：small/medium/large（DAO-119） */
+  char *pcScaleOverrideRef;        /* 总监/用户签发的合法降档凭证 S-*（DAO-119） */
+  bool_t bScaleDowngrade;          /* 是否发生经授权体量降档（DAO-119） */
+  char *pcScaleDowngradeFrom;      /* 降档前基准体量：medium/large（DAO-119） */
+  char *pcScaleDowngradeSource;    /* 降档来源：expected_scale/parent_task/rework_of/episode_history */
   char *pcLane;                    /* 执行车道：standard / light（DAO-080） */
   char *pcDesignReviewRef;         /* 设计过审依据 R-* 或审阅报告路径（DAO-080） */
   char *pcBriefDesign;             /* 小活简要设计说明（DAO-059） */
@@ -1363,8 +1370,14 @@ typedef struct dao_task
   dao_sv_st stSearchedLayers;      /* 本任务检索过的层列表 */
   dao_kvlist_st stSearchedQueries; /* 本任务各层最近搜索词 layer -> query */
   int64 i64LastActivity;           /* 最近一次动静时间戳 */
-  size_t uViewCount;               /* 查看记录次数 */
-  size_t uSearchCount;             /* 检索记录次数 */
+  size_t uViewCount;                   /* 查看记录次数 */
+  size_t uSearchCount;                 /* 检索记录次数 */
+  bool_t bStartGitProbeAttempted;      /* QC 开单时是否执行过起点 git 哈希探针（DAO-121） */
+  bool_t bStartGitProbed;              /* QC 开单时是否成功采集完整起点 git 脏文件哈希基线（DAO-121） */
+  bool_t bStartGitExplicitCwd;         /* QC 开单时是否显式传入 work_cwd（DAO-121） */
+  char *pcStartGitTop;                 /* 规范化起点 git toplevel 路径（防跨仓冒充，DAO-121） */
+  char *pcStartGitHead;                /* 起点 HEAD commit sha 或 "UNBORN"（防 commit 隐匿改动，DAO-121） */
+  dao_kvlist_st stStartGitDirtyHashes; /* path -> "<XY>[:<mode>:<idx_oid>]:<wt_sha256|DELETED>" */
 } dao_task_st;
 
 /* 外部评价记录 */
@@ -1435,6 +1448,8 @@ typedef struct dao_gap
   char *pcSourceChat;    /* 提案来源对话名/ID（可选） */
   char *pcEvidence;      /* 一手现场证据（可选） */
   char *pcBoundary;      /* 反一刀切边界：不适用场景（可选） */
+  char *pcUserQuotes;    /* 用户原始对话摘录（<=1500 UTF-8字符，脱敏；可选） */
+  char *pcOriginDevice;  /* 跨机 Hub 转发时的远端来源设备（可选） */
   char *pcResolved;      /* 解决方式 */
   int64 i64ResolvedAt;   /* 解决时间 */
   bool_t bHasResolvedAt; /* 是否有解决时间 */
@@ -1586,6 +1601,15 @@ typedef struct dao_trace_snapshot
   char acCoverage[48];       /* 覆盖率快照 "<done>/<total>"（DAO-054） */
   char acTier[16];           /* 验证层级快照 "L1" / "L2" / "L3" / "L3-script" / "L3-live"（DAO-054/058） */
   char acDoubles[16];        /* 替身声明快照 "none" / "loopback" / "mock" / "partial"（DAO-054） */
+  char acScale[16];          /* 任务体量快照：small/medium/large（DAO-119） */
+  bool_t bScaleDowngrade;    /* 是否发生体量降档（DAO-119） */
+  char acScaleDowngradeFrom[16];  /* 降档前基准体量（DAO-119） */
+  char acScaleOverrideRef[64];    /* 降档授权 S-* 编号（DAO-119） */
+  bool_t bGitDirtyHashesProbed;   /* 交账时是否成功采集完整 git 脏文件哈希基线（DAO-121） */
+  bool_t bGitExplicitCwd;         /* 交账时是否显式传入 work_cwd（DAO-121） */
+  char *pcGitTop;                 /* 交账时规范化 git toplevel 路径（DAO-121） */
+  char *pcGitHead;                /* 交账时 HEAD commit sha 或 "UNBORN"（DAO-121） */
+  dao_kvlist_st stGitDirtyHashes; /* 交账时 path -> "<XY>[:<mode>:<idx_oid>]:<wt_sha256|DELETED>" */
 } dao_trace_snapshot_st;
 
 /* 折叠后的完整派生状态 */
@@ -1664,6 +1688,12 @@ const dao_gap_st *dao_state_find_gap(dm_in const dao_state_st *pstState, dm_in c
 const dao_settled_st *dao_state_find_settled(dm_in const dao_state_st *pstState,
                                              dm_in const char *pcId);
 size_t dao_state_open_task_count(dm_in const dao_state_st *pstState);
+
+/* 只读扫描本地仓全部流未关闭 open_gaps 总数及前 N 条样本 ID（0 网络，DAO-115） */
+dao_err_code_et dao_state_scan_local_open_gaps(dm_in const char *pcRoot,
+                                               dm_out size_t *puTotal,
+                                               dm_io dao_sv_st *pstSampleIds,
+                                               dm_in size_t uMaxSamples);
 
 /* 释放 State 与缓存 */
 void dao_state_free(dm_io dao_state_st *pstState);
@@ -1942,10 +1972,22 @@ typedef struct dao_inject_res
 dao_err_code_et dao_inject_agents(dm_in const char *pcTargetPath, dm_in bool_t bCheckOnly,
                                   dm_out dao_inject_res_st *pstRes, dm_out dao_error_st *pstErr);
 
-/* 一键 6 项确定性体检（dao doctor，返回 JSON 字符串缓冲，由调用方 dao_sb_free） */
+/* 一键确定性体检（dao doctor，返回 JSON 字符串缓冲，由调用方 dao_sb_free） */
 dao_err_code_et dao_doctor_run(dm_in const char *pcRoot, dm_in const char *pcFlow,
                                dm_in const char *pcBinPath, dm_out dao_sb_st *pstOutJson,
                                dm_out bool_t *pbHealthy);
+
+/* dao doctor 扩展选项（DAO-107：支持服务端内部跳过 hub_connectivity 自探活防死锁） */
+typedef struct dao_doctor_opt
+{
+  const char *pcRoot;
+  const char *pcFlow;
+  const char *pcBinPath;
+  bool_t bSkipHubProbe;
+} dao_doctor_opt_st;
+
+dao_err_code_et dao_doctor_run_ex(dm_in const dao_doctor_opt_st *pstOpt,
+                                  dm_out dao_sb_st *pstOutJson, dm_out bool_t *pbHealthy);
 
 /* ==========================================================================
  * 关联防漏改检查引擎（dao_couple.c，DAO-049：LINT.IfChange + coupled.toml）

@@ -525,6 +525,12 @@ static void dao__apply_task_started(dm_io dao_state_st *pstSt, dm_in const dao_e
   pstT->pcReworkOf = dao_st_jdup_opt(pstD, "rework_of");
   pstT->pcEscalationRef = dao_st_jdup_opt(pstD, "escalation_ref");
   pstT->pcScale = dao_st_jdup_opt(pstD, "scale");
+  pstT->pcParentTask = dao_st_jdup_opt(pstD, "parent_task");
+  pstT->pcExpectedScale = dao_st_jdup_opt(pstD, "expected_scale");
+  pstT->pcScaleOverrideRef = dao_st_jdup_opt(pstD, "scale_override_ref");
+  pstT->bScaleDowngrade = dao_st_jbool(pstD, "scale_downgrade", DM_FALSE);
+  pstT->pcScaleDowngradeFrom = dao_st_jdup_opt(pstD, "scale_downgrade_from");
+  pstT->pcScaleDowngradeSource = dao_st_jdup_opt(pstD, "scale_downgrade_source");
   pstT->pcLane = dao_st_jdup_opt(pstD, "lane");
   pstT->pcDesignReviewRef = dao_st_jdup_opt(pstD, "design_review_ref");
   pstT->pcBriefDesign = dao_st_jdup_opt(pstD, "brief_design");
@@ -536,6 +542,14 @@ static void dao__apply_task_started(dm_io dao_state_st *pstSt, dm_in const dao_e
   {
     (void)snprintf(pstT->stUsage.acModel, sizeof(pstT->stUsage.acModel), "%s", pstT->pcModel);
   }
+  pstT->bStartGitProbeAttempted = dao_st_jbool(pstD, "git_start_probe_attempted", DM_FALSE);
+  pstT->bStartGitProbed = dao_st_jbool(pstD, "git_start_probed", DM_FALSE);
+  pstT->bStartGitExplicitCwd = dao_st_jbool(pstD, "git_start_explicit_cwd", DM_FALSE);
+  pstT->pcStartGitTop = dao_st_jdup_opt(pstD, "git_start_toplevel");
+  pstT->pcStartGitHead = dao_st_jdup_opt(pstD, "git_start_head");
+  dao_kv_init(&pstT->stStartGitDirtyHashes);
+  dao_st_kv_from_jobj(dao_json_obj_get(pstD, "git_start_dirty_hashes"),
+                      &pstT->stStartGitDirtyHashes);
   dao_sv_init(&pstT->stNotices);
   return;
 }
@@ -1184,6 +1198,8 @@ static void dao__apply_gap_events(dm_io dao_state_st *pstSt, dm_in const dao_eve
       dao_mem_free(pstG->pcSourceChat);
       dao_mem_free(pstG->pcEvidence);
       dao_mem_free(pstG->pcBoundary);
+      dao_mem_free(pstG->pcUserQuotes);
+      dao_mem_free(pstG->pcOriginDevice);
       dao_mem_free(pstG->pcResolved);
       memset(pstG, 0, sizeof(*pstG));
       pstG->pcId = dao_strdup_tag(pcId, DAO_MEM_TAG_STATE);
@@ -1205,6 +1221,8 @@ static void dao__apply_gap_events(dm_io dao_state_st *pstSt, dm_in const dao_eve
     pstG->pcSourceChat = dao_st_jdup_opt(pstD, "source_chat");
     pstG->pcEvidence = dao_st_jdup_opt(pstD, "evidence");
     pstG->pcBoundary = dao_st_jdup_opt(pstD, "boundary");
+    pstG->pcUserQuotes = dao_st_jdup_opt(pstD, "user_quotes");
+    pstG->pcOriginDevice = dao_st_jdup_opt(pstD, "origin_device");
     if ((0 == strcmp(pstG->pcKind, "\xe7\xbc\xba\xe5\x8d\xa1")) &&
         (DM_TRUE == dao_st_jbool(pstD, "hold", DM_FALSE)))
     {
@@ -1839,6 +1857,12 @@ static void dao__apply_trace_snapshot(dm_io dao_state_st *pstSt, dm_in const dao
       dao_st_sv_from_jarr(pstGitArr, &pstTr->stGitDiffFiles);
     }
     pstTr->bGitDiffProbed = dao_st_jbool(pstD, "git_diff_probed", DM_FALSE);
+    pstTr->bGitDirtyHashesProbed = dao_st_jbool(pstD, "git_dirty_hashes_probed", DM_FALSE);
+    pstTr->bGitExplicitCwd = dao_st_jbool(pstD, "git_explicit_cwd", DM_FALSE);
+    pstTr->pcGitTop = dao_st_jdup_opt(pstD, "git_toplevel");
+    pstTr->pcGitHead = dao_st_jdup_opt(pstD, "git_head");
+    dao_kv_init(&pstTr->stGitDirtyHashes);
+    dao_st_kv_from_jobj(dao_json_obj_get(pstD, "git_dirty_hashes"), &pstTr->stGitDirtyHashes);
   }
   if (DM_TRUE == dao_st_ju64(pstD, "compact_count", &u64V))
   {
@@ -1861,6 +1885,9 @@ static void dao__apply_trace_snapshot(dm_io dao_state_st *pstSt, dm_in const dao
     const char *pcCov = dao_st_jstr(pstD, "coverage");
     const char *pcTier = dao_st_jstr(pstD, "tier");
     const char *pcDoubles = dao_st_jstr(pstD, "doubles");
+    const char *pcScale = dao_st_jstr(pstD, "scale");
+    const char *pcDownFrom = dao_st_jstr(pstD, "scale_downgrade_from");
+    const char *pcOvRef = dao_st_jstr(pstD, "scale_override_ref");
     if ((NULL != pcCov) && ('\0' != pcCov[0]))
     {
       (void)snprintf(pstTr->acCoverage, sizeof(pstTr->acCoverage), "%s", pcCov);
@@ -1872,6 +1899,20 @@ static void dao__apply_trace_snapshot(dm_io dao_state_st *pstSt, dm_in const dao
     if ((NULL != pcDoubles) && ('\0' != pcDoubles[0]))
     {
       (void)snprintf(pstTr->acDoubles, sizeof(pstTr->acDoubles), "%s", pcDoubles);
+    }
+    if ((NULL != pcScale) && ('\0' != pcScale[0]))
+    {
+      (void)snprintf(pstTr->acScale, sizeof(pstTr->acScale), "%s", pcScale);
+    }
+    pstTr->bScaleDowngrade = dao_st_jbool(pstD, "scale_downgrade", DM_FALSE);
+    if ((NULL != pcDownFrom) && ('\0' != pcDownFrom[0]))
+    {
+      (void)snprintf(pstTr->acScaleDowngradeFrom, sizeof(pstTr->acScaleDowngradeFrom), "%s",
+                     pcDownFrom);
+    }
+    if ((NULL != pcOvRef) && ('\0' != pcOvRef[0]))
+    {
+      (void)snprintf(pstTr->acScaleOverrideRef, sizeof(pstTr->acScaleOverrideRef), "%s", pcOvRef);
     }
   }
   return;

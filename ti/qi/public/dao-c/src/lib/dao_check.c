@@ -557,7 +557,10 @@ size_t dao_check_prose_bytes_excl_mermaid(dm_in const dao_card_st *pstCard)
     pcCur = pcNl + 1u;
   }
 
-  return (pstCard->uFileBytes > uMermaidTotal) ? (pstCard->uFileBytes - uMermaidTotal) : 0u;
+  {
+    size_t uBodyBytes = (NULL != pstCard->pcBody) ? strlen(pstCard->pcBody) : 0u;
+    return (uBodyBytes > uMermaidTotal) ? (uBodyBytes - uMermaidTotal) : 0u;
+  }
 }
 
 /* 递归计算偏好包 parent 继承纯跳数（0=L0, 1=L1, 2=L2, >=3 违规 L3）；
@@ -1070,9 +1073,9 @@ static const char *dao__find_model_sku_in_line(dm_in const char *pcLine, dm_in s
   static const char *const s_apcModelSkus[] = {
       "claude-3",    "claude-4",     "claude-sonnet", "claude-opus", "claude-haiku",
       "sonnet-4",    "opus-4",       "haiku-4",       "gpt-3.5",     "gpt-4",
-      "gpt-5",       "o1-mini",      "o1-preview",    "o3-mini",     "gemini-1.5",
-      "gemini-2",    "gemini-3",     "deepseek-v3",   "deepseek-r1", "qwen2",
-      "qwen3",       "llama-3",      "llama-4"};
+      "gpt-5",       "gpt-6",        "o1-mini",       "o1-preview",  "o3-mini",
+      "gemini-1.5",  "gemini-2",     "gemini-3",      "gemini-4",    "deepseek-v3",
+      "deepseek-r1", "qwen2",        "qwen3",         "llama-3",     "llama-4"};
   size_t uT = 0u;
 
   for (uT = 0u; uT < (sizeof(s_apcModelSkus) / sizeof(s_apcModelSkus[0])); uT++)

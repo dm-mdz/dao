@@ -2031,6 +2031,298 @@ dao_err_code_et dao_eng_nocard(dm_io dao_call_ctx_st *pstC, dm_in const dao_json
   return DAO_ERR_OK;
 }
 
+#define DAO__GAP_USER_QUOTES_MAX_CHARS 1500u
+
+static bool_t dao__is_ascii_alnum(dm_in unsigned char u8Ch)
+{
+  return (((u8Ch >= (unsigned char)'A') && (u8Ch <= (unsigned char)'Z')) ||
+          ((u8Ch >= (unsigned char)'a') && (u8Ch <= (unsigned char)'z')) ||
+          ((u8Ch >= (unsigned char)'0') && (u8Ch <= (unsigned char)'9')))
+             ? DM_TRUE
+             : DM_FALSE;
+}
+
+static bool_t dao__is_ascii_word(dm_in unsigned char u8Ch)
+{
+  return ((DM_TRUE == dao__is_ascii_alnum(u8Ch)) || ((unsigned char)'_' == u8Ch)) ? DM_TRUE
+                                                                                  : DM_FALSE;
+}
+
+static bool_t dao__is_ascii_upper_alnum(dm_in unsigned char u8Ch)
+{
+  return (((u8Ch >= (unsigned char)'A') && (u8Ch <= (unsigned char)'Z')) ||
+          ((u8Ch >= (unsigned char)'0') && (u8Ch <= (unsigned char)'9')))
+             ? DM_TRUE
+             : DM_FALSE;
+}
+
+static bool_t dao__is_ascii_space(dm_in unsigned char u8Ch)
+{
+  return (((unsigned char)' ' == u8Ch) || ((unsigned char)'\t' == u8Ch) ||
+          ((unsigned char)'\r' == u8Ch) || ((unsigned char)'\n' == u8Ch) ||
+          ((unsigned char)'\v' == u8Ch) || ((unsigned char)'\f' == u8Ch))
+             ? DM_TRUE
+             : DM_FALSE;
+}
+
+static unsigned char dao__ascii_tolower(dm_in unsigned char u8Ch)
+{
+  if ((u8Ch >= (unsigned char)'A') && (u8Ch <= (unsigned char)'Z'))
+  {
+    return (unsigned char)(u8Ch + ((unsigned char)'a' - (unsigned char)'A'));
+  }
+  return u8Ch;
+}
+
+static bool_t dao__ci_prefix(dm_in const char *pcStr, dm_in const char *pcLit)
+{
+  size_t uI = 0u;
+
+  while ('\0' != pcLit[uI])
+  {
+    if (dao__ascii_tolower((unsigned char)pcStr[uI]) !=
+        dao__ascii_tolower((unsigned char)pcLit[uI]))
+    {
+      return DM_FALSE;
+    }
+    uI++;
+  }
+  return DM_TRUE;
+}
+
+static bool_t dao__ci_contains_redacted(dm_in const char *pcVal, dm_in size_t uValLen)
+{
+  static const char s_acTag[] = "redacted";
+  const size_t uTagLen = sizeof(s_acTag) - 1u;
+  size_t uI = 0u;
+
+  if ((NULL == pcVal) || (uValLen < uTagLen))
+  {
+    return DM_FALSE;
+  }
+  for (uI = 0u; (uI + uTagLen) <= uValLen; uI++)
+  {
+    size_t uJ = 0u;
+    bool_t bMatch = DM_TRUE;
+    for (uJ = 0u; uJ < uTagLen; uJ++)
+    {
+      if (dao__ascii_tolower((unsigned char)pcVal[uI + uJ]) != (unsigned char)s_acTag[uJ])
+      {
+        bMatch = DM_FALSE;
+        break;
+      }
+    }
+    if (DM_TRUE == bMatch)
+    {
+      return DM_TRUE;
+    }
+  }
+  return DM_FALSE;
+}
+
+static bool_t dao__text_has_unredacted_secret(dm_in const char *pcText)
+{
+  static const char *const s_apcSecretKeys[] = {"access_token", "password", "passwd", "api_key",
+                                                "apikey",       "secret",   "token"};
+  static const char *const s_apcHighEntropy[] = {"ghp" "_", "gho" "_", "glpat" "-"};
+  size_t uLen = 0u;
+  size_t uI = 0u;
+
+  if ((NULL == pcText) || ('\0' == pcText[0]))
+  {
+    return DM_FALSE;
+  }
+  uLen = strlen(pcText);
+  for (uI = 0u; uI < uLen; uI++)
+  {
+    const char *pcCur = pcText + uI;
+    bool_t bPreBound =
+        ((0u == uI) || (DM_FALSE == dao__is_ascii_word((unsigned char)pcText[uI - 1u]))) ? DM_TRUE
+                                                                                         : DM_FALSE;
+
+    /* 1a. PEM private key header */
+    if (((uLen - uI) >= 11u) && (0 == strncmp(pcCur, "-----" "BEGIN ", 11u)))
+    {
+      return DM_TRUE;
+    }
+
+    if (DM_TRUE == bPreBound)
+    {
+      /* 1b. sk- followed by >= 12 [A-Za-z0-9_-] */
+      if (((uLen - uI) >= 15u) && (0 == strncmp(pcCur, "sk" "-", 3u)))
+      {
+        size_t uCnt = 0u;
+        while ((uI + 3u + uCnt) < uLen)
+        {
+          unsigned char u8Ch = (unsigned char)pcCur[3u + uCnt];
+          if ((DM_TRUE == dao__is_ascii_word(u8Ch)) || ((unsigned char)'-' == u8Ch))
+          {
+            uCnt++;
+          }
+          else
+          {
+            break;
+          }
+        }
+        if ((uCnt >= 12u) && (DM_FALSE == dao__ci_contains_redacted(pcCur + 3u, uCnt)))
+        {
+          return DM_TRUE;
+        }
+      }
+
+      /* 1c. ghp_ / gho_ / glpat- followed by >= 8 [A-Za-z0-9_-] */
+      {
+        size_t uP = 0u;
+        for (uP = 0u; uP < (sizeof(s_apcHighEntropy) / sizeof(s_apcHighEntropy[0])); uP++)
+        {
+          size_t uPl = strlen(s_apcHighEntropy[uP]);
+          if (((uLen - uI) >= (uPl + 8u)) && (0 == strncmp(pcCur, s_apcHighEntropy[uP], uPl)))
+          {
+            size_t uCnt = 0u;
+            while ((uI + uPl + uCnt) < uLen)
+            {
+              unsigned char u8Ch = (unsigned char)pcCur[uPl + uCnt];
+              if ((DM_TRUE == dao__is_ascii_word(u8Ch)) || ((unsigned char)'-' == u8Ch))
+              {
+                uCnt++;
+              }
+              else
+              {
+                break;
+              }
+            }
+            if ((uCnt >= 8u) && (DM_FALSE == dao__ci_contains_redacted(pcCur + uPl, uCnt)))
+            {
+              return DM_TRUE;
+            }
+          }
+        }
+      }
+
+      /* 1d. AKIA followed by >= 12 [A-Z0-9] */
+      if (((uLen - uI) >= 16u) && (0 == strncmp(pcCur, "AK" "IA", 4u)))
+      {
+        size_t uCnt = 0u;
+        while (((uI + 4u + uCnt) < uLen) &&
+               (DM_TRUE == dao__is_ascii_upper_alnum((unsigned char)pcCur[4u + uCnt])))
+        {
+          uCnt++;
+        }
+        if ((uCnt >= 12u) && (DM_FALSE == dao__ci_contains_redacted(pcCur + 4u, uCnt)))
+        {
+          return DM_TRUE;
+        }
+      }
+
+      /* 2. Bearer <token> (>= 16 non-whitespace chars, excluding [REDACTED]/<REDACTED>) */
+      if (((uLen - uI) >= 7u) && (DM_TRUE == dao__ci_prefix(pcCur, "bearer")) &&
+          ((' ' == pcCur[6]) || ('\t' == pcCur[6])))
+      {
+        size_t uPos = uI + 6u;
+        size_t uValStart = 0u;
+        size_t uValLen = 0u;
+        while ((uPos < uLen) && ((' ' == pcText[uPos]) || ('\t' == pcText[uPos])))
+        {
+          uPos++;
+        }
+        uValStart = uPos;
+        while (uPos < uLen)
+        {
+          unsigned char u8Ch = (unsigned char)pcText[uPos];
+          if ((DM_TRUE == dao__is_ascii_space(u8Ch)) || ((unsigned char)'"' == u8Ch) ||
+              ((unsigned char)'\'' == u8Ch) || ((unsigned char)',' == u8Ch) ||
+              ((unsigned char)';' == u8Ch) || ((unsigned char)')' == u8Ch) ||
+              ((unsigned char)'}' == u8Ch) || ((unsigned char)'`' == u8Ch))
+          {
+            break;
+          }
+          uPos++;
+        }
+        uValLen = uPos - uValStart;
+        if ((uValLen >= 16u) &&
+            (DM_FALSE == dao__ci_contains_redacted(pcText + uValStart, uValLen)))
+        {
+          return DM_TRUE;
+        }
+      }
+
+      /* 3. Key=value / Key:value with strict pre/post boundary (P2-2) */
+      {
+        size_t uK = 0u;
+        for (uK = 0u; uK < (sizeof(s_apcSecretKeys) / sizeof(s_apcSecretKeys[0])); uK++)
+        {
+          size_t uKl = strlen(s_apcSecretKeys[uK]);
+          if (((uLen - uI) > uKl) && (DM_TRUE == dao__ci_prefix(pcCur, s_apcSecretKeys[uK])))
+          {
+            size_t uPos = uI + uKl;
+            if ((uI > 0u) && (('"' == pcText[uI - 1u]) || ('\'' == pcText[uI - 1u])) &&
+                (uPos < uLen) && (pcText[uPos] == pcText[uI - 1u]))
+            {
+              uPos++;
+            }
+            while ((uPos < uLen) && ((' ' == pcText[uPos]) || ('\t' == pcText[uPos])))
+            {
+              uPos++;
+            }
+            if ((uPos < uLen) && (('=' == pcText[uPos]) || (':' == pcText[uPos])))
+            {
+              char cQuote = '\0';
+              size_t uValStart = 0u;
+              size_t uValLen = 0u;
+              size_t uNonSpace = 0u;
+              uPos++;
+              while ((uPos < uLen) && ((' ' == pcText[uPos]) || ('\t' == pcText[uPos])))
+              {
+                uPos++;
+              }
+              if ((uPos < uLen) && (('"' == pcText[uPos]) || ('\'' == pcText[uPos])))
+              {
+                cQuote = pcText[uPos];
+                uPos++;
+              }
+              uValStart = uPos;
+              while (uPos < uLen)
+              {
+                unsigned char u8Ch = (unsigned char)pcText[uPos];
+                if ('\0' != cQuote)
+                {
+                  if ((cQuote == pcText[uPos]) || ('\r' == pcText[uPos]) || ('\n' == pcText[uPos]))
+                  {
+                    break;
+                  }
+                  if (DM_FALSE == dao__is_ascii_space(u8Ch))
+                  {
+                    uNonSpace++;
+                  }
+                }
+                else
+                {
+                  if ((DM_TRUE == dao__is_ascii_space(u8Ch)) || ((unsigned char)',' == u8Ch) ||
+                      ((unsigned char)';' == u8Ch) || ((unsigned char)')' == u8Ch) ||
+                      ((unsigned char)'}' == u8Ch) || ((unsigned char)'"' == u8Ch) ||
+                      ((unsigned char)'\'' == u8Ch) || ((unsigned char)'`' == u8Ch))
+                  {
+                    break;
+                  }
+                  uNonSpace++;
+                }
+                uPos++;
+              }
+              uValLen = uPos - uValStart;
+              if ((uNonSpace >= 8u) &&
+                  (DM_FALSE == dao__ci_contains_redacted(pcText + uValStart, uValLen)))
+              {
+                return DM_TRUE;
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+  return DM_FALSE;
+}
+
 dao_err_code_et dao_eng_report_gap(dm_io dao_call_ctx_st *pstC, dm_in const dao_json_st *pstArgs,
                                    dm_out dao_json_st **ppstOut, dm_out dao_error_st *pstErr)
 {
@@ -2039,6 +2331,7 @@ dao_err_code_et dao_eng_report_gap(dm_io dao_call_ctx_st *pstC, dm_in const dao_
   const char *pcSourceChat = dao_arg_opt_str(pstArgs, "source_chat");
   const char *pcEvidence = dao_arg_opt_str(pstArgs, "evidence");
   const char *pcBoundary = dao_arg_opt_str(pstArgs, "boundary");
+  const char *pcUserQuotes = dao_arg_opt_str(pstArgs, "user_quotes");
   const dao_task_st *pstT =
       (NULL != pcTaskId) ? dao_state_find_task(pstC->pstState, pcTaskId) : NULL;
   dao_sb_st stGapId;
@@ -2047,9 +2340,27 @@ dao_err_code_et dao_eng_report_gap(dm_io dao_call_ctx_st *pstC, dm_in const dao_
   dao_err_code_et eRc = DAO_ERR_OK;
   bool_t bHold = DM_FALSE;
 
-  if ((NULL != pcTaskId) && (NULL == pstT))
+  if ((NULL != pcTaskId) && (NULL == pstT) &&
+      ((NULL == pstC->pcOriginDevice) || ('\0' == pstC->pcOriginDevice[0])))
   {
     return dao_err_set(pstErr, DAO_ERR_NOT_FOUND, "task not found: %s", pcTaskId);
+  }
+  if ((NULL != pcUserQuotes) && ('\0' != pcUserQuotes[0]))
+  {
+    if (dao_utf8_char_count(pcUserQuotes) > DAO__GAP_USER_QUOTES_MAX_CHARS)
+    {
+      return dao_err_set(
+          pstErr, DAO_ERR_ARGS,
+          "user_quotes exceeds %u UTF-8 chars; persist full transcript to whiteboard .md and pass "
+          "excerpt + path",
+          (unsigned)DAO__GAP_USER_QUOTES_MAX_CHARS);
+    }
+    if (DM_TRUE == dao__text_has_unredacted_secret(pcUserQuotes))
+    {
+      return dao_err_set(
+          pstErr, DAO_ERR_ARGS,
+          "user_quotes contains unredacted secret/token; replace with [REDACTED] before reporting");
+    }
   }
   if (NULL == pcKind)
   {
@@ -2074,6 +2385,14 @@ dao_err_code_et dao_eng_report_gap(dm_io dao_call_ctx_st *pstC, dm_in const dao_
   if ((NULL != pcBoundary) && ('\0' != pcBoundary[0]))
   {
     dao_jset_str(pstEv, "boundary", pcBoundary);
+  }
+  if ((NULL != pcUserQuotes) && ('\0' != pcUserQuotes[0]))
+  {
+    dao_jset_str(pstEv, "user_quotes", pcUserQuotes);
+  }
+  if ((NULL != pstC->pcOriginDevice) && ('\0' != pstC->pcOriginDevice[0]))
+  {
+    dao_jset_str(pstEv, "origin_device", pstC->pcOriginDevice);
   }
 
   {
@@ -2203,6 +2522,20 @@ dao_err_code_et dao_eng_report_gap(dm_io dao_call_ctx_st *pstC, dm_in const dao_
     if ((NULL != pcBoundary) && ('\0' != pcBoundary[0]))
     {
       dao_jset_str(pstOut, "boundary", pcBoundary);
+    }
+    if ((NULL != pcUserQuotes) && ('\0' != pcUserQuotes[0]))
+    {
+      dao_jset_str(pstOut, "user_quotes", pcUserQuotes);
+    }
+    else if ((NULL != pcSourceChat) && ('\0' != pcSourceChat[0]))
+    {
+      dao_jset_str(pstOut, "warning",
+                   "source_chat is set without user_quotes; attach verbatim user quotes (<=1500 "
+                   "chars, [REDACTED]) or N/A for pure technical discovery");
+    }
+    if ((NULL != pstC->pcOriginDevice) && ('\0' != pstC->pcOriginDevice[0]))
+    {
+      dao_jset_str(pstOut, "origin_device", pstC->pcOriginDevice);
     }
   }
   dao_sb_free(&stGapId);
@@ -2914,10 +3247,52 @@ dao_err_code_et dao_eng_finish(dm_io dao_call_ctx_st *pstC, dm_in const dao_json
   {
     dao_jset_str(pstOut, "doubles", stGates.acDoubles);
   }
+  {
+    if (DM_TRUE == bMerged)
+    {
+      const dao_json_st *pstArgNa = dao_json_obj_get(pstArgs, "not_applicable");
+      if (NULL != pstArgNa)
+      {
+        dao_json_st *pstNaNorm = dao_gate_normalize_marks_obj(pstArgNa, pstC->pstLib);
+        if ((NULL != pstNaNorm) && (DAO_JSON_OBJ == pstNaNorm->eType) &&
+            (pstNaNorm->u.stObj.uLen > 0u))
+        {
+          (void)dao_json_obj_set(pstOut, "not_applicable", pstNaNorm);
+        }
+        else
+        {
+          dao_json_free(pstNaNorm);
+        }
+      }
+    }
+    else if ((DM_TRUE == pstT->bHasBackfill) && (pstT->stBackfill.uNotAppLen > 0u))
+    {
+      (void)dao_json_obj_set(pstOut, "not_applicable",
+                             dao_session_marks_to_json(pstT->stBackfill.pstNotApp,
+                                                       pstT->stBackfill.uNotAppLen));
+    }
+  }
   pstFollowUps = dao__finish_follow_ups(pstC, pstT, pstArgs, &stGates, pstOut);
   dao_kv_free(&stGates.stEvidence);
   dao_kv_free(&stGates.stWaive);
   (void)dao_json_obj_set(pstOut, "follow_ups", pstFollowUps);
+  {
+    /* DAO-110/111/120: TOP1:合trunk前必过真机实数实图验收+测试禁伪造桩(兼容桩必审标报人)+QA一票否决 |
+     *                  TOP2:双向防裸回—提审/遇阻/补发/关单及异步派活/打回/催办必显式唤醒(纯ACK带[no-wake]防乒乓)禁裸回IDLE */
+    static const char s_acRedlineFooter[] =
+        "TOP1:\xe5\x90\x88" "trunk\xe5\x89\x8d\xe5\xbf\x85\xe8\xbf\x87\xe7\x9c\x9f\xe6\x9c\xba"
+        "\xe5\xae\x9e\xe6\x95\xb0\xe5\xae\x9e\xe5\x9b\xbe\xe9\xaa\x8c\xe6\x94\xb6+\xe6\xb5"
+        "\x8b\xe8\xaf\x95\xe7\xa6\x81\xe4\xbc\xaa\xe9\x80\xa0\xe6\xa1\xa9(\xe5\x85\xbc\xe5"
+        "\xae\xb9\xe6\xa1\xa9\xe5\xbf\x85\xe5\xae\xa1\xe6\xa0\x87\xe6\x8a\xa5\xe4\xba\xba)+QA"
+        "\xe4\xb8\x80\xe7\xa5\xa8\xe5\x90\xa6\xe5\x86\xb3 | TOP2:\xe5\x8f\x8c\xe5\x90\x91\xe9"
+        "\x98\xb2\xe8\xa3\xb8\xe5\x9b\x9e\xe2\x80\x94\xe6\x8f\x90\xe5\xae\xa1/\xe9\x81\x87"
+        "\xe9\x98\xbb/\xe8\xa1\xa5\xe5\x8f\x91/\xe5\x85\xb3\xe5\x8d\x95\xe5\x8f\x8a\xe5\xbc"
+        "\x82\xe6\xad\xa5\xe6\xb4\xbe\xe6\xb4\xbb/\xe6\x89\x93\xe5\x9b\x9e/\xe5\x82\xac\xe5"
+        "\x8a\x9e\xe5\xbf\x85\xe6\x98\xbe\xe5\xbc\x8f\xe5\x94\xa4\xe9\x86\x92(\xe7\xba\xaf"
+        "ACK\xe5\xb8\xa6[no-wake]\xe9\x98\xb2\xe4\xb9\x92\xe4\xb9\x93)\xe7\xa6\x81\xe8\xa3"
+        "\xb8\xe5\x9b\x9e" "IDLE";
+    dao_jset_str(pstOut, "redline_footer", s_acRedlineFooter);
+  }
   *ppstOut = pstOut;
   return DAO_ERR_OK;
 }

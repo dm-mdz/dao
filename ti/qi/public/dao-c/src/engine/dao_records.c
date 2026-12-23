@@ -10,6 +10,7 @@
 #include "dao_internal.h"
 
 #include <dm.h>
+#include <dm/adapter.h>
 #include <dm/flock.h>
 #include <dm/fs_util.h>
 #include <dm/mem.h>
@@ -24,7 +25,31 @@
 struct dao_lock_s
 {
   dm_flock_t *pstFlock;
+  bool_t bInProcLocked;
 };
+
+static dm_once_t g_stRecOnce = DM_ONCE_INIT;
+static dm_mutex_t g_stInProcLockMutex;
+static dm_mutex_t g_stSeqMutex;
+static uint64 g_u64GlobalEventSeq = 0u;
+
+static void dao__records_globals_init(void)
+{
+  (void)dm_mutex_init(&g_stInProcLockMutex);
+  (void)dm_mutex_init(&g_stSeqMutex);
+  return;
+}
+
+static uint64 dao__records_next_seq(void)
+{
+  uint64 u64Seq = 0u;
+
+  dm_once(&g_stRecOnce, dao__records_globals_init);
+  dm_mutex_lock(&g_stSeqMutex);
+  u64Seq = g_u64GlobalEventSeq++;
+  dm_mutex_unlock(&g_stSeqMutex);
+  return u64Seq;
+}
 
 /* ==========================================================================
  * 角色与身份辅助
@@ -269,7 +294,7 @@ static uint32 dao__fnv1a_32(dm_in const char *pcData, dm_in size_t uLen)
   return u32H;
 }
 
-static dao_err_code_et dao__sanitize_device_name(dm_in const char *pcRaw, dm_in size_t uRawLen,
+dao_err_code_et dao_records_sanitize_device_name(dm_in const char *pcRaw, dm_in size_t uRawLen,
                                                  dm_out dao_sb_st *pstOut)
 {
   dao_sb_st stClean;
@@ -356,7 +381,7 @@ dao_err_code_et dao_records_device_name(dm_out dao_sb_st *pstOut)
       dm_free(pcEtc);
     }
   }
-  eRc = dao__sanitize_device_name(stRaw.pcData, stRaw.uLen, pstOut);
+  eRc = dao_records_sanitize_device_name(stRaw.pcData, stRaw.uLen, pstOut);
   dao_sb_free(&stRaw);
   return eRc;
 }
@@ -375,7 +400,7 @@ dao_err_code_et dao_records_store_init(dm_in const char *pcDir, dm_in const char
   dao_sb_init(&stDev);
   if ((NULL != pcDevice) && ('\0' != pcDevice[0]))
   {
-    (void)dao__sanitize_device_name(pcDevice, strlen(pcDevice), &stDev);
+    (void)dao_records_sanitize_device_name(pcDevice, strlen(pcDevice), &stDev);
   }
   else
   {
@@ -419,12 +444,16 @@ dao_err_code_et dao_records_lock_acquire(dm_in const char *pcRoot, dm_in const c
   uint32 u32Secs = (0u == u32WaitSecs) ? 30u : u32WaitSecs;
   char acInfo[96];
   int iRc = 0;
+  dao_err_code_et eRc = DAO_ERR_OK;
 
   if ((NULL == pcRoot) || ('\0' == pcRoot[0]) || (NULL == ppstLock))
   {
     return dao_err_set(pstErr, DAO_ERR_ARGS, "invalid lock parameters");
   }
   *ppstLock = NULL;
+  dm_once(&g_stRecOnce, dao__records_globals_init);
+  dm_mutex_lock(&g_stInProcLockMutex);
+
   dao_sb_init(&stDir);
   dao_sb_init(&stPath);
   if ((NULL != pcFlow) && ('\0' != pcFlow[0]))
@@ -437,54 +466,68 @@ dao_err_code_et dao_records_lock_acquire(dm_in const char *pcRoot, dm_in const c
   }
   if (DM_OK != dm_fs_mkdir_p(stDir.pcData, 0755))
   {
-    dao_sb_free(&stDir);
-    dao_sb_free(&stPath);
-    return dao_err_set(pstErr, DAO_ERR_IO, "failed to create lock directory");
+    eRc = dao_err_set(pstErr, DAO_ERR_IO, "failed to create lock directory");
+    goto fail_unlock;
   }
   (void)dao_plat_path_join(&stPath, stDir.pcData, "lock");
   iRc = dm_flock_open(stPath.pcData, &pstFlock);
   if (DM_OK != iRc)
   {
-    dao_sb_free(&stDir);
-    dao_sb_free(&stPath);
-    return dao_err_set(pstErr, DAO_ERR_IO, "failed to open lock file");
+    eRc = dao_err_set(pstErr, DAO_ERR_IO, "failed to open lock file");
+    goto fail_unlock;
   }
   iRc = dm_flock_lock(pstFlock, DM_FLOCK_EXCLUSIVE, u32Secs * 1000u);
   if (DM_OK != iRc)
   {
-    dm_flock_close(pstFlock);
-    dao_sb_free(&stDir);
-    dao_sb_free(&stPath);
-    return dao_err_set(pstErr, (DM_TIMEOUT == iRc) ? DAO_ERR_CONFLICT : DAO_ERR_IO,
-                       "failed to acquire lock within %u s", (unsigned)u32Secs);
+    eRc = dao_err_set(pstErr, (DM_TIMEOUT == iRc) ? DAO_ERR_CONFLICT : DAO_ERR_IO,
+                      "failed to acquire lock within %u s", (unsigned)u32Secs);
+    goto fail_unlock;
   }
   (void)snprintf(acInfo, sizeof(acInfo), "pid %d time %" PRId64 "\n", (int)dm_os_getpid(),
                  dao_plat_now_ms() / 1000);
   (void)dm_flock_write_info(pstFlock, acInfo);
   pstWrap = (dao_lock_t *)dao_mem_calloc(1u, sizeof(dao_lock_t), DAO_MEM_TAG_STATE);
-  dao_sb_free(&stDir);
-  dao_sb_free(&stPath);
   if (NULL == pstWrap)
   {
-    dm_flock_close(pstFlock);
-    return dao_err_set(pstErr, DAO_ERR_IO, "out of memory allocating lock handle");
+    eRc = dao_err_set(pstErr, DAO_ERR_IO, "out of memory allocating lock handle");
+    goto fail_unlock;
   }
+  dao_sb_free(&stDir);
+  dao_sb_free(&stPath);
   pstWrap->pstFlock = pstFlock;
+  pstWrap->bInProcLocked = DM_TRUE;
   *ppstLock = pstWrap;
   return DAO_ERR_OK;
+
+fail_unlock:
+  if (NULL != pstFlock)
+  {
+    dm_flock_close(pstFlock);
+  }
+  dao_sb_free(&stDir);
+  dao_sb_free(&stPath);
+  dm_mutex_unlock(&g_stInProcLockMutex);
+  return eRc;
 }
 
 void dao_records_lock_release(dm_io dao_lock_t *pstLock)
 {
+  bool_t bUnlock = DM_FALSE;
+
   if (NULL == pstLock)
   {
     return;
   }
+  bUnlock = pstLock->bInProcLocked;
   if (NULL != pstLock->pstFlock)
   {
     dm_flock_close(pstLock->pstFlock);
   }
   dao_mem_free(pstLock);
+  if (DM_TRUE == bUnlock)
+  {
+    dm_mutex_unlock(&g_stInProcLockMutex);
+  }
   return;
 }
 
@@ -665,7 +708,7 @@ dao_err_code_et dao_records_append(dm_io dao_record_store_st *pstStore,
   {
     i64Ts = dao_plat_now_ms();
   }
-  u64Seq = pstStore->u64Counter++;
+  u64Seq = dao__records_next_seq();
 
   dao_sb_init(&stId);
   dao_sb_init(&stLine);

@@ -4,7 +4,7 @@ layer: 法
 mode: 固定
 title: 六维独立冷盲审校与两轮闭环法（只挑毛病不背书、先结构后文风、白话报告）
 parent: [dao-novel-01]
-uses: [shu-ti-blind-review, fa-ti-judge]
+uses: [shu-ti-blind-review, fa-ti-judge, shu-novel-continuity-ledger, shu-novel-prose-craft]
 roles: [质检]
 gates: [G-novel-blind-qc-pass]
 use_when: 重大大纲重构、核心设定跨卷联动修改或单章/分卷正文初稿完成后，需要独立验收把关时
@@ -15,8 +15,8 @@ preconditions:
   - 已启动与制作方零上下文隔离的纯只读质检会话（严禁喂入制作方口头辩解）
   - 圣经正本、双时间线、红线清单与前文锚点均可只读访问
 lifecycle: 在用
-version: 1
-derived_from: 继承自 dao-novel-01，复用 shu-ti-blind-review；吸收 oh-story 审查铁律/白话报告、Chinese-WebNovel-Skill 六维一致性与出版四阶审稿
+version: 2
+derived_from: 继承自 dao-novel-01，复用 shu-ti-blind-review；吸收 oh-story 审查铁律/白话报告、Chinese-WebNovel-Skill 六维一致性与出版四阶审稿；v2（DAO-122，G1223-144853）uses 补齐参考卡并明示 2 卡 select-chain 与只读 dao view 用法
 ---
 # fa-novel-blind-qc 六维独立冷盲审校与两轮闭环法
 
@@ -48,6 +48,7 @@ derived_from: 继承自 dao-novel-01，复用 shu-ti-blind-review；吸收 oh-st
 
 ## 做法
 
+- **2 卡 `select-chain` 与只读 `dao view` 用法**：本卡无下挂 `术`/`器` 子卡，质检开单仅以 2 卡链 `select-chain cards='["dao-novel-01","fa-novel-blind-qc"]'` 选卡（引擎自动跳过 `术`/`器` 进 `待回填`）；`uses:` 所列参考卡（`shu-ti-blind-review`、`shu-novel-continuity-ledger`、`shu-novel-prose-craft`）按需调只读 `dao view` 查阅，勿塞入 `select-chain`。
 - **物理与时间算术硬核算**：对人物年龄差、年份换算、行路耗时、器物尺寸重量、昼夜天气亲自手算比对正本，绝不轻信“看着差不多”。
 - **跨卷重构专题核查**：当本次审查针对核心设定重构（如改关键器物或人物立场）时，必须反向全仓抽检所有提及旧设定的历史文件，确保无“改了正文忘改序章/后卷”的幽灵残留。
 
@@ -68,5 +69,5 @@ derived_from: 继承自 dao-novel-01，复用 shu-ti-blind-review；吸收 oh-st
 
 ## 来源与继承
 
-- 挂在 `dao-novel-01` 下，调用体层 `shu-ti-blind-review`、`fa-ti-judge`。
+- 挂在 `dao-novel-01` 下，调用体层 `shu-ti-blind-review`、`fa-ti-judge` 及参考卡 `shu-novel-continuity-ledger`、`shu-novel-prose-craft`（v2，`DAO-122`）。
 - 交叉校验自 `zenstory-ai/oh-story-claudecode`（`story-review` 审查铁律与白话报告）、`Tomsawyerhu/Chinese-WebNovel-Skill`（六维一致性核查）、专业出版四阶编辑与长篇样章两轮盲审复盘。

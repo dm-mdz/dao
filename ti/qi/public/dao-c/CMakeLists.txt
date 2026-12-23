@@ -112,6 +112,8 @@ set(DAO_CORE_SOURCES
   src/core/dao_toml.c
   src/core/dao_config.c
   src/core/dao_vars.c
+  src/core/dao_http_client.c
+  src/core/dao_hub_cfg.c
   src/lib/dao_card.c
   src/lib/dao_lib.c
   src/lib/dao_scan.c
@@ -183,6 +185,7 @@ add_custom_target(dao_web_embed_gen DEPENDS "${_dao_web_embed_c}")
 add_executable(dao
   src/shell/main.c
   src/shell/dao_mcp.c
+  src/shell/dao_hub_client.c
   src/shell/dao_serve_auth.c
   src/shell/dao_serve_proxy.c
   src/shell/dao_serve.c
@@ -200,6 +203,15 @@ dao_apply_strict_flags(dao)
 if(DAO_BUILD_TESTS)
   enable_testing()
   get_filename_component(_dao_repo_root "${CMAKE_CURRENT_SOURCE_DIR}/../../../.." ABSOLUTE)
+  set(_dao_ctest_local_dir "${CMAKE_CURRENT_BINARY_DIR}/.ctest_dao_local")
+  file(MAKE_DIRECTORY "${_dao_ctest_local_dir}")
+  function(dao_isolate_test_hub_env tgt)
+    set_property(TEST ${tgt} APPEND PROPERTY ENVIRONMENT
+      "DAO_HUB_URL="
+      "DAO_HUB_TOKEN="
+      "DAO_HUB_TOKEN_FILE="
+      "DAO_LOCAL_DIR=${_dao_ctest_local_dir}")
+  endfunction()
 
   add_executable(test_dao_core test/test_dao_core.c)
   target_include_directories(test_dao_core PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
@@ -208,6 +220,7 @@ if(DAO_BUILD_TESTS)
   add_test(NAME test_dao_core COMMAND test_dao_core)
   set_tests_properties(test_dao_core PROPERTIES
     ENVIRONMENT "DAO_TEST_BIN_PATH=$<TARGET_FILE:dao>")
+  dao_isolate_test_hub_env(test_dao_core)
 
   add_executable(test_dao_state test/test_dao_state.c)
   target_include_directories(test_dao_state PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
@@ -216,12 +229,14 @@ if(DAO_BUILD_TESTS)
   add_test(NAME test_dao_state COMMAND test_dao_state)
   set_tests_properties(test_dao_state PROPERTIES
     ENVIRONMENT "DAO_TEST_REPO_ROOT=${_dao_repo_root}")
+  dao_isolate_test_hub_env(test_dao_state)
 
   add_executable(test_dao_engine test/test_dao_engine.c)
   target_include_directories(test_dao_engine PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
   target_link_libraries(test_dao_engine PRIVATE dao_core)
   dao_apply_strict_flags(test_dao_engine)
   add_test(NAME test_dao_engine COMMAND test_dao_engine)
+  dao_isolate_test_hub_env(test_dao_engine)
 
   add_executable(test_dao_golden test/test_dao_golden.c)
   target_include_directories(test_dao_golden PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
@@ -230,6 +245,7 @@ if(DAO_BUILD_TESTS)
   add_test(NAME test_dao_golden COMMAND test_dao_golden)
   set_tests_properties(test_dao_golden PROPERTIES
     ENVIRONMENT "DAO_TEST_REPO_ROOT=${_dao_repo_root}")
+  dao_isolate_test_hub_env(test_dao_golden)
 
   add_executable(test_dao_mcp test/test_dao_mcp.c)
   target_include_directories(test_dao_mcp PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
@@ -238,6 +254,7 @@ if(DAO_BUILD_TESTS)
   add_test(NAME test_dao_mcp COMMAND test_dao_mcp)
   set_tests_properties(test_dao_mcp PROPERTIES
     ENVIRONMENT "DAO_TEST_BIN_PATH=$<TARGET_FILE:dao>")
+  dao_isolate_test_hub_env(test_dao_mcp)
 
   add_executable(test_dao_serve test/test_dao_serve.c)
   target_include_directories(test_dao_serve PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
@@ -246,12 +263,14 @@ if(DAO_BUILD_TESTS)
   add_test(NAME test_dao_serve COMMAND test_dao_serve)
   set_tests_properties(test_dao_serve PROPERTIES
     ENVIRONMENT "DAO_TEST_BIN_PATH=$<TARGET_FILE:dao>;DAO_TEST_REPO_ROOT=${_dao_repo_root}")
+  dao_isolate_test_hub_env(test_dao_serve)
 
   add_executable(test_dao_recommend test/test_dao_recommend.c)
   target_include_directories(test_dao_recommend PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
   target_link_libraries(test_dao_recommend PRIVATE dao_core)
   dao_apply_strict_flags(test_dao_recommend)
   add_test(NAME test_dao_recommend COMMAND test_dao_recommend)
+  dao_isolate_test_hub_env(test_dao_recommend)
 
   add_executable(test_dao_attr_gates test/test_dao_attr_gates.c)
   target_include_directories(test_dao_attr_gates PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
@@ -260,12 +279,14 @@ if(DAO_BUILD_TESTS)
   add_test(NAME test_dao_attr_gates COMMAND test_dao_attr_gates)
   set_tests_properties(test_dao_attr_gates PROPERTIES
     ENVIRONMENT "DAO_TEST_REPO_ROOT=${_dao_repo_root}")
+  dao_isolate_test_hub_env(test_dao_attr_gates)
 
   add_executable(test_dao_evolve_full test/test_dao_evolve_full.c)
   target_include_directories(test_dao_evolve_full PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
   target_link_libraries(test_dao_evolve_full PRIVATE dao_core)
   dao_apply_strict_flags(test_dao_evolve_full)
   add_test(NAME test_dao_evolve_full COMMAND test_dao_evolve_full)
+  dao_isolate_test_hub_env(test_dao_evolve_full)
 
   add_executable(test_dao_serve_proxy
     test/test_dao_serve_proxy.c
@@ -280,6 +301,7 @@ if(DAO_BUILD_TESTS)
   add_test(NAME test_dao_serve_proxy COMMAND test_dao_serve_proxy)
   set_tests_properties(test_dao_serve_proxy PROPERTIES
     ENVIRONMENT "DAO_TEST_BIN_PATH=$<TARGET_FILE:dao>")
+  dao_isolate_test_hub_env(test_dao_serve_proxy)
 
   add_executable(test_dao_w_evo test/test_dao_w_evo.c)
   target_include_directories(test_dao_w_evo PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
@@ -288,6 +310,7 @@ if(DAO_BUILD_TESTS)
   add_test(NAME test_dao_w_evo COMMAND test_dao_w_evo)
   set_tests_properties(test_dao_w_evo PROPERTIES
     ENVIRONMENT "DAO_TEST_BIN_PATH=$<TARGET_FILE:dao>")
+  dao_isolate_test_hub_env(test_dao_w_evo)
 
   add_executable(test_dao_sync_guard test/test_dao_sync_guard.c)
   target_include_directories(test_dao_sync_guard PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
@@ -296,12 +319,14 @@ if(DAO_BUILD_TESTS)
   add_test(NAME test_dao_sync_guard COMMAND test_dao_sync_guard)
   set_tests_properties(test_dao_sync_guard PROPERTIES
     ENVIRONMENT "DAO_TEST_BIN_PATH=$<TARGET_FILE:dao>;DAO_TEST_REPO_ROOT=${_dao_repo_root}")
+  dao_isolate_test_hub_env(test_dao_sync_guard)
 
   add_executable(test_dao_role_drift test/test_dao_role_drift.c)
   target_include_directories(test_dao_role_drift PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
   target_link_libraries(test_dao_role_drift PRIVATE dao_core)
   dao_apply_strict_flags(test_dao_role_drift)
   add_test(NAME test_dao_role_drift COMMAND test_dao_role_drift)
+  dao_isolate_test_hub_env(test_dao_role_drift)
 
   add_executable(test_dao_size_rules test/test_dao_size_rules.c)
   target_include_directories(test_dao_size_rules PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
@@ -310,6 +335,7 @@ if(DAO_BUILD_TESTS)
   add_test(NAME test_dao_size_rules COMMAND test_dao_size_rules)
   set_tests_properties(test_dao_size_rules PROPERTIES
     ENVIRONMENT "DAO_TEST_BIN_PATH=$<TARGET_FILE:dao>")
+  dao_isolate_test_hub_env(test_dao_size_rules)
 
   add_executable(test_dao_harness test/test_dao_harness.c)
   target_include_directories(test_dao_harness PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
@@ -318,6 +344,7 @@ if(DAO_BUILD_TESTS)
   add_test(NAME test_dao_harness COMMAND test_dao_harness)
   set_tests_properties(test_dao_harness PROPERTIES
     ENVIRONMENT "DAO_TEST_BIN_PATH=$<TARGET_FILE:dao>")
+  dao_isolate_test_hub_env(test_dao_harness)
 
   add_executable(test_dao_w3_denoise test/test_dao_w3_denoise.c)
   target_include_directories(test_dao_w3_denoise PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
@@ -326,6 +353,7 @@ if(DAO_BUILD_TESTS)
   add_test(NAME test_dao_w3_denoise COMMAND test_dao_w3_denoise)
   set_tests_properties(test_dao_w3_denoise PROPERTIES
     ENVIRONMENT "DAO_TEST_BIN_PATH=$<TARGET_FILE:dao>")
+  dao_isolate_test_hub_env(test_dao_w3_denoise)
 
   add_executable(test_dao_rework_bypass test/test_dao_rework_bypass.c)
   target_include_directories(test_dao_rework_bypass PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
@@ -334,4 +362,34 @@ if(DAO_BUILD_TESTS)
   add_test(NAME test_dao_rework_bypass COMMAND test_dao_rework_bypass)
   set_tests_properties(test_dao_rework_bypass PROPERTIES
     ENVIRONMENT "DAO_TEST_BIN_PATH=$<TARGET_FILE:dao>")
+  dao_isolate_test_hub_env(test_dao_rework_bypass)
+
+  add_executable(test_dao_scale_downgrade
+    test/test_dao_scale_downgrade.c
+    src/shell/dao_serve_auth.c
+    "${_dao_web_embed_c}"
+  )
+  add_dependencies(test_dao_scale_downgrade dao_web_embed_gen)
+  target_include_directories(test_dao_scale_downgrade PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+  target_link_libraries(test_dao_scale_downgrade PRIVATE dao_core)
+  dao_apply_strict_flags(test_dao_scale_downgrade)
+  add_test(NAME test_dao_scale_downgrade COMMAND test_dao_scale_downgrade)
+  set_tests_properties(test_dao_scale_downgrade PROPERTIES
+    ENVIRONMENT "DAO_TEST_BIN_PATH=$<TARGET_FILE:dao>")
+  dao_isolate_test_hub_env(test_dao_scale_downgrade)
+
+  add_executable(test_dao_hub
+    test/test_dao_hub.c
+    src/shell/dao_serve_auth.c
+    src/shell/dao_hub_client.c
+    "${_dao_web_embed_c}"
+  )
+  add_dependencies(test_dao_hub dao_web_embed_gen)
+  target_include_directories(test_dao_hub PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+  target_link_libraries(test_dao_hub PRIVATE dao_core)
+  dao_apply_strict_flags(test_dao_hub)
+  add_test(NAME test_dao_hub COMMAND test_dao_hub)
+  set_tests_properties(test_dao_hub PROPERTIES
+    ENVIRONMENT "DAO_TEST_BIN_PATH=$<TARGET_FILE:dao>;DAO_TEST_REPO_ROOT=${_dao_repo_root}")
+  dao_isolate_test_hub_env(test_dao_hub)
 endif()

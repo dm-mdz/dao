@@ -887,6 +887,33 @@ void dao_session_attach_delivery(dm_in const dao_call_ctx_st *pstC,
   return;
 }
 
+dao_json_st *dao_session_marks_to_json(dm_in const dao_card_marks_st *pstMarks, dm_in size_t uLen)
+{
+  dao_json_st *pstObj = dao_json_new_obj();
+  size_t uIdx = 0u;
+
+  if (NULL == pstMarks)
+  {
+    return pstObj;
+  }
+  for (uIdx = 0u; uIdx < uLen; uIdx++)
+  {
+    dao_json_st *pstArr = NULL;
+    size_t uJ = 0u;
+    if ((NULL == pstMarks[uIdx].pcCardId) || ('\0' == pstMarks[uIdx].pcCardId[0]))
+    {
+      continue;
+    }
+    pstArr = dao_json_new_arr();
+    for (uJ = 0u; uJ < pstMarks[uIdx].uLen; uJ++)
+    {
+      (void)dao_json_arr_push(pstArr, dao_json_new_int((int64)pstMarks[uIdx].puItems[uJ]));
+    }
+    (void)dao_json_obj_set(pstObj, pstMarks[uIdx].pcCardId, pstArr);
+  }
+  return pstObj;
+}
+
 dao_json_st *dao_session_task_json(dm_io dao_call_ctx_st *pstC, dm_in const dao_task_st *pstTask)
 {
   dao_json_st *pstObj = dao_json_new_obj();
@@ -923,6 +950,37 @@ dao_json_st *dao_session_task_json(dm_io dao_call_ctx_st *pstC, dm_in const dao_
   if ((NULL != pstTask->pcScale) && ('\0' != pstTask->pcScale[0]))
   {
     dao_jset_str(pstObj, "scale", pstTask->pcScale);
+  }
+  if ((NULL != pstTask->pcParentTask) && ('\0' != pstTask->pcParentTask[0]))
+  {
+    dao_jset_str(pstObj, "parent_task", pstTask->pcParentTask);
+  }
+  if ((NULL != pstTask->pcExpectedScale) && ('\0' != pstTask->pcExpectedScale[0]))
+  {
+    dao_jset_str(pstObj, "expected_scale", pstTask->pcExpectedScale);
+  }
+  if ((NULL != pstTask->pcScaleOverrideRef) && ('\0' != pstTask->pcScaleOverrideRef[0]))
+  {
+    dao_jset_str(pstObj, "scale_override_ref", pstTask->pcScaleOverrideRef);
+  }
+  if (DM_TRUE == pstTask->bScaleDowngrade)
+  {
+    char acAlert[256];
+    const char *pcFrom = (NULL != pstTask->pcScaleDowngradeFrom) ? pstTask->pcScaleDowngradeFrom
+                                                                 : "unknown";
+    const char *pcTo = ((NULL != pstTask->pcScale) && ('\0' != pstTask->pcScale[0]))
+                           ? pstTask->pcScale
+                           : "medium";
+    const char *pcRef = (NULL != pstTask->pcScaleOverrideRef) ? pstTask->pcScaleOverrideRef
+                                                              : "none";
+    const char *pcSrc = (NULL != pstTask->pcScaleDowngradeSource) ? pstTask->pcScaleDowngradeSource
+                                                                  : "unknown";
+    dao_jset_bool(pstObj, "scale_downgrade", DM_TRUE);
+    dao_jset_str(pstObj, "scale_downgrade_from", pcFrom);
+    dao_jset_str(pstObj, "scale_downgrade_source", pcSrc);
+    (void)snprintf(acAlert, sizeof(acAlert), "[SCALE_DOWNGRADE] %s->%s via %s (source=%s)", pcFrom,
+                   pcTo, pcRef, pcSrc);
+    dao_jset_str(pstObj, "scale_downgrade_alert", acAlert);
   }
   if ((NULL != pstTask->pcBriefDesign) && ('\0' != pstTask->pcBriefDesign[0]))
   {
@@ -979,6 +1037,12 @@ dao_json_st *dao_session_task_json(dm_io dao_call_ctx_st *pstC, dm_in const dao_
   }
   (void)dao_json_obj_set(pstObj, "chain", pstChain);
   (void)dao_json_obj_set(pstObj, "side", pstSide);
+  if ((DM_TRUE == pstTask->bHasBackfill) && (pstTask->stBackfill.uNotAppLen > 0u))
+  {
+    (void)dao_json_obj_set(pstObj, "not_applicable",
+                           dao_session_marks_to_json(pstTask->stBackfill.pstNotApp,
+                                                     pstTask->stBackfill.uNotAppLen));
+  }
   if (DM_TRUE == pstTask->bHasFinish)
   {
     char acFin[32];
@@ -1210,6 +1274,12 @@ typedef struct dao__start_meta
   dao_flow_mode_et eFlow;
   const char *pcScale;
   bool_t bHasScaleArg;
+  const char *pcParentTask;
+  const char *pcExpectedScale;
+  const char *pcScaleOverrideRef;
+  bool_t bScaleDowngrade;
+  const char *pcScaleDowngradeFrom;
+  const char *pcScaleDowngradeSource;
   const char *pcLane;
   bool_t bHasLaneArg;
   const char *pcDesignReviewRef;
@@ -1253,13 +1323,14 @@ static dao_err_code_et dao__parse_lane(dm_in const dao_json_st *pstArgs,
                      pstNode->u.pcStr);
 }
 
-static dao_err_code_et dao__parse_scale(dm_in const dao_json_st *pstArgs,
-                                        dm_out const char **ppcOutNorm,
-                                        dm_out bool_t *pbHasArg, dm_out dao_error_st *pstErr)
+static dao_err_code_et dao__parse_scale_key(dm_in const dao_json_st *pstArgs,
+                                            dm_in const char *pcKey, dm_in const char *pcDefault,
+                                            dm_out const char **ppcOutNorm,
+                                            dm_out bool_t *pbHasArg, dm_out dao_error_st *pstErr)
 {
-  const dao_json_st *pstNode = dao_json_obj_get(pstArgs, "scale");
+  const dao_json_st *pstNode = dao_json_obj_get(pstArgs, pcKey);
 
-  *ppcOutNorm = "medium";
+  *ppcOutNorm = pcDefault;
   *pbHasArg = DM_FALSE;
   if ((NULL == pstNode) || (DAO_JSON_NULL == pstNode->eType))
   {
@@ -1268,7 +1339,7 @@ static dao_err_code_et dao__parse_scale(dm_in const dao_json_st *pstArgs,
   *pbHasArg = DM_TRUE;
   if (DAO_JSON_STR != pstNode->eType)
   {
-    return dao_err_set(pstErr, DAO_ERR_ARGS, "scale must be a string (small|medium|large)");
+    return dao_err_set(pstErr, DAO_ERR_ARGS, "%s must be a string (small|medium|large)", pcKey);
   }
   if (0 == dao_strcasecmp(pstNode->u.pcStr, "small"))
   {
@@ -1285,8 +1356,322 @@ static dao_err_code_et dao__parse_scale(dm_in const dao_json_st *pstArgs,
     *ppcOutNorm = "large";
     return DAO_ERR_OK;
   }
-  return dao_err_set(pstErr, DAO_ERR_ARGS, "invalid scale '%s' (must be small, medium, or large)",
-                     pstNode->u.pcStr);
+  return dao_err_set(pstErr, DAO_ERR_ARGS, "invalid %s '%s' (must be small, medium, or large)",
+                     pcKey, pstNode->u.pcStr);
+}
+
+static dao_err_code_et dao__parse_scale(dm_in const dao_json_st *pstArgs,
+                                        dm_out const char **ppcOutNorm,
+                                        dm_out bool_t *pbHasArg, dm_out dao_error_st *pstErr)
+{
+  return dao__parse_scale_key(pstArgs, "scale", "medium", ppcOutNorm, pbHasArg, pstErr);
+}
+
+static int dao__scale_rank(dm_in const char *pcScale)
+{
+  if ((NULL == pcScale) || ('\0' == pcScale[0]))
+  {
+    return 2; /* 历史缺省即 medium */
+  }
+  if (0 == dao_strcasecmp(pcScale, "small"))
+  {
+    return 1;
+  }
+  if (0 == dao_strcasecmp(pcScale, "large"))
+  {
+    return 3;
+  }
+  return 2; /* medium */
+}
+
+static const char *dao__scale_name(dm_in int iRank)
+{
+  if (iRank <= 1)
+  {
+    return "small";
+  }
+  if (iRank >= 3)
+  {
+    return "large";
+  }
+  return "medium";
+}
+
+static bool_t dao__str_contains_ci(dm_in const char *pcHay, dm_in const char *pcNeedle)
+{
+  size_t uHayLen = 0u;
+  size_t uNeedLen = 0u;
+  size_t uPos = 0u;
+
+  if ((NULL == pcHay) || (NULL == pcNeedle) || ('\0' == pcNeedle[0]))
+  {
+    return DM_FALSE;
+  }
+  uHayLen = strlen(pcHay);
+  uNeedLen = strlen(pcNeedle);
+  if (uHayLen < uNeedLen)
+  {
+    return DM_FALSE;
+  }
+  for (uPos = 0u; (uPos + uNeedLen) <= uHayLen; uPos++)
+  {
+    if (0 == dao_strncasecmp(pcHay + uPos, pcNeedle, uNeedLen))
+    {
+      return DM_TRUE;
+    }
+  }
+  return DM_FALSE;
+}
+
+static bool_t dao__is_id_token_ch(dm_in unsigned char u8Ch)
+{
+  return (((u8Ch >= 'a') && (u8Ch <= 'z')) || ((u8Ch >= 'A') && (u8Ch <= 'Z')) ||
+          ((u8Ch >= '0') && (u8Ch <= '9')) || ('_' == u8Ch) || ('-' == u8Ch) || ('.' == u8Ch))
+             ? DM_TRUE
+             : DM_FALSE;
+}
+
+static bool_t dao__contains_exact_id_token(dm_in const char *pcHaystack,
+                                           dm_in const char *pcToken)
+{
+  size_t uTokLen = 0u;
+  const char *pcCur = NULL;
+
+  if ((NULL == pcHaystack) || (NULL == pcToken) || ('\0' == pcToken[0]))
+  {
+    return DM_FALSE;
+  }
+  uTokLen = strlen(pcToken);
+  pcCur = pcHaystack;
+  for (;;)
+  {
+    const char *pcHit = strstr(pcCur, pcToken);
+    bool_t bLeftOk = DM_FALSE;
+    bool_t bRightOk = DM_FALSE;
+
+    if (NULL == pcHit)
+    {
+      return DM_FALSE;
+    }
+    bLeftOk = ((pcHit == pcHaystack) ||
+               (DM_FALSE == dao__is_id_token_ch((unsigned char)pcHit[-1])))
+                  ? DM_TRUE
+                  : DM_FALSE;
+    bRightOk = (('\0' == pcHit[uTokLen]) ||
+                (DM_FALSE == dao__is_id_token_ch((unsigned char)pcHit[uTokLen])))
+                   ? DM_TRUE
+                   : DM_FALSE;
+    if ((DM_TRUE == bLeftOk) && (DM_TRUE == bRightOk))
+    {
+      return DM_TRUE;
+    }
+    pcCur = pcHit + 1;
+  }
+}
+
+static dao_err_code_et dao__validate_scale_override_ref(dm_in const dao_call_ctx_st *pstC,
+                                                        dm_in const char *pcRef,
+                                                        dm_in const char *pcEp,
+                                                        dm_in const char *pcRefSource,
+                                                        dm_in const char *pcRefTarget,
+                                                        dm_out dao_error_st *pstErr)
+{
+  const dao_settled_st *pstS = NULL;
+  bool_t bHasMarker = DM_FALSE;
+  bool_t bHasTarget = DM_FALSE;
+
+  (void)pcRefSource;
+  pstS = dao_state_find_settled(pstC->pstState, pcRef);
+  if (NULL == pstS)
+  {
+    return dao_err_set(pstErr, DAO_ERR_GATE,
+                       "SCALE_OVERRIDE_REF_INVALID: settled decision '%s' not found", pcRef);
+  }
+  if ((NULL != pstS->pcRevoked) && ('\0' != pstS->pcRevoked[0]))
+  {
+    return dao_err_set(pstErr, DAO_ERR_GATE,
+                       "SCALE_OVERRIDE_REF_INVALID: settled decision '%s' has been revoked", pcRef);
+  }
+  if ((NULL == pstS->pcScope) || (0 != strcmp(pstS->pcScope, "\xe6\x9c\xac\xe6\x9c\x9f")) ||
+      (DM_FALSE == dao_settled_covers(pstS, pcEp)))
+  {
+    return dao_err_set(pstErr, DAO_ERR_GATE,
+                       "SCALE_OVERRIDE_REF_INVALID: settled decision '%s' must have "
+                       "scope=\xe6\x9c\xac\xe6\x9c\x9f covering episode '%s'",
+                       pcRef, (NULL != pcEp) ? pcEp : "");
+  }
+  if ((DM_FALSE == pstS->bHasActor) ||
+      ((DAO_ROLE_DIRECTOR != pstS->stActor.eRole) && (DAO_ROLE_USER != pstS->stActor.eRole)))
+  {
+    return dao_err_set(pstErr, DAO_ERR_GATE,
+                       "SCALE_OVERRIDE_REF_FORBIDDEN: settled '%s' must be issued by director or "
+                       "user, not %s",
+                       pcRef,
+                       (DM_TRUE == pstS->bHasActor) ? dao_role_zh(pstS->stActor.eRole) : "unknown");
+  }
+  if (NULL != pstS->pcContent)
+  {
+    if ((DM_TRUE == dao__str_contains_ci(pstS->pcContent, "scale_override")) ||
+        (NULL != strstr(pstS->pcContent, "\xe9\x99\x8d\xe6\xa1\xa3")))
+    {
+      bHasMarker = DM_TRUE;
+    }
+    if ((NULL != pcRefTarget) && ('\0' != pcRefTarget[0]) &&
+        (DM_TRUE == dao__contains_exact_id_token(pstS->pcContent, pcRefTarget)))
+    {
+      bHasTarget = DM_TRUE;
+    }
+  }
+  if ((DM_FALSE == bHasMarker) || (DM_FALSE == bHasTarget))
+  {
+    return dao_err_set(pstErr, DAO_ERR_GATE,
+                       "SCALE_OVERRIDE_REF_UNBOUND: settled '%s' content must explicitly declare "
+                       "scale_override/\xe9\x99\x8d\xe6\xa1\xa3 for target '%s'",
+                       pcRef, (NULL != pcRefTarget) ? pcRefTarget : "");
+  }
+  return DAO_ERR_OK;
+}
+
+static dao_err_code_et dao__check_scale_downgrade_gate(dm_in const dao_call_ctx_st *pstC,
+                                                       dm_in const dao_json_st *pstArgs,
+                                                       dm_in const char *pcEp,
+                                                       dm_in const char *pcStage,
+                                                       dm_in const char *pcSub,
+                                                       dm_in const dao_task_st *pstReworkFrom,
+                                                       dm_io dao__start_meta_st *pstMeta,
+                                                       dm_out dao_error_st *pstErr)
+{
+  const char *pcExpected = NULL;
+  bool_t bHasExpected = DM_FALSE;
+  const char *pcParentId = dao_arg_opt_str(pstArgs, "parent_task");
+  const char *pcOverrideRef = dao_arg_opt_str(pstArgs, "scale_override_ref");
+  const dao_task_st *pstParentTask = NULL;
+  char *pcExtractedStage = NULL;
+  const char *pcEffStage = pcStage;
+  bool_t bStageGated = DM_FALSE;
+  int iRefRank = 0;
+  const char *pcRefSource = NULL;
+  const char *pcRefTarget = NULL;
+  dao_err_code_et eRc = DAO_ERR_OK;
+
+  eRc = dao__parse_scale_key(pstArgs, "expected_scale", NULL, &pcExpected, &bHasExpected, pstErr);
+  if (DAO_ERR_OK != eRc)
+  {
+    return eRc;
+  }
+  pstMeta->pcExpectedScale = pcExpected;
+  if ((NULL != pcParentId) && ('\0' != pcParentId[0]))
+  {
+    pstParentTask = dao_state_find_task(pstC->pstState, pcParentId);
+    if (NULL == pstParentTask)
+    {
+      return dao_err_set(pstErr, DAO_ERR_NOT_FOUND, "parent_task not found: %s", pcParentId);
+    }
+    pstMeta->pcParentTask = pcParentId;
+  }
+
+  if ((NULL == pcEffStage) || ('\0' == pcEffStage[0]))
+  {
+    const char *pcGoalStr = dao_arg_opt_str(pstArgs, "goal");
+    pcExtractedStage = dao_st_extract_stage(pcSub);
+    if (NULL == pcExtractedStage)
+    {
+      pcExtractedStage = dao_st_extract_stage(pcGoalStr);
+    }
+    pcEffStage = pcExtractedStage;
+  }
+  bStageGated = dao__stage_in_list(&pstC->pstCfg->stGate.stRequireArtifactsStages, pcEffStage);
+  dao_mem_free(pcExtractedStage);
+
+  /* 按优先级计算基准最高体量（高 rank 覆盖低 rank，同 rank 保留更高优先来源） */
+  if (DM_TRUE == bHasExpected)
+  {
+    int iR = dao__scale_rank(pcExpected);
+    if (iR > iRefRank)
+    {
+      iRefRank = iR;
+      pcRefSource = "expected_scale";
+      pcRefTarget = pcEp;
+    }
+  }
+  if (NULL != pstParentTask)
+  {
+    int iR = dao__scale_rank(pstParentTask->pcScale);
+    if (iR > iRefRank)
+    {
+      iRefRank = iR;
+      pcRefSource = "parent_task";
+      pcRefTarget = pstParentTask->pcId;
+    }
+  }
+  if (NULL != pstReworkFrom)
+  {
+    int iR = dao__scale_rank(pstReworkFrom->pcScale);
+    if (iR > iRefRank)
+    {
+      iRefRank = iR;
+      pcRefSource = "rework_of";
+      pcRefTarget = pstReworkFrom->pcId;
+    }
+  }
+  if (DM_TRUE == bStageGated)
+  {
+    size_t uIdx = 0u;
+    for (uIdx = 0u; uIdx < pstC->pstState->uTasksLen; uIdx++)
+    {
+      const dao_task_st *pstT = &pstC->pstState->pstTasks[uIdx];
+      if ((NULL != pstT->pcEpisode) && (0 == strcmp(pstT->pcEpisode, pcEp)) &&
+          (NULL == pstT->pcAbandoned))
+      {
+        int iR = dao__scale_rank(pstT->pcScale);
+        if ((iR >= 2) && (iR > iRefRank))
+        {
+          iRefRank = iR;
+          pcRefSource = "episode_history";
+          pcRefTarget = pcEp;
+        }
+      }
+    }
+  }
+
+  /* 省略 scale 时安全向上继承最高基准体量（防 large 默降为 medium） */
+  if ((DM_FALSE == pstMeta->bHasScaleArg) && (iRefRank > dao__scale_rank(pstMeta->pcScale)))
+  {
+    pstMeta->pcScale = dao__scale_name(iRefRank);
+    pstMeta->bHasScaleArg = DM_TRUE;
+  }
+
+  /* 降档判定与 5 重防伪凭证核验 */
+  if ((iRefRank > 0) && (dao__scale_rank(pstMeta->pcScale) < iRefRank))
+  {
+    const char *pcFrom = dao__scale_name(iRefRank);
+    if ((NULL == pcOverrideRef) || ('\0' == pcOverrideRef[0]))
+    {
+      char acHint[512];
+      (void)dao_err_set(pstErr, DAO_ERR_GATE,
+                        "SCALE_DOWNGRADE_BLOCKED: cannot downgrade scale from '%s' to '%s' "
+                        "(source=%s, episode=%s); slices inherit parent/batch scale",
+                        pcFrom, pstMeta->pcScale, pcRefSource, pcEp);
+      (void)snprintf(acHint, sizeof(acHint),
+                     "keep scale=%s with design_artifacts, or record director/user settled "
+                     "scope=\xe6\x9c\xac\xe6\x9c\x9f content='scale_override: %s -> %s (<reason>)' "
+                     "and pass scale_override_ref=<S-id>",
+                     pcFrom, (NULL != pcRefTarget) ? pcRefTarget : pcEp, pstMeta->pcScale);
+      dao_err_set_hint(pstErr, acHint);
+      return DAO_ERR_GATE;
+    }
+    eRc = dao__validate_scale_override_ref(pstC, pcOverrideRef, pcEp, pcRefSource, pcRefTarget,
+                                           pstErr);
+    if (DAO_ERR_OK != eRc)
+    {
+      return eRc;
+    }
+    pstMeta->pcScaleOverrideRef = pcOverrideRef;
+    pstMeta->bScaleDowngrade = DM_TRUE;
+    pstMeta->pcScaleDowngradeFrom = pcFrom;
+    pstMeta->pcScaleDowngradeSource = pcRefSource;
+  }
+  return DAO_ERR_OK;
 }
 
 static dao_err_code_et dao__resolve_artifact_path(dm_in const dao_call_ctx_st *pstC,
@@ -1816,6 +2201,13 @@ static dao_err_code_et dao__start_task_validate(dm_in const dao_call_ctx_st *pst
   {
     return eRc;
   }
+  /* DAO-119 锁 4：纵横正交防降档门禁（置于 large+lane=light 校验之前，确保省参继承 large 生效） */
+  eRc = dao__check_scale_downgrade_gate(pstC, pstArgs, pcEp, pcStage, pcSub, pstReworkFrom, pstMeta,
+                                        pstErr);
+  if (DAO_ERR_OK != eRc)
+  {
+    return eRc;
+  }
   if ((0 == strcmp(pstMeta->pcScale, "large")) && (0 == strcmp(pstMeta->pcLane, "light")))
   {
     return dao_err_set(pstErr, DAO_ERR_ARGS,
@@ -1953,6 +2345,24 @@ dao_err_code_et dao_eng_start_task(dm_io dao_call_ctx_st *pstC, dm_in const dao_
   {
     dao_jset_str(pstEv, "scale", stMeta.pcScale);
   }
+  if ((NULL != stMeta.pcParentTask) && ('\0' != stMeta.pcParentTask[0]))
+  {
+    dao_jset_str(pstEv, "parent_task", stMeta.pcParentTask);
+  }
+  if ((NULL != stMeta.pcExpectedScale) && ('\0' != stMeta.pcExpectedScale[0]))
+  {
+    dao_jset_str(pstEv, "expected_scale", stMeta.pcExpectedScale);
+  }
+  if ((NULL != stMeta.pcScaleOverrideRef) && ('\0' != stMeta.pcScaleOverrideRef[0]))
+  {
+    dao_jset_str(pstEv, "scale_override_ref", stMeta.pcScaleOverrideRef);
+  }
+  if (DM_TRUE == stMeta.bScaleDowngrade)
+  {
+    dao_jset_bool(pstEv, "scale_downgrade", DM_TRUE);
+    dao_jset_opt_str(pstEv, "scale_downgrade_from", stMeta.pcScaleDowngradeFrom);
+    dao_jset_opt_str(pstEv, "scale_downgrade_source", stMeta.pcScaleDowngradeSource);
+  }
   if (DM_TRUE == stMeta.bHasLaneArg)
   {
     dao_jset_str(pstEv, "lane", stMeta.pcLane);
@@ -1986,6 +2396,28 @@ dao_err_code_et dao_eng_start_task(dm_io dao_call_ctx_st *pstC, dm_in const dao_
       dao_jset_str(pstEv, "model", acMod);
     }
   }
+  if (DAO_ROLE_QC == pstC->pstActor->eRole)
+  {
+    const char *pcStartWorkCwd = dao_arg_opt_str(pstArgs, "work_cwd");
+    bool_t bExplicitCwd =
+        ((NULL != pcStartWorkCwd) && ('\0' != pcStartWorkCwd[0])) ? DM_TRUE : DM_FALSE;
+    dao_git_dirty_snap_st stStartGit;
+
+    dao_git_dirty_snap_init(&stStartGit);
+    (void)dao_probe_collect_git_dirty_hashes(pcStartWorkCwd, &stStartGit);
+    dao_jset_bool(pstEv, "git_start_probe_attempted", DM_TRUE);
+    dao_jset_bool(pstEv, "git_start_explicit_cwd", bExplicitCwd);
+    dao_jset_bool(pstEv, "git_start_probed", stStartGit.bProbed);
+    if (DM_TRUE == stStartGit.bProbed)
+    {
+      dao_jset_str(pstEv, "git_start_toplevel",
+                   (NULL != stStartGit.stTopLevel.pcData) ? stStartGit.stTopLevel.pcData : "");
+      dao_jset_str(pstEv, "git_start_head",
+                   (NULL != stStartGit.stHead.pcData) ? stStartGit.stHead.pcData : "");
+      dao_jset_kv(pstEv, "git_start_dirty_hashes", &stStartGit.stHashes);
+    }
+    dao_git_dirty_snap_free(&stStartGit);
+  }
   eRc = dao_cctx_emit(pstC, "task_started", stTaskId.pcData, pstEv, pstErr);
   dao_json_free(pstEv);
   if (DAO_ERR_OK != eRc)
@@ -2011,6 +2443,33 @@ dao_err_code_et dao_eng_start_task(dm_io dao_call_ctx_st *pstC, dm_in const dao_
   if (DM_TRUE == stMeta.bHasScaleArg)
   {
     dao_jset_str(pstOut, "scale", stMeta.pcScale);
+  }
+  if ((NULL != stMeta.pcParentTask) && ('\0' != stMeta.pcParentTask[0]))
+  {
+    dao_jset_str(pstOut, "parent_task", stMeta.pcParentTask);
+  }
+  if ((NULL != stMeta.pcExpectedScale) && ('\0' != stMeta.pcExpectedScale[0]))
+  {
+    dao_jset_str(pstOut, "expected_scale", stMeta.pcExpectedScale);
+  }
+  if ((NULL != stMeta.pcScaleOverrideRef) && ('\0' != stMeta.pcScaleOverrideRef[0]))
+  {
+    dao_jset_str(pstOut, "scale_override_ref", stMeta.pcScaleOverrideRef);
+  }
+  dao_jset_bool(pstOut, "scale_downgrade", stMeta.bScaleDowngrade);
+  if (DM_TRUE == stMeta.bScaleDowngrade)
+  {
+    char acWarn[256];
+    const char *pcFrom = (NULL != stMeta.pcScaleDowngradeFrom) ? stMeta.pcScaleDowngradeFrom
+                                                               : "unknown";
+    const char *pcRef = (NULL != stMeta.pcScaleOverrideRef) ? stMeta.pcScaleOverrideRef : "none";
+    const char *pcSrc = (NULL != stMeta.pcScaleDowngradeSource) ? stMeta.pcScaleDowngradeSource
+                                                                : "unknown";
+    dao_jset_str(pstOut, "scale_downgrade_from", pcFrom);
+    dao_jset_str(pstOut, "scale_downgrade_source", pcSrc);
+    (void)snprintf(acWarn, sizeof(acWarn), "[SCALE_DOWNGRADE] %s->%s via %s (source=%s)", pcFrom,
+                   stMeta.pcScale, pcRef, pcSrc);
+    dao_jset_str(pstOut, "scale_downgrade_warning", acWarn);
   }
   if (DM_TRUE == stMeta.bHasLaneArg)
   {

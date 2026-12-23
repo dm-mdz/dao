@@ -69,6 +69,12 @@ static const dao_tool_param_st s_astPStart[] = {
     {"design_artifacts", "array", DM_FALSE,
      "design artifact file paths (required when stage matches gate.require_artifacts_stages)"},
     {"scale", "string", DM_FALSE, "task scale: small|medium|large (default medium)"},
+    {"parent_task", "string", DM_FALSE,
+     "optional parent task ID for vertical scale inheritance (DAO-119)"},
+    {"expected_scale", "string", DM_FALSE,
+     "optional dispatched contract scale: small|medium|large (DAO-119)"},
+    {"scale_override_ref", "string", DM_FALSE,
+     "optional director/user settled S-* authorizing scale downgrade (DAO-119)"},
     {"lane", "string", DM_FALSE, "execution lane: standard|light (default standard; incompatible with scale=large)"},
     {"design_review_ref", "string", DM_FALSE,
      "passing review ID (R-*) or non-empty review report file path when stage matches gate.require_design_review_stages"},
@@ -183,7 +189,9 @@ static const dao_tool_param_st s_astPGap[] = {
     {"note", "string", DM_FALSE, "note"},
     {"source_chat", "string", DM_FALSE, "proposal source chat name or id"},
     {"evidence", "string", DM_FALSE, "first-hand field evidence"},
-    {"boundary", "string", DM_FALSE, "non-applicable boundary (anti one-size-fits-all)"}};
+    {"boundary", "string", DM_FALSE, "non-applicable boundary (anti one-size-fits-all)"},
+    {"user_quotes", "string", DM_FALSE,
+     "verbatim user quotes (<=1500 UTF-8 chars, [REDACTED]) or N/A for pure technical discovery"}};
 
 static const dao_tool_param_st s_astPResolveGap[] = {
     {"gap", "string", DM_TRUE, "gap id (e.g. G0418-123456-HOST)"},
@@ -207,6 +215,8 @@ static const dao_tool_param_st s_astPBackfill[] = {
     {"waive_approval", "object", DM_FALSE, "strict gate id -> approved judgment id map"},
     {"effect", "integer", DM_TRUE, "effect score 1-5"},
     {"checklist", "object", DM_TRUE, "checked checklist items per card"},
+    {"not_applicable", "object", DM_FALSE,
+     "explicitly N/A checklist items per card (never hide untested items)"},
     {"problem", "object", DM_FALSE, "required when effect <= 3"},
     {"problems", "array", DM_FALSE, "array of structured problem reports (DAO-080)"},
     {"usage", "object", DM_FALSE, "optional usage object (tokens/cost_usd/seconds/turns)"},
@@ -223,6 +233,8 @@ static const dao_tool_param_st s_astPFinish[] = {
     {"result", "string", DM_FALSE, "one-step backfill result"},
     {"effect", "integer", DM_FALSE, "one-step backfill effect 1-5"},
     {"checklist", "object", DM_FALSE, "one-step backfill checklist"},
+    {"not_applicable", "object", DM_FALSE,
+     "one-step backfill N/A checklist items per card (never hide untested items)"},
     {"evidence", "array", DM_FALSE,
      "one-step backfill evidence file paths (CLI also accepts gate object; MCP use "
      "gate_evidence/waive)"},
@@ -1067,11 +1079,16 @@ dao_err_code_et dao_cctx_new_id(dm_io dao_call_ctx_st *pstC, dm_in const char *p
   char acStamp[32];
   dao_sb_st stBase;
   uint32 u32Seq = 2u;
+  const char *pcDev = (NULL != pstC->pstStore->pcDevice) ? pstC->pstStore->pcDevice : "local";
 
+  if ((NULL != pstC->pcOriginDevice) && ('\0' != pstC->pcOriginDevice[0]) &&
+      (0 == strcmp(pcPrefix, "G")))
+  {
+    pcDev = pstC->pcOriginDevice;
+  }
   dao_plat_format_id_stamp(dao_cctx_now(pstC), acStamp, sizeof(acStamp));
   dao_sb_init(&stBase);
-  (void)dao_sb_appendf(&stBase, "%s%s-%s", pcPrefix, acStamp,
-                       (NULL != pstC->pstStore->pcDevice) ? pstC->pstStore->pcDevice : "local");
+  (void)dao_sb_appendf(&stBase, "%s%s-%s", pcPrefix, acStamp, pcDev);
   dao_sb_clear(pstOutId);
   (void)dao_sb_append(pstOutId, stBase.pcData);
   while (DM_TRUE == dao__id_taken(pstC, pstOutId->pcData))
@@ -2054,6 +2071,7 @@ dao_err_code_et dao_call(dm_in const dao_call_req_st *pstReq, dm_out dao_sb_st *
   stC.pstStore = &pstReq->pstCtx->stStore;
   stC.pstState = pstStateRef;
   stC.pstActor = &stAct;
+  stC.pcOriginDevice = pstReq->pcOriginDevice;
   /* 只读工具（排除需记录任务浏览轨迹的搜/看/对比/预览）一律强制 bReadOnly，严禁探针污染账本 */
   if ((DM_FALSE == pstSp->bMutating) && (0 != strcmp(pstSp->pcName, "dao_search")) &&
       (0 != strcmp(pstSp->pcName, "dao_view")) && (0 != strcmp(pstSp->pcName, "dao_compare")) &&

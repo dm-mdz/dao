@@ -46,6 +46,7 @@ typedef struct dao__cli_opt
   bool_t bJson;
   bool_t bDebugLog;
   bool_t bAllTools;
+  bool_t bNoHub;
   bool_t bHasPort;
   uint16 u16Port;
 } dao__cli_opt_st;
@@ -68,6 +69,7 @@ static void dao__print_usage(void)
        "  --json [json_obj]         JSON output flag, or JSON arguments object for tool calls\n"
        "  --args <json_obj>         JSON arguments object for tool calls\n"
        "  --debug-log               Enable DM_LOG_DEBUG (stderr only in mcp)\n"
+       "  --no-hub                  Bypass DAO_HUB_URL and execute locally\n"
        "  -h, --help                Show help\n"
        "  -V, --version             Show version\n"
        "\n"
@@ -79,7 +81,7 @@ static void dao__print_usage(void)
        "  check [--all-flows] [--prose-audit]               Validate cards, Mermaid refs & prose bloat\n"
        "  couple-check [--repo <dir>] [--base <ref>] [--staged] [--config <path>] [--strict] [--diff-fidelity] [--json]\n"
        "                                                    Check LINT.IfChange, coupled.toml & optional .md diff radar\n"
-       "  doctor [--json]                                   Run 7-point deterministic environment check\n"
+       "  doctor [--json]                                   Run deterministic environment check\n"
        "  search <query> [--limit N] [--layer L] [--domain ti|yong] [--mode 固定|创新]\n"
        "  view <card_id> [task=<T>] [--brief|--full|--raw]  Display card (--full keeps Mermaid full text)\n"
        "  pick --post <post> --goal <goal> [--stage S] [--limit N]\n"
@@ -94,7 +96,9 @@ static void dao__print_usage(void)
        "  replay --config <toml_path>                       Read-only replay with alt config\n"
        "  usage-probe [--transcript <path>] [--conversation-id <id>] [--host <h>]\n"
        "              [--task T --apply]  Probe live context & cumulative compactions\n"
-       "  serve [--port <p>] [--code-port <p>] [--video-port <p>] [--exit-on-stdin-eof] [--no-auto-sidecar]\n"
+       "  serve [--port <p>] [--bind <ip>] [--allow-host <csv>] [--hub-token-file <path>]\n"
+       "        [--hub-propose-token-file <path>] [--code-port <p>] [--video-port <p>]\n"
+       "        [--exit-on-stdin-eof] [--no-auto-sidecar]\n"
        "  serve-token [--port <p>] [--role <r>] [--name N]  Read/derive serve auth token\n"
        "  mcp [--all-tools|--core-tools-only]               Run MCP stdio JSON-RPC 2.0 server "
        "(all governance tools by default)\n"
@@ -428,7 +432,9 @@ static int dao__cmd_check(dm_in const dao__cli_opt_st *pstOpt, dm_in const char 
       size_t uProseBytes = 0u;
       size_t uTotalLines = 0u;
       size_t uProseLines = 0u;
-      bool_t bInCode = DM_FALSE;
+      size_t uLongLineCnt = 0u;
+      size_t uMaxLineBytes = 0u;
+      char cFence = '\0';
       const char *pcCur = pcBody;
       double dRatio = 0.0;
       dao_check_card_size_limits(pstC, &stCfg.stCards, &stLim);
@@ -440,24 +446,62 @@ static int dao__cmd_check(dm_in const dao__cli_opt_st *pstOpt, dm_in const char 
       {
         const char *pcNl = strchr(pcCur, '\n');
         size_t uLl = (NULL != pcNl) ? (size_t)(pcNl - pcCur) : strlen(pcCur);
-        const char *pcT = pcCur;
-        size_t uTl = uLl;
+        const char *pcT = NULL;
+        size_t uTl = 0u;
+        while ((uLl > 0u) && ('\r' == pcCur[uLl - 1u]))
+        {
+          uLl--;
+        }
+        pcT = pcCur;
+        uTl = uLl;
         while ((uTl > 0u) && ((' ' == *pcT) || ('\t' == *pcT)))
         {
           pcT++;
           uTl--;
         }
-        if ((uTl >= 3u) && (0 == strncmp(pcT, "```", 3u)))
+        if ('\0' != cFence)
         {
-          bInCode = (DM_TRUE == bInCode) ? DM_FALSE : DM_TRUE;
+          if ((uTl >= 3u) && (pcT[0] == cFence) && (pcT[1] == cFence) && (pcT[2] == cFence))
+          {
+            size_t uF = 3u;
+            while ((uF < uTl) && (pcT[uF] == cFence))
+            {
+              uF++;
+            }
+            while ((uF < uTl) && ((' ' == pcT[uF]) || ('\t' == pcT[uF])))
+            {
+              uF++;
+            }
+            if (uF == uTl)
+            {
+              cFence = '\0';
+            }
+          }
         }
-        else if ((DM_FALSE == bInCode) && (uTl > 0u))
+        else if ((uTl >= 3u) &&
+                 ((('`' == pcT[0]) && ('`' == pcT[1]) && ('`' == pcT[2])) ||
+                  (('~' == pcT[0]) && ('~' == pcT[1]) && ('~' == pcT[2]))))
+        {
+          cFence = pcT[0];
+        }
+        else if (uTl > 0u)
         {
           uTotalLines++;
           if (('#' != *pcT) && ('-' != *pcT) && ('*' != *pcT) && ('|' != *pcT) && ('>' != *pcT) &&
               !((*pcT >= '0') && (*pcT <= '9')))
           {
             uProseLines++;
+          }
+          if ('|' != *pcT)
+          {
+            if (uLl > uMaxLineBytes)
+            {
+              uMaxLineBytes = uLl;
+            }
+            if (uLl > 900u)
+            {
+              uLongLineCnt++;
+            }
           }
         }
         if (NULL == pcNl)
@@ -469,7 +513,8 @@ static int dao__cmd_check(dm_in const dao__cli_opt_st *pstOpt, dm_in const char 
       dRatio = (uTotalLines > 0u) ? ((double)uProseLines / (double)uTotalLines) : 0.0;
       if ((pstC->uFileBytes >= 6144u) || (pstC->uFileBytes > stLim.uWarnBytes) ||
           ((stLim.uProseWarnBytes > 0u) && (uProseBytes > stLim.uProseWarnBytes)) ||
-          (DM_TRUE == bExempt) || ((uTotalLines >= 20u) && (dRatio >= 0.45)))
+          (DM_TRUE == bExempt) || ((uTotalLines >= 20u) && (dRatio >= 0.45)) ||
+          (uLongLineCnt > 0u))
       {
         if (DM_TRUE == pstOpt->bJson)
         {
@@ -488,25 +533,35 @@ static int dao__cmd_check(dm_in const dao__cli_opt_st *pstOpt, dm_in const char 
             printf(", \"prose_bytes_excl_mermaid\": %zu, \"prose_warn_bytes\": %zu", uProseBytes,
                    stLim.uProseWarnBytes);
           }
-          printf(", \"prose_ratio\": %.2f, \"path\": ", dRatio);
+          printf(", \"prose_ratio\": %.2f, \"long_lines_gt900\": %zu, \"max_line_bytes\": %zu, "
+                 "\"path\": ",
+                 dRatio, uLongLineCnt, uMaxLineBytes);
           dao__print_json_str(pstC->pcRelPath);
           printf("}");
         }
         else
         {
+          char acLongTag[64];
+          acLongTag[0] = '\0';
+          if (uLongLineCnt > 0u)
+          {
+            (void)snprintf(acLongTag, sizeof(acLongTag), "  [LONG_LINE=%zu,max=%zuB]", uLongLineCnt,
+                           uMaxLineBytes);
+          }
           if (stLim.uProseWarnBytes > 0u)
           {
-            printf("  [PROSE] %-32s %6zu B (limit %s %zu/%zu, prose %zu/%zu)  prose=%.0f%%%s  "
+            printf("  [PROSE] %-32s %6zu B (limit %s %zu/%zu, prose %zu/%zu)  prose=%.0f%%%s%s  "
                    "%s\n",
                    pstC->pcId, pstC->uFileBytes, stLim.pcKind, stLim.uWarnBytes, stLim.uSplitBytes,
                    uProseBytes, stLim.uProseWarnBytes, dRatio * 100.0,
-                   (DM_TRUE == bExempt) ? "  [EXEMPT]" : "", pstC->pcRelPath);
+                   (DM_TRUE == bExempt) ? "  [EXEMPT]" : "", acLongTag, pstC->pcRelPath);
           }
           else
           {
-            printf("  [PROSE] %-32s %6zu B (limit %s %zu/%zu)  prose=%.0f%%%s  %s\n", pstC->pcId,
+            printf("  [PROSE] %-32s %6zu B (limit %s %zu/%zu)  prose=%.0f%%%s%s  %s\n", pstC->pcId,
                    pstC->uFileBytes, stLim.pcKind, stLim.uWarnBytes, stLim.uSplitBytes,
-                   dRatio * 100.0, (DM_TRUE == bExempt) ? "  [EXEMPT]" : "", pstC->pcRelPath);
+                   dRatio * 100.0, (DM_TRUE == bExempt) ? "  [EXEMPT]" : "", acLongTag,
+                   pstC->pcRelPath);
           }
         }
         uWarnCnt++;
@@ -1502,7 +1557,10 @@ static dao_err_code_et dao__build_tool_args(dm_in const dao__cli_opt_st *pstOpt,
                  (0 == strcmp(acKey, "attribution_clarity")) || (0 == strcmp(acKey, "coverage")) ||
                  (0 == strcmp(acKey, "tier")) || (0 == strcmp(acKey, "doubles")) ||
                  (0 == strcmp(acKey, "source_chat")) || (0 == strcmp(acKey, "boundary")) ||
+                 (0 == strcmp(acKey, "user_quotes")) ||
                  (0 == strcmp(acKey, "brief_design")) || (0 == strcmp(acKey, "scale")) ||
+                 (0 == strcmp(acKey, "parent_task")) || (0 == strcmp(acKey, "expected_scale")) ||
+                 (0 == strcmp(acKey, "scale_override_ref")) ||
                  (0 == strcmp(acKey, "lane")) || (0 == strcmp(acKey, "design_review_ref")) ||
                  (0 == strcmp(acKey, "escalation_ref")) ||
                  (0 == strcmp(acKey, "work_cwd")) || (0 == strcmp(acKey, "gap")) ||
@@ -1590,8 +1648,12 @@ static dao_err_code_et dao__build_tool_args(dm_in const dao__cli_opt_st *pstOpt,
                 (0 == strcmp(pcKeyDup, "attribution_clarity")) ||
                 (0 == strcmp(pcKeyDup, "coverage")) || (0 == strcmp(pcKeyDup, "tier")) ||
                 (0 == strcmp(pcKeyDup, "doubles")) || (0 == strcmp(pcKeyDup, "source_chat")) ||
-                (0 == strcmp(pcKeyDup, "boundary")) || (0 == strcmp(pcKeyDup, "brief_design")) ||
-                (0 == strcmp(pcKeyDup, "scale")) || (0 == strcmp(pcKeyDup, "lane")) ||
+                (0 == strcmp(pcKeyDup, "boundary")) || (0 == strcmp(pcKeyDup, "user_quotes")) ||
+                (0 == strcmp(pcKeyDup, "brief_design")) ||
+                (0 == strcmp(pcKeyDup, "scale")) || (0 == strcmp(pcKeyDup, "parent_task")) ||
+                (0 == strcmp(pcKeyDup, "expected_scale")) ||
+                (0 == strcmp(pcKeyDup, "scale_override_ref")) ||
+                (0 == strcmp(pcKeyDup, "lane")) ||
                 (0 == strcmp(pcKeyDup, "design_review_ref")) ||
                 (0 == strcmp(pcKeyDup, "escalation_ref")) ||
                 (0 == strcmp(pcKeyDup, "work_cwd")) ||
@@ -1767,18 +1829,32 @@ static int dao__cmd_tool(dm_in const dao__cli_opt_st *pstOpt, dm_in const char *
   dao_sb_init(&stArgsJson);
   dao_sb_init(&stOutJson);
   eRc = dao__build_tool_args(pstOpt, iArgc, ppcArgv, &stArgsJson, &stErr);
-  if (DAO_ERR_OK == eRc)
+  if ((DAO_ERR_OK == eRc) && (DM_TRUE == dao_hub_should_forward(pstSp->pcName, pstOpt->bNoHub)))
   {
-    eRc = dao_ctx_open(pcRoot, pcFlow, &pstCtx, &stErr);
+    dao_hub_fwd_req_st stFwd;
+    memset(&stFwd, 0, sizeof(stFwd));
+    stFwd.pcRoot = pcRoot;
+    stFwd.pcTool = pstSp->pcName;
+    stFwd.pcFlow = (0 == strcmp(pstSp->pcName, "dao_resolve_gap")) ? pstOpt->pcFlow : pcFlow;
+    stFwd.pstActor = &stAct;
+    stFwd.pcArgsJson = (NULL != stArgsJson.pcData) ? stArgsJson.pcData : "{}";
+    eRc = dao_hub_forward_call(&stFwd, &stOutJson, &stErr);
   }
-  if (DAO_ERR_OK == eRc)
+  else
   {
-    memset(&stReq, 0, sizeof(stReq));
-    stReq.pstCtx = pstCtx;
-    stReq.pstActor = &stAct;
-    stReq.pcTool = pstSp->pcName;
-    stReq.pcArgsJson = (NULL != stArgsJson.pcData) ? stArgsJson.pcData : "{}";
-    eRc = dao_call(&stReq, &stOutJson, &stErr);
+    if (DAO_ERR_OK == eRc)
+    {
+      eRc = dao_ctx_open(pcRoot, pcFlow, &pstCtx, &stErr);
+    }
+    if (DAO_ERR_OK == eRc)
+    {
+      memset(&stReq, 0, sizeof(stReq));
+      stReq.pstCtx = pstCtx;
+      stReq.pstActor = &stAct;
+      stReq.pcTool = pstSp->pcName;
+      stReq.pcArgsJson = (NULL != stArgsJson.pcData) ? stArgsJson.pcData : "{}";
+      eRc = dao_call(&stReq, &stOutJson, &stErr);
+    }
   }
   if (DAO_ERR_OK != eRc)
   {
@@ -1862,6 +1938,50 @@ static int dao__cmd_serve(dm_in const dao__cli_opt_st *pstOpt, dm_in const char 
         fprintf(stderr, "error: invalid --video-port\n");
         return 1;
       }
+    }
+    else if (0 == strcmp(ppcArgv[iIdx], "--bind"))
+    {
+      if ((iIdx + 1 >= iArgc) || ('\0' == ppcArgv[iIdx + 1][0]))
+      {
+        fprintf(stderr, "error: --bind requires an IP address\n");
+        return 1;
+      }
+      stServeOpt.pcBind = ppcArgv[++iIdx];
+    }
+    else if (0 == strcmp(ppcArgv[iIdx], "--allow-host"))
+    {
+      if ((iIdx + 1 >= iArgc) || ('\0' == ppcArgv[iIdx + 1][0]))
+      {
+        fprintf(stderr, "error: --allow-host requires a comma-separated host list\n");
+        return 1;
+      }
+      stServeOpt.pcAllowHosts = ppcArgv[++iIdx];
+    }
+    else if (0 == strcmp(ppcArgv[iIdx], "--hub-token-file"))
+    {
+      if ((iIdx + 1 >= iArgc) || ('\0' == ppcArgv[iIdx + 1][0]))
+      {
+        fprintf(stderr, "error: --hub-token-file requires a file path\n");
+        return 1;
+      }
+      stServeOpt.pcHubTokenFile = ppcArgv[++iIdx];
+    }
+    else if (0 == strcmp(ppcArgv[iIdx], "--hub-propose-token-file"))
+    {
+      if ((iIdx + 1 >= iArgc) || ('\0' == ppcArgv[iIdx + 1][0]))
+      {
+        fprintf(stderr, "error: --hub-propose-token-file requires a file path\n");
+        return 1;
+      }
+      stServeOpt.pcHubProposeFile = ppcArgv[++iIdx];
+    }
+    else if ((0 == strcmp(ppcArgv[iIdx], "--hub-token")) ||
+             (0 == strncmp(ppcArgv[iIdx], "--hub-token=", 12u)))
+    {
+      fprintf(stderr,
+              "error: --hub-token is forbidden for security; use --hub-token-file or "
+              "DAO_HUB_TOKEN env\n");
+      return 1;
     }
     else if (0 == strcmp(ppcArgv[iIdx], "--exit-on-stdin-eof"))
     {
@@ -2305,7 +2425,7 @@ static int dao__cmd_help(dm_in const char *pcSub)
       {"report-gap", "dao_report_gap",
        "dao report-gap [kind=缺卡|能力缺口] [task=<T>] [layer=<道|法|术|器|势>] [card=<id>] "
        "[step=<步骤>] [goal=<目标>] [note=<说明>] [source_chat=<来源对话>] "
-       "[evidence=<现场证据>] [boundary=<反一刀切边界>]",
+       "[evidence=<现场证据>] [boundary=<反一刀切边界>] [user_quotes=<用户原话摘录|N/A>]",
        "dao --flow ti report-gap layer=势 goal=补跨流收敛规则 source_chat=壁纸 "
        "evidence=实测6/40漏收 boundary=仅适用体层治理不改业务流"},
       {"resolve-gap", "dao_resolve_gap",
@@ -2320,6 +2440,7 @@ static int dao__cmd_help(dm_in const char *pcSub)
        "checklist='{\"qi-x\":[1,2]}' not_applicable='{\"qi-x\":[3]}'"},
       {"finish", "dao_finish",
        "dao finish task=<T> outputs='[{\"path\":\"...\"}]' | no_output_reason=<why> "
+       "[checklist='{\"card\":[1,2]}'] [not_applicable='{\"card\":[3]}'] "
        "[evidence.<gate>=<text>|waive.<gate>=<reason>|gate_evidence='{...}'|waive='{...}'] "
        "[coverage=<done/total>] [tier=<L1|L2|L3|L3-script|L3-live>] [doubles=<none|loopback|mock|partial>]",
        "dao finish task=T-01 outputs='[{\"path\":\"out/shot01.png\"}]' "
@@ -2366,8 +2487,10 @@ static int dao__cmd_help(dm_in const char *pcSub)
        "[--roles \"角色1,角色2,...\"] [--force] [--json]",
        "dao --root \"$DAO_ROOT\" init-flow demo-flow --title \"演示流\" "
        "--roles \"规划,执行,质检\""},
-      {"serve", NULL, "dao serve [--port <port>] [--exit-on-stdin-eof]",
-       "dao --root . --flow video-flow serve --port 8765"}};
+      {"serve", NULL,
+       "dao serve [--port <port>] [--bind <ip>] [--allow-host <csv>] "
+       "[--hub-token-file <path>] [--hub-propose-token-file <path>] [--exit-on-stdin-eof]",
+       "dao --root . --flow ti serve --bind <LAN_IP> --port 8765 --hub-token-file <path>"}};
   const dao__help_entry_st *pstHit = NULL;
   const dao_tool_spec_st *pstSpec = NULL;
   char acTool[96];
@@ -2523,6 +2646,10 @@ static int dao__parse_global_opts(dm_in int iArgc, dm_in char **ppcArgv,
     else if (0 == strcmp(pcA, "--core-tools-only"))
     {
       pstOpt->bAllTools = DM_FALSE;
+    }
+    else if (0 == strcmp(pcA, "--no-hub"))
+    {
+      pstOpt->bNoHub = DM_TRUE;
     }
     else if (0 == strcmp(pcA, "--json"))
     {
@@ -3382,6 +3509,14 @@ static int dao__main_run(dm_in int iArgc, dm_in char **ppcArgv)
     {
       pcFlow = dao__resolve_flow(&stOpt, acFlowEnv, sizeof(acFlowEnv));
       iRc = dao__cmd_usage_probe(&stOpt, NULL, pcFlow, iRest - 1, ppcRest + 1);
+      dao_sb_free(&stRoot);
+      dao_mem_free((void *)ppcRest);
+      return iRc;
+    }
+    if (DM_TRUE == dao_hub_should_forward(ppcRest[0], stOpt.bNoHub))
+    {
+      pcFlow = dao__resolve_flow(&stOpt, acFlowEnv, sizeof(acFlowEnv));
+      iRc = dao__cmd_tool(&stOpt, NULL, pcFlow, iRest, ppcRest);
       dao_sb_free(&stRoot);
       dao_mem_free((void *)ppcRest);
       return iRc;

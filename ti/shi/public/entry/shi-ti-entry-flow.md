@@ -13,8 +13,8 @@ preconditions:
   - 可读取仓库内 yong 目录清单以确认现有业务流
   - 已收到用户第一句需求或问题
 lifecycle: 在用
-version: 5
-derived_from: dao 0.2.1 全局冷启路由势卡；v2–v4（DAO-078/088/098）；v5（DAO-099）同步 L0/L1 双池编制与冷盲 QA Clean Fresh Session 能力挂载
+version: 7
+derived_from: dao 0.2.1 全局冷启路由势卡；v6（DAO-105）；v7（DAO-111/112）同步 shi-ti-harness-default v6 短探针15s、有活才开巡检与重启补唤醒
 ---
 # shi-ti-entry-flow 全局冷启路由流程
 
@@ -73,7 +73,7 @@ flowchart TD
    - **路径 A · 一次性小活**：命中已有业务流且只做一次，直接套用该流的 L0 公共默认偏好包（内置全部公共避坑红线），零配置立刻开干；
    - **路径 B · 长期项目 / 新栏目 / 新书**：命中已有业务流且要长期迭代，由主控发 1 轮 **3 个大白话选择题**（项目在哪、偏什么风格或技术栈、有哪些绝对不能碰的红线），自动起草并落盘专属 L1 私有偏好包，以后自动继承；
    - **路径 C · 全新领域**：现有业务流都对不上（如播客、论文、教研），启动 `fa-ti-flow-bootstrap` 和 `dao init-flow` 开新流：先做权威一手调研落盘 → 搭好流程、岗位、L0 公共包与 6–10 张种子卡 → 交 1 轮 `A/B/C` 给用户拍板 → 过 3 道自动检查立刻进实战。
-5. **双层 Harness 挂载与纯净本机兜底**：冷启调用 `dao start-task` / `dao status` / `dao doctor` 读取返回的 `active_harness.cards` 与能力开关，按**外层编排（如 `shi-ti-harness-botflow`）> 内层执行 > `shi-ti-harness-default`** 顺序叠加挂载宿主适配包（同步遵循 L0/L1 五层仲裁、双池编制、冷盲 QA `Clean Fresh Session` 及 S2 唤醒守恒与 `10–15m` 事件自动取消保底保险丝正本）；无外层编排（`orchestrator="none"`）或无私有目录、无外部问题单服务时，自动回落 `shi-ti-harness-default` 与 L0 公共默认包，零报错起步。
+5. **双层 Harness 挂载与纯净本机兜底**：冷启调用 `dao start-task` / `dao status` / `dao doctor` 读取返回的 `active_harness.cards` 与能力开关，按**外层编排（如 `shi-ti-harness-botflow`）> 内层执行 > `shi-ti-harness-default`** 顺序叠加挂载宿主适配包（同步遵循 L0/L1 五层仲裁、双池编制、冷盲 QA `Clean Fresh Session` 与 S2 防僵死唤醒守恒正本，含短探针 `<=15s`、有活才开巡检与重启补唤醒，外层宿主按 L1 契约覆盖）；无外层编排（`orchestrator="none"`）或无私有目录、无外部问题单服务时，自动回落 `shi-ti-harness-default` 与 L0 公共默认包，零报错起步。
 
 ## 执行清单
 
@@ -124,4 +124,4 @@ flowchart TD
 ## 来源与继承
 
 - 挂在 `shi-ti-lead` 之下，引用 `dao-ti-01`、`dao-ti-03`、`fa-ti-flow-bootstrap`、`qi-ti-dao-engine`、`shi-ti-harness-default`。
-- 体层全局冷启路由正本；v2–v4（DAO-078/088/098）；v5（DAO-099）同步 L0/L1 双池编制与冷盲 QA `Clean Fresh Session` 能力挂载。
+- 体层全局冷启路由正本；v2–v6（DAO-078–105）；v7（DAO-111/112）同步 `shi-ti-harness-default` v6 短探针 `<=15s`、有活才开巡检与重启补唤醒契约。

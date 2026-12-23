@@ -326,6 +326,11 @@ void dao_st_task_free(dm_io dao_task_st *pstT)
   dao_mem_free(pstT->pcReworkOf);
   dao_mem_free(pstT->pcEscalationRef);
   dao_mem_free(pstT->pcScale);
+  dao_mem_free(pstT->pcParentTask);
+  dao_mem_free(pstT->pcExpectedScale);
+  dao_mem_free(pstT->pcScaleOverrideRef);
+  dao_mem_free(pstT->pcScaleDowngradeFrom);
+  dao_mem_free(pstT->pcScaleDowngradeSource);
   dao_mem_free(pstT->pcLane);
   dao_mem_free(pstT->pcDesignReviewRef);
   dao_mem_free(pstT->pcBriefDesign);
@@ -335,6 +340,9 @@ void dao_st_task_free(dm_io dao_task_st *pstT)
   dao_sv_free(&pstT->stViewedCards);
   dao_sv_free(&pstT->stSearchedLayers);
   dao_kv_free(&pstT->stSearchedQueries);
+  dao_mem_free(pstT->pcStartGitTop);
+  dao_mem_free(pstT->pcStartGitHead);
+  dao_kv_free(&pstT->stStartGitDirtyHashes);
   memset(pstT, 0, sizeof(*pstT));
   return;
 }
@@ -1013,6 +1021,9 @@ static void dao__state_free_tail(dm_io dao_state_st *pstState)
     dao_mem_free(pstTr->pcClaimVsActual);
     dao_sv_free(&pstTr->stDiscrepancies);
     dao_sv_free(&pstTr->stGitDiffFiles);
+    dao_mem_free(pstTr->pcGitTop);
+    dao_mem_free(pstTr->pcGitHead);
+    dao_kv_free(&pstTr->stGitDirtyHashes);
   }
   dao_mem_free(pstState->pstTraces);
   dao_sv_free(&pstState->stBadLines);
@@ -1092,6 +1103,8 @@ void dao_state_free(dm_io dao_state_st *pstState)
     dao_mem_free(pstG->pcSourceChat);
     dao_mem_free(pstG->pcEvidence);
     dao_mem_free(pstG->pcBoundary);
+    dao_mem_free(pstG->pcUserQuotes);
+    dao_mem_free(pstG->pcOriginDevice);
     dao_mem_free(pstG->pcResolved);
   }
   dao_mem_free(pstState->pstGaps);

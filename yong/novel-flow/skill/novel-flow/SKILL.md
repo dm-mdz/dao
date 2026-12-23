@@ -31,7 +31,8 @@ dao --root "$DAO_ROOT" --flow novel-flow --role 岗位 --name "主笔·<名>" --
 
 # 3) 质检岗（整波写通后全新 0 压缩唯一冷盲，交 G-novel-blind-qc-pass 证据）
 dao --root "$DAO_ROOT" --flow novel-flow --role 质检 --name "质检·<名>" --model "<模型名>" \
-  select-chain task=<T> cards='["dao-novel-01","fa-novel-blind-qc","shu-novel-continuity-ledger","shu-novel-prose-craft"]' reason="整波六维独立冷盲终审"
+  select-chain task=<T> cards='["dao-novel-01","fa-novel-blind-qc"]' reason="整波六维独立冷盲终审"
+# 注：fa-novel-blind-qc 无下挂子卡，引擎自动跳过术/器进「待回填」；参考卡（shu-ti-blind-review/shu-novel-continuity-ledger/shu-novel-prose-craft）按需用只读 dao view 查阅
 dao --root "$DAO_ROOT" --flow novel-flow --role 质检 --name "质检·<名>" --model "<模型名>" \
   finish task=<T> no_output_reason="只读盲审落 dao review" achieved=达到 effect=5 result="六维冷盲PASS" \
   evidence.G-novel-blind-qc-pass='review_id=<R>; P0=0 P1=0; 六维实证通过'

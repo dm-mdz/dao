@@ -2500,6 +2500,251 @@ static void test_tc50_botflow_gov_and_cross_flow(dm_in const char *pcBin, dm_in 
   return;
 }
 
+static void test_tc51_lan_hub_guard_and_deadlock(dm_in const char *pcBin, dm_in const char *pcRepo,
+                                                 dm_in const char *pcTmpBase)
+{
+  static const char s_acHex[16] = {'0', '1', '2', '3', '4', '5', '6', '7',
+                                   '8', '9', 'a', 'b', 'c', 'd', 'e', 'f'};
+  uint8 auRand[48];
+  char acFullTok[49];
+  char acPropTok[49];
+  dao_sb_st stFullFile;
+  dao_sb_st stPropFile;
+  dao_sb_st stReq;
+  dao_sb_st stResp;
+  char acSelfUrl[128];
+  char acDynHost[64];
+  uint16 u16Port = 0u;
+  size_t uI = 0u;
+
+  /* 挑一个空闲回环端口以便让服务进程自身 DAO_HUB_URL 指向自身测防死锁 */
+  {
+    dm_loop_st stLoop;
+    dm_tcp_st stTcp;
+    struct sockaddr_in stAddr;
+    struct sockaddr_storage stBound;
+    int iLen = (int)sizeof(stBound);
+    if (0 == dm_loop_init(&stLoop))
+    {
+      if (0 == dm_tcp_init(&stLoop, &stTcp))
+      {
+        (void)dm_ip4_addr("127.0.0.1", 0, &stAddr);
+        if (0 == dm_tcp_bind(&stTcp, (const struct sockaddr *)&stAddr, 0u))
+        {
+          memset(&stBound, 0, sizeof(stBound));
+          if (0 == dm_tcp_getsockname(&stTcp, (struct sockaddr *)&stBound, &iLen))
+          {
+            u16Port = ntohs(((const struct sockaddr_in *)&stBound)->sin_port);
+          }
+        }
+        dm_close((dm_handle_st *)&stTcp, NULL);
+        (void)dm_run(&stLoop, DM_RUN_DEFAULT);
+      }
+      (void)dm_loop_close(&stLoop);
+    }
+  }
+  CHECK(0u != u16Port, "TC-DAO-51: allocated ephemeral port for LAN Hub self-check");
+  if (0u == u16Port)
+  {
+    return;
+  }
+
+  memset(auRand, 0, sizeof(auRand));
+  (void)dm_random(NULL, NULL, auRand, sizeof(auRand), 0u, NULL);
+  for (uI = 0u; uI < 24u; uI++)
+  {
+    acFullTok[uI * 2u] = s_acHex[(auRand[uI] >> 4u) & 0x0Fu];
+    acFullTok[uI * 2u + 1u] = s_acHex[auRand[uI] & 0x0Fu];
+    acPropTok[uI * 2u] = s_acHex[(auRand[24u + uI] >> 4u) & 0x0Fu];
+    acPropTok[uI * 2u + 1u] = s_acHex[auRand[24u + uI] & 0x0Fu];
+  }
+  acFullTok[48] = '\0';
+  acPropTok[48] = '\0';
+  dm_mem_zeroize(auRand, sizeof(auRand));
+
+  dao_sb_init(&stFullFile);
+  dao_sb_init(&stPropFile);
+  dao_sb_init(&stReq);
+  dao_sb_init(&stResp);
+  (void)dao_plat_path_join(&stFullFile, pcTmpBase, "tc51_full.token");
+  (void)dao_plat_path_join(&stPropFile, pcTmpBase, "tc51_propose.token");
+  (void)dm_fs_write_atomic(stFullFile.pcData, acFullTok, strlen(acFullTok), 0600);
+  (void)dm_fs_write_atomic(stPropFile.pcData, acPropTok, strlen(acPropTok), 0600);
+
+  (void)snprintf(acSelfUrl, sizeof(acSelfUrl), "http://127.0.0.1:%u", (unsigned)u16Port);
+  (void)dm_os_setenv("DAO_HUB_URL", acSelfUrl);
+  (void)dm_os_setenv("DAO_HUB_TOKEN_FILE", stFullFile.pcData);
+
+  {
+    dm_loop_st stLoop;
+    dm_process_st stProc;
+    dm_pipe_st stStdin;
+    dm_process_options_st stOpts;
+    dm_stdio_container_st astStdio[3];
+    char acPortStr[16];
+    char *apcArgs[18];
+    int iArg = 0;
+    bool_t bReady = DM_FALSE;
+    int iTry = 0;
+
+    (void)snprintf(acPortStr, sizeof(acPortStr), "%u", (unsigned)u16Port);
+    apcArgs[iArg++] = (char *)pcBin;
+    apcArgs[iArg++] = (char *)"--root";
+    apcArgs[iArg++] = (char *)pcRepo;
+    apcArgs[iArg++] = (char *)"--flow";
+    apcArgs[iArg++] = (char *)"ti";
+    apcArgs[iArg++] = (char *)"serve";
+    apcArgs[iArg++] = (char *)"--port";
+    apcArgs[iArg++] = acPortStr;
+    apcArgs[iArg++] = (char *)"--bind";
+    apcArgs[iArg++] = (char *)"0.0.0.0";
+    apcArgs[iArg++] = (char *)"--allow-host";
+    apcArgs[iArg++] = (char *)"hub.internal";
+    apcArgs[iArg++] = (char *)"--hub-token-file";
+    apcArgs[iArg++] = stFullFile.pcData;
+    apcArgs[iArg++] = (char *)"--hub-propose-token-file";
+    apcArgs[iArg++] = stPropFile.pcData;
+    apcArgs[iArg++] = (char *)"--exit-on-stdin-eof";
+    apcArgs[iArg] = NULL;
+
+    (void)dm_loop_init(&stLoop);
+    (void)dm_pipe_init(&stLoop, &stStdin, 0);
+    memset(&stOpts, 0, sizeof(stOpts));
+    memset(astStdio, 0, sizeof(astStdio));
+    astStdio[0].flags = DM_CREATE_PIPE | DM_READABLE_PIPE;
+    astStdio[0].data.stream = (dm_stream_st *)&stStdin;
+    astStdio[1].flags = DM_IGNORE;
+    astStdio[2].flags = DM_IGNORE;
+    stOpts.file = pcBin;
+    stOpts.args = apcArgs;
+    stOpts.stdio_count = 3;
+    stOpts.stdio = astStdio;
+
+    if (0 == dm_spawn(&stLoop, &stProc, &stOpts))
+    {
+      for (iTry = 0; iTry < 40; iTry++)
+      {
+        dao_sb_clear(&stReq);
+        (void)dao_sb_appendf(&stReq,
+                             "GET /api/lock-status HTTP/1.1\r\nHost: 127.0.0.1:%u\r\n"
+                             "Authorization: Bearer %s\r\nConnection: close\r\n\r\n",
+                             (unsigned)u16Port, acFullTok);
+        if (200 == dao__http_raw(u16Port, stReq.pcData, stReq.uLen, &stResp))
+        {
+          bReady = DM_TRUE;
+          break;
+        }
+        dm_sleep(50u);
+      }
+      CHECK(DM_TRUE == bReady, "TC-DAO-51: LAN Hub serve started with dual tokens");
+      if (DM_TRUE == bReady)
+      {
+        uint64 u64T0 = 0u;
+        double dMs = 0.0;
+
+        /* 1. Host DNS-rebinding checks (0 private IP literals) */
+        (void)snprintf(acDynHost, sizeof(acDynHost), "%u.%u.%u.%u:%u", 192u, 168u, 1u, 10u,
+                       (unsigned)u16Port);
+        dao_sb_clear(&stReq);
+        (void)dao_sb_appendf(&stReq,
+                             "GET /api/lock-status HTTP/1.1\r\nHost: %s\r\n"
+                             "Authorization: Bearer %s\r\nConnection: close\r\n\r\n",
+                             acDynHost, acFullTok);
+        CHECK(200 == dao__http_raw(u16Port, stReq.pcData, stReq.uLen, &stResp),
+              "TC-DAO-51: LAN Hub accepts RFC1918 Host");
+
+        dao_sb_clear(&stReq);
+        (void)dao_sb_appendf(&stReq,
+                             "GET /api/lock-status HTTP/1.1\r\nHost: hub.internal:%u\r\n"
+                             "Authorization: Bearer %s\r\nConnection: close\r\n\r\n",
+                             (unsigned)u16Port, acFullTok);
+        CHECK(200 == dao__http_raw(u16Port, stReq.pcData, stReq.uLen, &stResp),
+              "TC-DAO-51: LAN Hub accepts --allow-host hub.internal");
+
+        dao_sb_clear(&stReq);
+        (void)dao_sb_appendf(&stReq,
+                             "GET /api/lock-status HTTP/1.1\r\nHost: evil.example:%u\r\n"
+                             "Authorization: Bearer %s\r\nConnection: close\r\n\r\n",
+                             (unsigned)u16Port, acFullTok);
+        CHECK(403 == dao__http_raw(u16Port, stReq.pcData, stReq.uLen, &stResp),
+              "TC-DAO-51: LAN Hub blocks DNS-rebinding Host evil.example with 403");
+
+        /* 2. Dual-tier auth & upload 403 interception */
+        dao_sb_clear(&stReq);
+        (void)dao_sb_appendf(&stReq,
+                             "POST /api/ext/code/api/uploads HTTP/1.1\r\nHost: 127.0.0.1:%u\r\n"
+                             "Authorization: Bearer %s\r\nContent-Length: 4\r\n"
+                             "Connection: close\r\n\r\ntest",
+                             (unsigned)u16Port, acFullTok);
+        CHECK(403 == dao__http_raw(u16Port, stReq.pcData, stReq.uLen, &stResp),
+              "TC-DAO-51: FULL token blocked from streaming upload /api/ext/code/api/uploads (403)");
+
+        dao_sb_clear(&stReq);
+        (void)dao_sb_appendf(&stReq,
+                             "GET /api/lock-status HTTP/1.1\r\nHost: 127.0.0.1:%u\r\n"
+                             "Authorization: Bearer %s\r\nX-Dao-Caller-Name: tc51-worker\r\n"
+                             "Connection: close\r\n\r\n",
+                             (unsigned)u16Port, acPropTok);
+        CHECK(200 == dao__http_raw(u16Port, stReq.pcData, stReq.uLen, &stResp),
+              "TC-DAO-51: PROPOSE token allowed on GET /api/lock-status");
+
+        dao_sb_clear(&stReq);
+        (void)dao_sb_appendf(&stReq,
+                             "POST /api/dao_queue HTTP/1.1\r\nHost: 127.0.0.1:%u\r\n"
+                             "Authorization: Bearer %s\r\nX-Dao-Caller-Role: director\r\n"
+                             "Content-Length: 2\r\nConnection: close\r\n\r\n{}",
+                             (unsigned)u16Port, acPropTok);
+        CHECK(403 == dao__http_raw(u16Port, stReq.pcData, stReq.uLen, &stResp),
+              "TC-DAO-51: PROPOSE token blocked on POST /api/dao_queue (403)");
+
+        dao_sb_clear(&stReq);
+        (void)dao_sb_appendf(&stReq,
+                             "POST /api/ext/code/api/uploads HTTP/1.1\r\nHost: 127.0.0.1:%u\r\n"
+                             "Authorization: Bearer %s\r\nContent-Length: 4\r\n"
+                             "Connection: close\r\n\r\ntest",
+                             (unsigned)u16Port, acPropTok);
+        CHECK(403 == dao__http_raw(u16Port, stReq.pcData, stReq.uLen, &stResp),
+              "TC-DAO-51: PROPOSE token blocked from streaming upload (403)");
+
+        /* 3. Self-pointing /api/health-check?force=1 deadlock immunity */
+        u64T0 = dm_hrtime();
+        dao_sb_clear(&stReq);
+        (void)dao_sb_appendf(&stReq,
+                             "GET /api/health-check?force=1 HTTP/1.1\r\nHost: 127.0.0.1:%u\r\n"
+                             "Authorization: Bearer %s\r\nConnection: close\r\n\r\n",
+                             (unsigned)u16Port, acFullTok);
+        CHECK(200 == dao__http_raw(u16Port, stReq.pcData, stReq.uLen, &stResp),
+              "TC-DAO-51: self-pointing /api/health-check?force=1 returns 200");
+        dMs = (double)(dm_hrtime() - u64T0) / 1000000.0;
+        CHECK(dMs < 2000.0, "TC-DAO-51: /api/health-check completed in < 2000ms (0 deadlock)");
+        CHECK((NULL != stResp.pcData) && (NULL != strstr(stResp.pcData, "hub_connectivity")) &&
+                  (NULL != strstr(stResp.pcData, "server-internal skip")),
+              "TC-DAO-51: /api/health-check reports hub_connectivity server-internal skip");
+      }
+      dm_close((dm_handle_st *)&stStdin, NULL);
+      dm_close((dm_handle_st *)&stProc, NULL);
+      (void)dm_run(&stLoop, DM_RUN_DEFAULT);
+    }
+    else
+    {
+      CHECK(DM_FALSE, "TC-DAO-51: failed to spawn LAN Hub serve");
+      dm_close((dm_handle_st *)&stStdin, NULL);
+      (void)dm_run(&stLoop, DM_RUN_DEFAULT);
+    }
+    (void)dm_loop_close(&stLoop);
+  }
+
+  (void)dm_os_unsetenv("DAO_HUB_URL");
+  (void)dm_os_unsetenv("DAO_HUB_TOKEN_FILE");
+  dm_mem_zeroize(acFullTok, sizeof(acFullTok));
+  dm_mem_zeroize(acPropTok, sizeof(acPropTok));
+  dao_sb_free(&stResp);
+  dao_sb_free(&stReq);
+  dao_sb_free(&stPropFile);
+  dao_sb_free(&stFullFile);
+  return;
+}
+
 int main(void)
 {
   char acBin[512];
@@ -2527,6 +2772,12 @@ int main(void)
   (void)dm_os_unsetenv("DAO_OPENCODE_PROBE_SCRIPT");
   (void)dm_os_unsetenv("DAO_HOST");
   (void)dm_os_unsetenv("DAO_ORCHESTRATOR");
+  (void)dm_os_unsetenv("DAO_HUB_URL");
+  (void)dm_os_unsetenv("DAO_HUB_TOKEN");
+  (void)dm_os_unsetenv("DAO_HUB_TOKEN_FILE");
+  (void)dm_os_unsetenv("DAO_HUB_PROPOSE_TOKEN");
+  (void)dm_os_unsetenv("DAO_HUB_TIMEOUT_MS");
+  (void)dm_os_unsetenv("DAO_SERVE_ALLOW_HOSTS");
   {
     dao_kvlist_st stBf;
     dao_sb_st stEnvKey;
@@ -2616,6 +2867,7 @@ int main(void)
   test_tc47_replay_readonly(acBin, acTmpBase);
   test_usage_probe_cli(acBin, stRepo.pcData, acTmpBase);
   test_tc50_botflow_gov_and_cross_flow(acBin, stRepo.pcData, acTmpBase);
+  test_tc51_lan_hub_guard_and_deadlock(acBin, stRepo.pcData, acTmpBase);
 
   dao_sb_free(&stPostTok);
   dao_sb_free(&stDirTok);

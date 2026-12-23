@@ -1,8 +1,9 @@
 # dao 关联文件防漏改配置（ti/coupled.toml）
-# 由 `dao couple-check` 与代码/卡片内的 Google 式 `LINT.IfChange(<label>)` /
-# `LINT.ThenChange(<path>[:<label>])` 注释锚点配合使用：
-# - 单向规则（trigger -> targets）：正本配置或总流程改动时，提醒核对下游同步文档/脚本，避免反向误报；
-# - 双向规则（files）：必须成对维护的文档或入口，改任一方即提醒核对另一方；
+# 由 `dao couple-check` 与代码/卡片内的行内 `LINT.IfChange(<label>)` /
+# `LINT.ThenChange(<path>[:<label>])` 注释锚点配合使用，严格执行「两层分层契约」：
+# - 双向规则（files = [...]）：硬同步对，必须成对维护，严禁使用 `--allow-skip` 跳过；
+# - 单向规则（trigger -> targets）：SSOT→指针组，仅唯一正本写全文，其余联动目标只核
+#   「无语义冲突 + 有效 1 行指针」，严禁为过检查把全文抄进全部下游，亦严禁滥用 `--allow-skip`；
 # - 段落级互锁统一用行内 `LINT.IfChange / LINT.ThenChange` 精确到行号，做到低噪声零「狼来了」。
 # 语法严格遵循 dao_toml.c 原生支持的 `[couple.<id>]` 命名表结构，全仓仅使用仓库相对路径。
 
@@ -123,10 +124,11 @@ targets = [
 ]
 
 [couple.ti_handoff_sync]
-name = "交接与纵向领域带队术正本 -> 入口势卡/一线基线/技能/注入模板同步"
+name = "交接/验收术语与纵向领域带队术正本 -> 入口势卡/一线基线/技能/注入模板指针同步"
 trigger = [
   "ti/shu/public/shu-ti-handoff.md",
   "ti/shu/public/shu-ti-wave-foreman.md",
+  "ti/shu/public/shu-ti-acceptance-terms.md",
 ]
 targets = [
   "ti/shi/public/shi-ti-lead.md",
@@ -159,12 +161,88 @@ targets = [
 ]
 
 [couple.code_flow_concurrency_sync]
-name = "code-flow 并发甜点法卡 -> Worktree双轨/总路由/技能同步"
+name = "code-flow 并发与批次列车法卡 -> 固定工作区/总路由/技能指针同步"
 trigger = [
   "yong/code-flow/fa/public/fa-code-wbs-concurrency.md",
+  "yong/code-flow/fa/public/fa-code-batch-train.md",
 ]
 targets = [
   "yong/code-flow/shu/public/shu-code-worktree-merge.md",
   "yong/code-flow/shi/public/workflow/shi-code-workflow.md",
+  "yong/code-flow/skill/code-flow/SKILL.md",
+]
+
+[couple.ti_qa_gate_alignment]
+name = "体层 QA 关口与冷盲审正本 -> 薄主控/自升级流程/总技能 U0/U1 审位同步"
+trigger = [
+  "ti/shi/public/update/roles/shi-ti-update-qa.md",
+  "ti/shu/public/shu-ti-blind-review.md",
+]
+targets = [
+  "ti/shi/public/shi-ti-lead.md",
+  "ti/shi/public/update/shi-ti-update-flow.md",
+  "ti/skill/dao/SKILL.md",
+]
+
+[couple.ti_p0_prompt_craft_sync]
+name = "P0 提示词分层与反膨胀工艺正本 -> 改卡判断法与体层总技能同步"
+trigger = [
+  "ti/shu/public/shu-ti-agent-doc-craft.md",
+]
+targets = [
+  "ti/fa/public/fa-ti-revise.md",
+  "ti/skill/dao/SKILL.md",
+]
+
+[couple.ti_qa_handoff_pack_sync]
+name = "体层冷盲审两段式与交接契约正本 -> BotFlow 五岗交接与研发流质检卡同步"
+trigger = [
+  "ti/shu/public/shu-ti-blind-review.md",
+]
+targets = [
+  "ti/shi/public/harness/shi-ti-harness-botflow.md",
+  "yong/code-flow/shi/public/workflow/roles/shi-code-team-qa.md",
+]
+
+[couple.ti_boundary_whitelist_sync]
+name = "有界动态白名单与极小微修快通正本 -> 薄主控入口/体层总技能指针同步"
+trigger = [
+  "ti/shu/public/shu-ti-boundary-whitelist.md",
+]
+targets = [
+  "ti/shi/public/shi-ti-lead.md",
+  "ti/skill/dao/SKILL.md",
+]
+
+[couple.ti_tier_dispatch_sync]
+name = "两级解耦调度与不越级正本 -> 薄主控入口/体层总技能/BotFlow宿主包指针同步"
+trigger = [
+  "ti/shu/public/shu-ti-tier-dispatch.md",
+]
+targets = [
+  "ti/shi/public/shi-ti-lead.md",
+  "ti/skill/dao/SKILL.md",
+  "ti/shi/public/harness/shi-ti-harness-botflow.md",
+]
+
+[couple.code_rc_pipeline_sync]
+name = "code-flow 双缓冲流水线测试与指纹增量S5b正本 -> 验证法/测试岗/研发技能指针同步"
+trigger = [
+  "yong/code-flow/shu/public/shu-code-rc-pipeline-verify.md",
+]
+targets = [
+  "yong/code-flow/fa/public/fa-code-verify.md",
+  "yong/code-flow/shi/public/workflow/roles/shi-code-team-test.md",
+  "yong/code-flow/skill/code-flow/SKILL.md",
+]
+
+[couple.code_prepack_funnel_sync]
+name = "code-flow 打包前发现漏斗与定时器感知压测正本 -> 验证法/测试岗/研发技能指针同步"
+trigger = [
+  "yong/code-flow/shu/public/shu-code-prepack-funnel-soak.md",
+]
+targets = [
+  "yong/code-flow/fa/public/fa-code-verify.md",
+  "yong/code-flow/shi/public/workflow/roles/shi-code-team-test.md",
   "yong/code-flow/skill/code-flow/SKILL.md",
 ]

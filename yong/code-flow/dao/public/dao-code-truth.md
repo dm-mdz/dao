@@ -13,15 +13,17 @@ preconditions:
   - 具备可独立复核的一手证据通道（退出码、日志、实机截图或抓包）
   - 明确区分单测、接口冒烟、脚本压测与人手实景黄金旅程口径
 lifecycle: 在用
-version: 9
-derived_from: BotFlow AGENTS.md；v5–v8 定 gates、替身边界、L3-script/L3-live、桌面三轨与原入口保留；v9（DAO-088）齐口 DAO-086 批量 GUI 批跑拼图与直接视觉实证边界
+version: 10
+derived_from: 端到端产品真实性与证据铁律正本；v10（DAO-105）保道层核心原则并下沉批量 GUI 细则至 shu-code-e2e-penetration
 ---
 # dao-code-truth 端到端产品真实性与证据铁律
 
 ## 原则
 
 1. **单测与脚本压测均不等同人手可用**：单测、无头冒烟、`jsdom`、假传输仅属 L1；L3 严分 **`[L3-脚本]`（`L3-script`：脚本/后台基准真硬件）** 与 **`[L3-实景]`（`L3-live`：人手交互端到端）**。所有性能/延迟/连通指标必紧贴层级徽章（`[L1单测]`/`[L1回环]`/`[L1-Mock]`/`[L3-脚本]`/`[L3-实景:设备名]`），禁抹出处或拿脚本冒充人手可用。
-2. **黄金旅程 5 铁律 + 桌面三轨与权限弹窗禁点（`G-core-path`）**：宣称可用必过主链 5 铁律——① 真对象真环境（真产物+真后端+真引擎+最小 `PATH`）；② 链路禁绕过；③ 只认用户可见结果（`RPC ok`/`DOM` 不算）；④ 禁静默降级（构建/签名/部署失败如静默回退 `adhoc`、驱动同版本忽略必非 0 阻断）；⑤ 阴性对照必红。原生弹层、输入法组字、文件框、拖拽属 CDP 盲区，须真实输入补测（**系统权限/安全弹窗如 UAC/Keychain/TCC 绝对禁点，必停手交用户**）。**禁借红线跳 L3（遵桌面三轨 + DAO-086 批量 GUI）**：当轮明示实机测试自动受控放行目标应用非破坏 `cua-driver` 实操（切前台前提示 1 句、测完还原），多步 GUI 优先脚本批跑（`run_script`/`run_steps`）+ 每步本地落图 + `cua_batch_runner.py` 机检拼图终局一次审图（图形/音视频/长连过像素非黑屏、跨心跳稳跑 `≥ 15–30s`、真关窗零死锁零残留与日志 `0 ERROR/超时` 终态 4 准入；单步只读/人工停点/纯 CLI 豁免）；非实机场景须申请放行窗口，未放行只标「待真机实景验收」（`achieved=部分`），绝不报已修好。
+2. **黄金旅程 5 铁律 + 桌面三轨与权限弹窗禁点（`G-core-path`）**：
+   - **主链 5 铁律与盲区补测**：宣称可用必过主链 5 铁律——① 真对象真环境（真产物+真后端+真引擎+最小 `PATH`）；② 链路禁绕过；③ 只认用户可见结果（`RPC ok`/`DOM` 不算）；④ 禁静默降级（构建/签名/部署失败如静默回退 `adhoc`、驱动同版本忽略必非 0 阻断）；⑤ 阴性对照必红。原生弹层、输入法组字、文件框、拖拽属 CDP 盲区，须真实输入补测（**系统权限/安全弹窗如 UAC/Keychain/TCC 绝对禁点，必停手交用户**）。
+   - **禁借红线跳 L3（遵桌面三轨）**：当轮明示实机测试自动受控放行目标应用非破坏实操（切前台前提示 1 句、测完还原），多步 GUI 批跑拼图工具与终态 4 准入细则详 `shu-code-e2e-penetration`；非实机场景须申请放行窗口，未放行只标「待真机实景验收」（`achieved=部分`），绝不报已修好。
 3. **禁开发自证，先核实再开口**：制作方与子 AI 自报经独立 QA/红队或主控亲验一手证据前属未验证，禁沿用旧测。
 4. **零假数据、零桩、零假控件与原入口保留（`G-no-stub`）**：生产严禁桩、mock 钩子、演示回退、模拟成功假按钮、幽灵字段或 Emoji 占位；**已确认但暂未实现的原 UI 入口禁擅删，须保留并在原流程如实说明未实现**（遵 `fa-ti-test-double-boundary`、`dao-code-arch`）。
 5. **锚点 + `[未核实]` + `dao finish` 交账**：非平凡结论附锚点，未实查标 `[未核实]`；`dao finish` 填齐 `coverage=<done/total>`、`tier=<L1|L2|L3|L3-script|L3-live>`、`doubles=<none|loopback|mock|partial>` 与 `evidence.<gate>`（或合理 `waive.<gate>`）。
@@ -60,7 +62,7 @@ derived_from: BotFlow AGENTS.md；v5–v8 定 gates、替身边界、L3-script/L
 
 - **`G-no-stub`**：零桩/假控件，未实现原入口保留说明，见 `fa-ti-test-double-boundary`。
 - **`G-core-path`**：5 铁律、非 0 阻断与 CDP 补测，见 `fa-code-verify`（缺项报 `GATE_EVIDENCE_MISSING`）。
-- **关联**：深水排雷 → `fa-code-redteam`；防幻觉交接 → `shu-ti-handoff`。
+- **关联**：深水排雷 → `fa-code-redteam`；批量 GUI 批跑与终态 4 准入 → `shu-code-e2e-penetration`；高频验收口径 → `shu-ti-acceptance-terms`。
 
 ## 做到什么算好
 
@@ -76,4 +78,4 @@ derived_from: BotFlow AGENTS.md；v5–v8 定 gates、替身边界、L3-script/L
 
 ## 来源与继承
 
-- `code-flow` 根道卡（`parent: []`），下挂 `fa-code-verify`/`fa-code-redteam`，引用 `fa-ti-test-double-boundary`、`dao-code-arch`；v8–v9（`DAO-068`/`DAO-088`）补桌面三轨、权限弹窗禁点、原入口保留与批量 GUI 直接视觉实证边界。
+- `code-flow` 根道卡（`parent: []`），下挂 `fa-code-verify`/`fa-code-redteam`，引用 `fa-ti-test-double-boundary`、`dao-code-arch`；v10（DAO-105）保道层防造假与实证核心，将批量 GUI 工具名与终态 4 准入细则指针下沉至 `shu-code-e2e-penetration`。

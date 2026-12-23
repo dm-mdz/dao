@@ -535,6 +535,59 @@ static const dao_trace_snapshot_st *dao__find_latest_trace(dm_in const dao_state
   return pstBest;
 }
 
+static bool_t dao__a5_kv_equal(dm_in const dao_kvlist_st *pstA, dm_in const dao_kvlist_st *pstB)
+{
+  size_t uIdx = 0u;
+
+  if (pstA->uLen != pstB->uLen)
+  {
+    return DM_FALSE;
+  }
+  for (uIdx = 0u; uIdx < pstA->uLen; uIdx++)
+  {
+    const char *pcValB = dao_kv_get(pstB, pstA->pstItems[uIdx].pcKey);
+    if ((NULL == pcValB) || (NULL == pstA->pstItems[uIdx].pcVal) ||
+        (0 != strcmp(pstA->pstItems[uIdx].pcVal, pcValB)))
+    {
+      return DM_FALSE;
+    }
+  }
+  return DM_TRUE;
+}
+
+static bool_t dao__a5_both_probed(dm_in const dao_task_st *pstOther,
+                                  dm_in const dao_trace_snapshot_st *pstTr)
+{
+  return ((DM_TRUE == pstOther->bStartGitProbed) && (DM_TRUE == pstTr->bGitDirtyHashesProbed) &&
+          (NULL != pstOther->pcStartGitTop) && (NULL != pstTr->pcGitTop))
+             ? DM_TRUE
+             : DM_FALSE;
+}
+
+static bool_t dao__a5_same_repo(dm_in const dao_task_st *pstOther,
+                                dm_in const dao_trace_snapshot_st *pstTr)
+{
+  return ((DM_TRUE == dao__a5_both_probed(pstOther, pstTr)) &&
+          (0 == strcmp(pstOther->pcStartGitTop, pstTr->pcGitTop)))
+             ? DM_TRUE
+             : DM_FALSE;
+}
+
+static bool_t dao__a5_baseline_unchanged(dm_in const dao_task_st *pstOther,
+                                         dm_in const dao_trace_snapshot_st *pstTr)
+{
+  if (DM_FALSE == dao__a5_same_repo(pstOther, pstTr))
+  {
+    return DM_FALSE;
+  }
+  if ((NULL == pstOther->pcStartGitHead) || (NULL == pstTr->pcGitHead) ||
+      (0 != strcmp(pstOther->pcStartGitHead, pstTr->pcGitHead)))
+  {
+    return DM_FALSE;
+  }
+  return dao__a5_kv_equal(&pstOther->stStartGitDirtyHashes, &pstTr->stGitDirtyHashes);
+}
+
 dao_err_code_et dao_eng_trace(dm_io dao_call_ctx_st *pstC, dm_in const dao_json_st *pstArgs,
                               dm_out dao_json_st **ppstOut, dm_out dao_error_st *pstErr)
 {
@@ -582,6 +635,11 @@ dao_err_code_et dao_eng_trace(dm_io dao_call_ctx_st *pstC, dm_in const dao_json_
       dao_jset_sv(pstTrObj, "discrepancies", &pstBestTr->stDiscrepancies);
       dao_jset_bool(pstTrObj, "git_diff_probed", pstBestTr->bGitDiffProbed);
       dao_jset_sv(pstTrObj, "git_diff_files", &pstBestTr->stGitDiffFiles);
+      if ((pstBestTr->stGitDiffFiles.uLen > 0u) &&
+          (DM_TRUE == dao__a5_baseline_unchanged(pstT, pstBestTr)))
+      {
+        dao_jset_bool(pstTrObj, "inherited_dirty_unchanged", DM_TRUE);
+      }
       dao_jset_int(pstTrObj, "compact_count", (int64)pstBestTr->u32CompactCount);
       dao_jset_int(pstTrObj, "peak_context", (int64)pstBestTr->u64PeakContext);
       dao_jset_str(pstTrObj, "zone", ('\0' != pstBestTr->acZone[0]) ? pstBestTr->acZone : "GREEN");
@@ -597,8 +655,36 @@ dao_err_code_et dao_eng_trace(dm_io dao_call_ctx_st *pstC, dm_in const dao_json_
       {
         dao_jset_str(pstTrObj, "doubles", pstBestTr->acDoubles);
       }
+      if ('\0' != pstBestTr->acScale[0])
+      {
+        dao_jset_str(pstTrObj, "scale", pstBestTr->acScale);
+      }
+      dao_jset_bool(pstTrObj, "scale_downgrade", pstBestTr->bScaleDowngrade);
+      if ('\0' != pstBestTr->acScaleDowngradeFrom[0])
+      {
+        dao_jset_str(pstTrObj, "scale_downgrade_from", pstBestTr->acScaleDowngradeFrom);
+      }
+      if ('\0' != pstBestTr->acScaleOverrideRef[0])
+      {
+        dao_jset_str(pstTrObj, "scale_override_ref", pstBestTr->acScaleOverrideRef);
+      }
       (void)dao_json_obj_set(pstOut, "trace_snapshot", pstTrObj);
     }
+  }
+  dao_jset_bool(pstOut, "scale_downgrade", pstT->bScaleDowngrade);
+  if (DM_TRUE == pstT->bScaleDowngrade)
+  {
+    char acAlert[256];
+    const char *pcFrom = (NULL != pstT->pcScaleDowngradeFrom) ? pstT->pcScaleDowngradeFrom
+                                                              : "unknown";
+    const char *pcTo =
+        ((NULL != pstT->pcScale) && ('\0' != pstT->pcScale[0])) ? pstT->pcScale : "medium";
+    const char *pcRef = (NULL != pstT->pcScaleOverrideRef) ? pstT->pcScaleOverrideRef : "none";
+    const char *pcSrc = (NULL != pstT->pcScaleDowngradeSource) ? pstT->pcScaleDowngradeSource
+                                                               : "unknown";
+    (void)snprintf(acAlert, sizeof(acAlert), "[SCALE_DOWNGRADE] %s->%s via %s (source=%s)", pcFrom,
+                   pcTo, pcRef, pcSrc);
+    dao_jset_str(pstOut, "scale_downgrade_alert", acAlert);
   }
   *ppstOut = pstOut;
   return DAO_ERR_OK;
@@ -655,13 +741,62 @@ static dao_err_code_et dao__check_zero_self_review(dm_in const dao_call_ctx_st *
               "(finish inside git repo or pass --work-cwd)",
               pstOther->pcId);
         }
+        /* Guard A: 起点或终点哈希探针失败硬拦（R3 P1-1，即使结束仓干净亦拦） */
+        if ((DM_TRUE == pstOther->bStartGitProbeAttempted) &&
+            (DM_FALSE == pstOther->bStartGitProbed) &&
+            ((DM_TRUE == pstOther->bStartGitExplicitCwd) || (DM_FALSE == pstTr->bGitExplicitCwd)))
+        {
+          return dao_err_set(
+              pstErr, DAO_ERR_PERMISSION,
+              "self-review isolation (A-5): %s modified repo (start git hash probe "
+              "failed/unverified) in task %s in same episode/stage",
+              pstC->pstActor->pcName, pstOther->pcId);
+        }
+        if ((DM_TRUE == pstOther->bStartGitProbeAttempted) &&
+            (DM_FALSE == pstTr->bGitDirtyHashesProbed))
+        {
+          return dao_err_set(
+              pstErr, DAO_ERR_PERMISSION,
+              "self-review isolation (A-5): %s modified repo (finish git hash probe "
+              "failed/unverified) in task %s in same episode/stage",
+              pstC->pstActor->pcName, pstOther->pcId);
+        }
+        /* Guard B: 前置跨仓硬拦（覆盖干净仓 B 与脏仓 B，仅保历史 A5-1 形态） */
+        if ((DM_TRUE == dao__a5_both_probed(pstOther, pstTr)) &&
+            (DM_FALSE == dao__a5_same_repo(pstOther, pstTr)))
+        {
+          if (!((DM_FALSE == pstOther->bStartGitExplicitCwd) &&
+                (DM_TRUE == pstTr->bGitExplicitCwd) && (0u == pstTr->stGitDiffFiles.uLen)))
+          {
+            return dao_err_set(
+                pstErr, DAO_ERR_PERMISSION,
+                "self-review isolation (A-5): %s modified repo (cross-repo start=%s finish=%s) "
+                "in task %s in same episode/stage",
+                pstC->pstActor->pcName, pstOther->pcStartGitTop, pstTr->pcGitTop, pstOther->pcId);
+          }
+        }
+        /* 分支 1: 存在脏文件，仅当起止同仓同 HEAD 且哈希表 1:1 精确相等时判为未改继承脏输入放行 */
         if (pstTr->stGitDiffFiles.uLen > 0u)
         {
+          if (DM_TRUE == dao__a5_baseline_unchanged(pstOther, pstTr))
+          {
+            continue;
+          }
           return dao_err_set(
               pstErr, DAO_ERR_PERMISSION,
               "self-review isolation (A-5): %s modified repo (%zu git_diff_files) in task %s "
               "in same episode/stage",
               pstC->pstActor->pcName, pstTr->stGitDiffFiles.uLen, pstOther->pcId);
+        }
+        /* 分支 2: 结束仓干净，但同仓起点有脏输入或 HEAD 移动（删/改/提交脏文件装干净）严拦 */
+        if ((DM_TRUE == dao__a5_same_repo(pstOther, pstTr)) &&
+            (DM_FALSE == dao__a5_baseline_unchanged(pstOther, pstTr)))
+        {
+          return dao_err_set(
+              pstErr, DAO_ERR_PERMISSION,
+              "self-review isolation (A-5): %s modified repo (HEAD moved or inherited dirty "
+              "files removed/committed) in task %s in same episode/stage",
+              pstC->pstActor->pcName, pstOther->pcId);
         }
         continue;
       }

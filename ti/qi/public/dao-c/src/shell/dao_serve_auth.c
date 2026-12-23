@@ -14,14 +14,15 @@
 
 #include "dao_internal.h"
 
+#include <dm/adapter.h>
 #include <dm/fs_util.h>
 #include <dm/json.h>
 #include <dm/mem.h>
 #include <dm/sha256.h>
 
-#include <ctype.h>  /* isdigit / isspace / tolower */
+#include <ctype.h>  /* isalnum / isdigit / isspace / tolower */
 #include <stdio.h>  /* snprintf */
-#include <string.h> /* memcmp / memcpy / memset / strcmp / strlen */
+#include <string.h> /* memchr / memcmp / memcpy / memset / strchr / strcmp / strlen / strncmp */
 
 static const char s_acHexLut[16] = {'0', '1', '2', '3', '4', '5', '6', '7',
                                     '8', '9', 'a', 'b', 'c', 'd', 'e', 'f'};
@@ -505,6 +506,275 @@ static bool_t dao__valid_port_suffix(dm_in const char *pcColon, dm_in uint16 u16
   return DM_TRUE;
 }
 
+static bool_t dao__parse_ipv4_octets(dm_in const char *pcHost, dm_out uint8 auOut[4])
+{
+  const char *pcCur = pcHost;
+  size_t uPart = 0u;
+
+  if ((NULL == pcHost) || ('\0' == pcHost[0]))
+  {
+    return DM_FALSE;
+  }
+  for (uPart = 0u; uPart < 4u; uPart++)
+  {
+    unsigned int uVal = 0u;
+    size_t uDigits = 0u;
+    if (('0' == *pcCur) && (0 != isdigit((unsigned char)pcCur[1])))
+    {
+      return DM_FALSE;
+    }
+    while ((0 != isdigit((unsigned char)*pcCur)) && (uDigits < 3u))
+    {
+      uVal = uVal * 10u + (unsigned int)(*pcCur - '0');
+      pcCur++;
+      uDigits++;
+    }
+    if ((0u == uDigits) || (uVal > 255u))
+    {
+      return DM_FALSE;
+    }
+    auOut[uPart] = (uint8)uVal;
+    if (uPart < 3u)
+    {
+      if ('.' != *pcCur)
+      {
+        return DM_FALSE;
+      }
+      pcCur++;
+    }
+  }
+  return ('\0' == *pcCur) ? DM_TRUE : DM_FALSE;
+}
+
+static bool_t dao__is_private_ipv4(dm_in const char *pcHost)
+{
+  uint8 auOct[4];
+
+  if (DM_FALSE == dao__parse_ipv4_octets(pcHost, auOct))
+  {
+    return DM_FALSE;
+  }
+  if ((127u == auOct[0]) || (10u == auOct[0]))
+  {
+    return DM_TRUE;
+  }
+  if ((172u == auOct[0]) && (auOct[1] >= 16u) && (auOct[1] <= 31u))
+  {
+    return DM_TRUE;
+  }
+  if ((192u == auOct[0]) && (168u == auOct[1]))
+  {
+    return DM_TRUE;
+  }
+  if ((100u == auOct[0]) && (auOct[1] >= 64u) && (auOct[1] <= 127u))
+  {
+    return DM_TRUE;
+  }
+  if ((169u == auOct[0]) && (254u == auOct[1]))
+  {
+    return DM_TRUE;
+  }
+  return DM_FALSE;
+}
+
+static bool_t dao__is_private_ipv6(dm_in const char *pcHost)
+{
+  struct sockaddr_in6 stAddr6;
+  const uint8 *puBytes = NULL;
+  size_t uIdx = 0u;
+  bool_t bLoopback = DM_TRUE;
+
+  if ((NULL == pcHost) || (0 != dm_ip6_addr(pcHost, 0, &stAddr6)))
+  {
+    return DM_FALSE;
+  }
+  puBytes = (const uint8 *)&stAddr6.sin6_addr;
+  for (uIdx = 0u; uIdx < 15u; uIdx++)
+  {
+    if (0u != puBytes[uIdx])
+    {
+      bLoopback = DM_FALSE;
+      break;
+    }
+  }
+  if ((DM_TRUE == bLoopback) && (1u == puBytes[15]))
+  {
+    return DM_TRUE;
+  }
+  /* RFC4193 ULA (fc00::/7) */
+  if (0xFCu == (puBytes[0] & 0xFEu))
+  {
+    return DM_TRUE;
+  }
+  /* RFC4291 Link-Local (fe80::/10) */
+  if ((0xFEu == puBytes[0]) && (0x80u == (puBytes[1] & 0xC0u)))
+  {
+    return DM_TRUE;
+  }
+  return DM_FALSE;
+}
+
+static bool_t dao__host_split_port(dm_in const char *pcRaw, dm_out char acHost[160],
+                                   dm_out bool_t *pbBracketedV6, dm_out const char **ppcPortColon)
+{
+  size_t uLen = strlen(pcRaw);
+  size_t uIdx = 0u;
+  size_t uHostLen = 0u;
+
+  *pbBracketedV6 = DM_FALSE;
+  *ppcPortColon = "";
+  acHost[0] = '\0';
+  if ((0u == uLen) || (uLen >= 160u))
+  {
+    return DM_FALSE;
+  }
+  for (uIdx = 0u; uIdx < uLen; uIdx++)
+  {
+    unsigned char uCh = (unsigned char)pcRaw[uIdx];
+    if ((uCh <= 0x20u) || (uCh >= 0x7Fu) || ('@' == uCh))
+    {
+      return DM_FALSE;
+    }
+  }
+  if ('[' == pcRaw[0])
+  {
+    const char *pcClose = strchr(pcRaw + 1, ']');
+    if ((NULL == pcClose) || (pcClose == pcRaw + 1))
+    {
+      return DM_FALSE;
+    }
+    uHostLen = (size_t)(pcClose - (pcRaw + 1));
+    if (uHostLen >= 160u)
+    {
+      return DM_FALSE;
+    }
+    for (uIdx = 0u; uIdx < uHostLen; uIdx++)
+    {
+      acHost[uIdx] = (char)tolower((unsigned char)pcRaw[1u + uIdx]);
+    }
+    acHost[uHostLen] = '\0';
+    *pbBracketedV6 = DM_TRUE;
+    *ppcPortColon = pcClose + 1;
+    return DM_TRUE;
+  }
+  {
+    const char *pcColon = strchr(pcRaw, ':');
+    if (NULL != pcColon)
+    {
+      if (NULL != strchr(pcColon + 1, ':'))
+      {
+        return DM_FALSE;
+      }
+      uHostLen = (size_t)(pcColon - pcRaw);
+      *ppcPortColon = pcColon;
+    }
+    else
+    {
+      uHostLen = uLen;
+    }
+    if ((0u == uHostLen) || (uHostLen >= 160u))
+    {
+      return DM_FALSE;
+    }
+    for (uIdx = 0u; uIdx < uHostLen; uIdx++)
+    {
+      acHost[uIdx] = (char)tolower((unsigned char)pcRaw[uIdx]);
+    }
+    acHost[uHostLen] = '\0';
+  }
+  return DM_TRUE;
+}
+
+bool_t dao_serve_host_ok_ex(dm_in const char *pcHost, dm_in uint16 u16Port,
+                            dm_in const dao_host_policy_st *pstPolicy)
+{
+  char acHost[160];
+  bool_t bBracketedV6 = DM_FALSE;
+  const char *pcColon = "";
+  bool_t bLan = ((NULL != pstPolicy) && (DM_TRUE == pstPolicy->bLanMode)) ? DM_TRUE : DM_FALSE;
+  size_t uIdx = 0u;
+
+  if ((NULL == pcHost) || ('\0' == pcHost[0]))
+  {
+    return DM_FALSE;
+  }
+  if (DM_FALSE == dao__host_split_port(pcHost, acHost, &bBracketedV6, &pcColon))
+  {
+    return DM_FALSE;
+  }
+  if ('\0' != pcColon[0])
+  {
+    if (DM_FALSE == dao__valid_port_suffix(pcColon, u16Port))
+    {
+      return DM_FALSE;
+    }
+  }
+  else if ((DM_TRUE == bLan) && (0u != u16Port) && (80u != u16Port))
+  {
+    return DM_FALSE;
+  }
+
+  if (DM_FALSE == bLan)
+  {
+    if (DM_TRUE == bBracketedV6)
+    {
+      return DM_FALSE;
+    }
+    return ((0 == strcmp(acHost, "127.0.0.1")) || (0 == strcmp(acHost, "localhost"))) ? DM_TRUE
+                                                                                       : DM_FALSE;
+  }
+
+  /* LAN 模式：放行回环 + 精确绑定 IP（或通配绑定下的私网字面量）+ 显式 allow_hosts */
+  if ((DM_FALSE == bBracketedV6) &&
+      ((0 == strcmp(acHost, "127.0.0.1")) || (0 == strcmp(acHost, "localhost"))))
+  {
+    return DM_TRUE;
+  }
+  if ((DM_TRUE == bBracketedV6) && (0 == strcmp(acHost, "::1")))
+  {
+    return DM_TRUE;
+  }
+  if (NULL != pstPolicy)
+  {
+    bool_t bWildcard = ((0 == strcmp(pstPolicy->acBindIp, "0.0.0.0")) ||
+                        (0 == strcmp(pstPolicy->acBindIp, "::")))
+                           ? DM_TRUE
+                           : DM_FALSE;
+    if (DM_FALSE == bWildcard)
+    {
+      bool_t bBindV6 = (NULL != strchr(pstPolicy->acBindIp, ':')) ? DM_TRUE : DM_FALSE;
+      if ((bBindV6 == bBracketedV6) && (0 == dao_strcasecmp(acHost, pstPolicy->acBindIp)))
+      {
+        return DM_TRUE;
+      }
+    }
+    else
+    {
+      if ((DM_FALSE == bBracketedV6) && (DM_TRUE == dao__is_private_ipv4(acHost)))
+      {
+        return DM_TRUE;
+      }
+      if ((DM_TRUE == bBracketedV6) && (DM_TRUE == dao__is_private_ipv6(acHost)))
+      {
+        return DM_TRUE;
+      }
+    }
+    for (uIdx = 0u; uIdx < pstPolicy->uAllowHostLen; uIdx++)
+    {
+      const char *pcAllow = pstPolicy->aacAllowHosts[uIdx];
+      if (('\0' == pcAllow[0]) || (NULL != strchr(pcAllow, '*')))
+      {
+        continue;
+      }
+      if (0 == dao_strcasecmp(acHost, pcAllow))
+      {
+        return DM_TRUE;
+      }
+    }
+  }
+  return DM_FALSE;
+}
+
 bool_t dao_serve_host_ok(dm_in const char *pcHost, dm_in uint16 u16Port)
 {
   const char *pcTrim = NULL;
@@ -612,6 +882,45 @@ void dao_serve_percent_decode(dm_in const char *pcIn, dm_out dao_sb_st *pstOut)
     }
     (void)dao_sb_append_ch(pstOut, pcIn[uIdx]);
     uIdx++;
+  }
+  return;
+}
+
+void dao_serve_percent_encode(dm_in const char *pcIn, dm_out dao_sb_st *pstOut)
+{
+  static const char s_acUpperHex[16] = {'0', '1', '2', '3', '4', '5', '6', '7',
+                                        '8', '9', 'A', 'B', 'C', 'D', 'E', 'F'};
+  size_t uIdx = 0u;
+
+  if (NULL == pstOut)
+  {
+    return;
+  }
+  dao_sb_clear(pstOut);
+  if (NULL == pcIn)
+  {
+    return;
+  }
+  for (uIdx = 0u; '\0' != pcIn[uIdx]; uIdx++)
+  {
+    unsigned char uCh = (unsigned char)pcIn[uIdx];
+    bool_t bUnreserved = ((0 != isalnum(uCh)) || ('-' == uCh) || ('_' == uCh) || ('.' == uCh) ||
+                          ('~' == uCh))
+                             ? DM_TRUE
+                             : DM_FALSE;
+    if (DM_TRUE == bUnreserved)
+    {
+      (void)dao_sb_append_ch(pstOut, (char)uCh);
+    }
+    else
+    {
+      char acEsc[4];
+      acEsc[0] = '%';
+      acEsc[1] = s_acUpperHex[(uCh >> 4u) & 0x0Fu];
+      acEsc[2] = s_acUpperHex[uCh & 0x0Fu];
+      acEsc[3] = '\0';
+      (void)dao_sb_append_n(pstOut, acEsc, 3u);
+    }
   }
   return;
 }

@@ -3,7 +3,7 @@
  * @file    dao_doctor.c
  * @author  dao
  * @version 0.2.1
- * @brief   一键 6 项确定性环境体检（DAO-034：dao doctor），纯 C11 零外部依赖。
+ * @brief   一键确定性环境体检（核心项 + 条件账本巡检，DAO-034：dao doctor），纯 C11 零外部依赖。
  ******************************************************************************
  */
 
@@ -11,9 +11,11 @@
 
 #include <dm.h>
 #include <dm/fs_util.h>
+#include <dm/mem.h>
 
+#include <ctype.h>  /* isspace */
 #include <stdio.h>  /* snprintf */
-#include <string.h> /* memset / strncmp / strstr */
+#include <string.h> /* memcpy / memset / strncmp / strstr */
 
 static int dao__doc_collect_flows_cb(dm_in const char *pcName, dm_in int iType, dm_io void *pvUser)
 {
@@ -264,10 +266,280 @@ static void dao__doc_check_orphan_root_records(dm_in const char *pcRoot,
   return;
 }
 
+static void dao__doc_check_local_unpushed_gaps(dm_in const char *pcRoot, dm_in const char *pcHost,
+                                               dm_in uint16 u16Port, dm_in const char *pcAuth,
+                                               dm_io dao_json_st *pstItems)
+{
+  static const char s_acQBody[] = "{\"all_flows\":true,\"section\":\"gaps\"}";
+  dao_sv_st stLocalIds;
+  dao_sv_st stRemoteIds;
+  dao_sv_st stOrphans;
+  size_t uLocalCnt = 0u;
+  char acDetail[384];
+  dao_http_hdr_st astHdrs[4];
+  dao_http_cli_req_st stReq;
+  dao_http_cli_resp_st stResp;
+
+  if ((NULL == pcRoot) || ('\0' == pcRoot[0]) || (NULL == pstItems))
+  {
+    return;
+  }
+  dao_sv_init(&stLocalIds);
+  if ((DAO_ERR_OK != dao_state_scan_local_open_gaps(pcRoot, &uLocalCnt, &stLocalIds, 0u)) ||
+      (0u == uLocalCnt))
+  {
+    dao__doc_push_item(pstItems, "local_unpushed_gaps", "ok", "0 local open gaps");
+    dao_sv_free(&stLocalIds);
+    return;
+  }
+
+  astHdrs[0].pcName = "Authorization";
+  astHdrs[0].pcValue = pcAuth;
+  astHdrs[1].pcName = "Content-Type";
+  astHdrs[1].pcValue = "application/json; charset=utf-8";
+  astHdrs[2].pcName = "X-Dao-Caller-Role";
+  astHdrs[2].pcValue = "director";
+  astHdrs[3].pcName = "X-Dao-Caller-Name";
+  astHdrs[3].pcValue = "doctor-probe";
+
+  memset(&stReq, 0, sizeof(stReq));
+  stReq.pcHost = pcHost;
+  stReq.u16Port = u16Port;
+  stReq.pcMethod = "POST";
+  stReq.pcTarget = "/api/dao_queue";
+  stReq.pstHdrs = astHdrs;
+  stReq.uHdrLen = 4u;
+  stReq.pcBody = s_acQBody;
+  stReq.uBodyLen = sizeof(s_acQBody) - 1u;
+  stReq.u32TimeoutMs = 2000u;
+
+  memset(&stResp, 0, sizeof(stResp));
+  dao_http_client_call(&stReq, &stResp);
+
+  if ((DM_TRUE == stResp.bConnected) && (DM_FALSE == stResp.bTimedOut) && (200 == stResp.iStatus) &&
+      (NULL != stResp.stBody.pcData) && (stResp.stBody.uLen > 0u))
+  {
+    dao_json_st *pstDoc = NULL;
+    dao_error_st stIgn;
+    dao_err_clear(&stIgn);
+    if ((DAO_ERR_OK == dao_json_parse(stResp.stBody.pcData, &pstDoc, &stIgn)) &&
+        (NULL != pstDoc) && (DAO_JSON_OBJ == pstDoc->eType))
+    {
+      const dao_json_st *pstOk = dao_json_obj_get(pstDoc, "ok");
+      const dao_json_st *pstRes = dao_json_obj_get(pstDoc, "result");
+      if ((NULL != pstOk) && (DAO_JSON_BOOL == pstOk->eType) && (DM_TRUE == pstOk->u.bVal) &&
+          (NULL != pstRes) && (DAO_JSON_OBJ == pstRes->eType))
+      {
+        const dao_json_st *pstArr = dao_json_obj_get(pstRes, "items");
+        size_t uI = 0u;
+        dao_sv_init(&stRemoteIds);
+        dao_sv_init(&stOrphans);
+        if ((NULL != pstArr) && (DAO_JSON_ARR == pstArr->eType))
+        {
+          for (uI = 0u; uI < pstArr->u.stArr.uLen; uI++)
+          {
+            const dao_json_st *pstRow = pstArr->u.stArr.ppstItems[uI];
+            const dao_json_st *pstGid =
+                ((NULL != pstRow) && (DAO_JSON_OBJ == pstRow->eType))
+                    ? dao_json_obj_get(pstRow, "gap")
+                    : NULL;
+            if ((NULL != pstGid) && (DAO_JSON_STR == pstGid->eType) &&
+                ('\0' != pstGid->u.pcStr[0]))
+            {
+              (void)dao_sv_push(&stRemoteIds, pstGid->u.pcStr);
+            }
+          }
+        }
+        for (uI = 0u; uI < stLocalIds.uLen; uI++)
+        {
+          const char *pcId = stLocalIds.ppcItems[uI];
+          if ((DM_FALSE == dao_sv_contains(&stRemoteIds, pcId)) &&
+              (DM_FALSE == dao_sv_contains(&stOrphans, pcId)))
+          {
+            (void)dao_sv_push(&stOrphans, pcId);
+          }
+        }
+        if (0u == stOrphans.uLen)
+        {
+          (void)snprintf(acDetail, sizeof(acDetail),
+                         "0 local unpushed gaps (all %zu local open gap(s) present on hub)",
+                         uLocalCnt);
+          dao__doc_push_item(pstItems, "local_unpushed_gaps", "ok", acDetail);
+        }
+        else
+        {
+          (void)snprintf(acDetail, sizeof(acDetail),
+                         "local_unpushed_gaps=%zu (e.g. %s); run 'dao --no-hub queue --all-flows' "
+                         "to inspect",
+                         stOrphans.uLen, stOrphans.ppcItems[0]);
+          dao__doc_push_item(pstItems, "local_unpushed_gaps", "warn", acDetail);
+        }
+        dao_sv_free(&stOrphans);
+        dao_sv_free(&stRemoteIds);
+        dao_json_free(pstDoc);
+        dao_sb_free(&stResp.stBody);
+        dao_sv_free(&stLocalIds);
+        return;
+      }
+    }
+    dao_json_free(pstDoc);
+  }
+
+  if (403 == stResp.iStatus)
+  {
+    (void)snprintf(acDetail, sizeof(acDetail),
+                   "local_open_gaps=%zu (propose-only token cannot diff hub queue; run 'dao "
+                   "--no-hub queue --all-flows' or verify on hub)",
+                   uLocalCnt);
+    dao__doc_push_item(pstItems, "local_unpushed_gaps", "warn", acDetail);
+  }
+  else
+  {
+    (void)snprintf(acDetail, sizeof(acDetail),
+                   "local_open_gaps=%zu (hub queue diff unavailable, status=%d)", uLocalCnt,
+                   stResp.iStatus);
+    dao__doc_push_item(pstItems, "local_unpushed_gaps", "warn", acDetail);
+  }
+  dao_sb_free(&stResp.stBody);
+  dao_sv_free(&stLocalIds);
+  return;
+}
+
+static void dao__doc_check_hub_connectivity(dm_in bool_t bSkipHubProbe, dm_in const char *pcRoot,
+                                            dm_io dao_json_st *pstItems, dm_io bool_t *pbOk)
+{
+  dao_hub_cfg_st stCfg;
+  char acHost[256];
+  char acTok[256];
+  char acAuth[320];
+  char acDetail[384];
+  uint16 u16Port = 0u;
+  dao_error_st stErr;
+  dao_http_hdr_st astHdrs[2];
+  dao_http_cli_req_st stReq;
+  dao_http_cli_resp_st stResp;
+  dao_err_code_et eRc = DAO_ERR_OK;
+
+  if (NULL == pstItems)
+  {
+    return;
+  }
+  if (DM_TRUE == bSkipHubProbe)
+  {
+    dao__doc_push_item(pstItems, "hub_connectivity", "ok", "server-internal skip");
+    return;
+  }
+  dao_err_clear(&stErr);
+  eRc = dao_hub_config_resolve(DM_FALSE, &stCfg, &stErr);
+  if (DAO_ERR_OK != eRc)
+  {
+    if (NULL != pbOk)
+    {
+      *pbOk = DM_FALSE;
+    }
+    dao__doc_push_item(pstItems, "hub_connectivity", "error", stErr.acMessage);
+    return;
+  }
+  if (DAO_HUB_SRC_NONE == stCfg.eSource)
+  {
+    dao__doc_push_item(pstItems, "hub_connectivity", "ok", "pure local mode");
+    return;
+  }
+  if (DAO_ERR_OK != dao_http_parse_url(stCfg.acUrl, acHost, sizeof(acHost), &u16Port, &stErr))
+  {
+    if (NULL != pbOk)
+    {
+      *pbOk = DM_FALSE;
+    }
+    dao__doc_push_item(pstItems, "hub_connectivity", "error", stErr.acMessage);
+    return;
+  }
+
+  memset(acTok, 0, sizeof(acTok));
+  memset(acAuth, 0, sizeof(acAuth));
+  if (DAO_ERR_OK != dao_hub_load_token_ex(&stCfg, acTok, sizeof(acTok), &stErr))
+  {
+    if (NULL != pbOk)
+    {
+      *pbOk = DM_FALSE;
+    }
+    dao__doc_push_item(pstItems, "hub_connectivity", "error", stErr.acMessage);
+    return;
+  }
+
+  (void)snprintf(acAuth, sizeof(acAuth), "Bearer %s", acTok);
+  dm_mem_zeroize(acTok, sizeof(acTok));
+  astHdrs[0].pcName = "Authorization";
+  astHdrs[0].pcValue = acAuth;
+  astHdrs[1].pcName = "X-Dao-Caller-Name";
+  astHdrs[1].pcValue = "doctor-probe";
+  memset(&stReq, 0, sizeof(stReq));
+  stReq.pcHost = acHost;
+  stReq.u16Port = u16Port;
+  stReq.pcMethod = "GET";
+  stReq.pcTarget = "/api/lock-status";
+  stReq.pstHdrs = astHdrs;
+  stReq.uHdrLen = 2u;
+  stReq.u32TimeoutMs = 2000u;
+  memset(&stResp, 0, sizeof(stResp));
+  dao_http_client_call(&stReq, &stResp);
+
+  if ((DM_TRUE == stResp.bConnected) && (DM_FALSE == stResp.bTimedOut) && (200 == stResp.iStatus))
+  {
+    const char *pcSrc = (DAO_HUB_SRC_ENV == stCfg.eSource) ? "env" : "hub.json";
+    (void)snprintf(acDetail, sizeof(acDetail), "hub reachable (%s:%u, HTTP 200, source=%s)", acHost,
+                   (unsigned)u16Port, pcSrc);
+    dao__doc_push_item(pstItems, "hub_connectivity", "ok", acDetail);
+    /* 11. 本地孤儿提案远端精确差集预警（DAO-115，仅在 Hub 200 可达且有本地根仓时运行） */
+    dao__doc_check_local_unpushed_gaps(pcRoot, acHost, u16Port, acAuth, pstItems);
+  }
+  else if ((401 == stResp.iStatus) || (403 == stResp.iStatus))
+  {
+    if (NULL != pbOk)
+    {
+      *pbOk = DM_FALSE;
+    }
+    (void)snprintf(acDetail, sizeof(acDetail), "hub auth failed (%s:%u, HTTP %d)", acHost,
+                   (unsigned)u16Port, stResp.iStatus);
+    dao__doc_push_item(pstItems, "hub_connectivity", "error", acDetail);
+  }
+  else
+  {
+    if (NULL != pbOk)
+    {
+      *pbOk = DM_FALSE;
+    }
+    (void)snprintf(acDetail, sizeof(acDetail),
+                   "hub unreachable (%s:%u, timeout=%s, status=%d)", acHost, (unsigned)u16Port,
+                   (DM_TRUE == stResp.bTimedOut) ? "yes" : "no", stResp.iStatus);
+    dao__doc_push_item(pstItems, "hub_connectivity", "error", acDetail);
+  }
+  dm_mem_zeroize(acAuth, sizeof(acAuth));
+  dao_sb_free(&stResp.stBody);
+  return;
+}
+
 dao_err_code_et dao_doctor_run(dm_in const char *pcRoot, dm_in const char *pcFlow,
                                dm_in const char *pcBinPath, dm_out dao_sb_st *pstOutJson,
                                dm_out bool_t *pbHealthy)
 {
+  dao_doctor_opt_st stOpt;
+
+  memset(&stOpt, 0, sizeof(stOpt));
+  stOpt.pcRoot = pcRoot;
+  stOpt.pcFlow = pcFlow;
+  stOpt.pcBinPath = pcBinPath;
+  stOpt.bSkipHubProbe = DM_FALSE;
+  return dao_doctor_run_ex(&stOpt, pstOutJson, pbHealthy);
+}
+
+dao_err_code_et dao_doctor_run_ex(dm_in const dao_doctor_opt_st *pstOpt,
+                                  dm_out dao_sb_st *pstOutJson, dm_out bool_t *pbHealthy)
+{
+  const char *pcRoot = (NULL != pstOpt) ? pstOpt->pcRoot : NULL;
+  const char *pcFlow = (NULL != pstOpt) ? pstOpt->pcFlow : NULL;
+  const char *pcBinPath = (NULL != pstOpt) ? pstOpt->pcBinPath : NULL;
+  bool_t bSkipHubProbe = (NULL != pstOpt) ? pstOpt->bSkipHubProbe : DM_FALSE;
   dao_json_st *pstRootObj = dao_json_new_obj();
   dao_json_st *pstItems = dao_json_new_arr();
   bool_t bOk = DM_TRUE;
@@ -623,6 +895,8 @@ dao_err_code_et dao_doctor_run(dm_in const char *pcRoot, dm_in const char *pcFlo
   dao__doc_check_cross_host_records(pcRoot, pstItems);
   /* 9. v5 孤儿根账本只读体检（DAO-083 ISSUE-02：仅 v5 存在 <root>/data/records/ 下 jsonl 时告警） */
   dao__doc_check_orphan_root_records(pcRoot, pstItems);
+  /* 10-11. 可选 LAN Hub 连通性及本地孤儿提案差集预警（DAO-107/115：未配置或服务端内部跳过时 0 网络） */
+  dao__doc_check_hub_connectivity(bSkipHubProbe, pcRoot, pstItems, &bOk);
 
   if (DM_TRUE == bHasCfg)
   {

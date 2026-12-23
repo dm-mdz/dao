@@ -2319,6 +2319,13 @@ static dao_json_st *dao__queue_collect(dm_io dao_call_ctx_st *pstC, dm_in bool_t
       dao__jset_nonempty_str(pstRow, "source_chat", pstG->pcSourceChat);
       dao__jset_nonempty_str(pstRow, "evidence", pstG->pcEvidence);
       dao__jset_nonempty_str(pstRow, "boundary", pstG->pcBoundary);
+      dao__jset_nonempty_str(pstRow, "user_quotes", pstG->pcUserQuotes);
+      if ((NULL != pstG->pcSourceChat) && ('\0' != pstG->pcSourceChat[0]) &&
+          ((NULL == pstG->pcUserQuotes) || ('\0' == pstG->pcUserQuotes[0])))
+      {
+        dao_jset_bool(pstRow, "missing_user_quotes", DM_TRUE);
+      }
+      dao__jset_nonempty_str(pstRow, "origin_device", pstG->pcOriginDevice);
       (void)dao_json_arr_push(pstGaps, pstRow);
     }
   }
@@ -3851,4 +3858,114 @@ dao_err_code_et dao_eng_resolve_gap(dm_io dao_call_ctx_st *pstC, dm_in const dao
   }
   dao_sv_free(&stFlows);
   return dao_err_set(pstErr, DAO_ERR_NOT_FOUND, "gap not found across flows: %s", stReq.pcGapId);
+}
+
+dao_err_code_et dao_state_scan_local_open_gaps(dm_in const char *pcRoot,
+                                               dm_out size_t *puTotal,
+                                               dm_io dao_sv_st *pstSampleIds,
+                                               dm_in size_t uMaxSamples)
+{
+  dao_sv_st stFlows;
+  size_t uTotal = 0u;
+  size_t uF = 0u;
+
+  if (NULL != puTotal)
+  {
+    *puTotal = 0u;
+  }
+  if ((NULL == pcRoot) || ('\0' == pcRoot[0]))
+  {
+    return DAO_ERR_ARGS;
+  }
+
+  dao_sv_init(&stFlows);
+  dao__queue_discover_flows(pcRoot, &stFlows);
+  for (uF = 0u; uF < stFlows.uLen; uF++)
+  {
+    const char *pcFlow = stFlows.ppcItems[uF];
+    dao_config_st stCfg;
+    dao_record_store_st stStore;
+    dao_event_list_st stEvs;
+    dao_load_report_st stRep;
+    dao_state_st stState;
+    dao_sb_st stRecDir;
+    dao_error_st stIgn;
+    dao_err_code_et eRc = DAO_ERR_OK;
+    bool_t bCfgOk = DM_FALSE;
+    bool_t bStoreOk = DM_FALSE;
+    bool_t bEvsOk = DM_FALSE;
+    bool_t bStateOk = DM_FALSE;
+
+    memset(&stCfg, 0, sizeof(stCfg));
+    memset(&stStore, 0, sizeof(stStore));
+    memset(&stEvs, 0, sizeof(stEvs));
+    memset(&stRep, 0, sizeof(stRep));
+    memset(&stState, 0, sizeof(stState));
+    dao_sb_init(&stRecDir);
+    dao_err_clear(&stIgn);
+
+    eRc = dao_config_load(pcRoot, pcFlow, &stCfg, &stIgn);
+    if (DAO_ERR_OK == eRc)
+    {
+      bCfgOk = DM_TRUE;
+      dao_resolve_records_dir(pcRoot, &stCfg, pcFlow, &stRecDir);
+      if (DM_TRUE == dao_plat_path_is_dir(stRecDir.pcData))
+      {
+        eRc = dao_records_store_init(stRecDir.pcData, "local", &stStore);
+        if (DAO_ERR_OK == eRc)
+        {
+          bStoreOk = DM_TRUE;
+          eRc = dao_records_load(&stStore, &stEvs, &stRep, &stIgn);
+          bEvsOk = DM_TRUE;
+        }
+        if (DAO_ERR_OK == eRc)
+        {
+          eRc = dao_state_fold(&stEvs, &stState);
+          if (DAO_ERR_OK == eRc)
+          {
+            size_t uG = 0u;
+            bStateOk = DM_TRUE;
+            for (uG = 0u; uG < stState.uGapsLen; uG++)
+            {
+              const dao_gap_st *pstG = &stState.pstGaps[uG];
+              if (NULL == pstG->pcResolved)
+              {
+                uTotal++;
+                if ((NULL != pstSampleIds) && (NULL != pstG->pcId) && ('\0' != pstG->pcId[0]) &&
+                    ((0u == uMaxSamples) || (pstSampleIds->uLen < uMaxSamples)))
+                {
+                  (void)dao_sv_push(pstSampleIds, pstG->pcId);
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+
+    if (DM_TRUE == bStateOk)
+    {
+      dao_state_free(&stState);
+    }
+    if (DM_TRUE == bEvsOk)
+    {
+      dao_event_list_free(&stEvs);
+      dao_load_report_free(&stRep);
+    }
+    if (DM_TRUE == bStoreOk)
+    {
+      dao_records_store_free(&stStore);
+    }
+    if (DM_TRUE == bCfgOk)
+    {
+      dao_config_free(&stCfg);
+    }
+    dao_sb_free(&stRecDir);
+  }
+  dao_sv_free(&stFlows);
+  if (NULL != puTotal)
+  {
+    *puTotal = uTotal;
+  }
+  return DAO_ERR_OK;
 }

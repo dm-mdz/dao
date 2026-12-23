@@ -7,14 +7,14 @@ uses: []
 roles: [发布, 核心]
 use_when: 制作 Windows 10/11 安装包（NSIS / Inno Setup）、编写子进程无黑窗拉起、部署重启桌面应用或自动化截屏核验时
 not_when: macOS / Linux / 移动端构建与部署
-problem_types: ["安装包默认勾选桌面快捷方式强塞图标", "后台子进程闪出cmd黑窗", "命令行Start-Process拉起GUI被JobObject误杀", "explorer拉起落入后台不可见", "同进程execFileSync截屏锁死本地HTTP服务"]
+problem_types: ["安装包默认勾选桌面快捷方式强塞图标", "后台子进程闪出cmd黑窗", "命令行Start-Process拉起GUI被JobObject误杀", "explorer拉起落入后台不可见", "同进程execFileSync截屏锁死本地HTTP服务", "PowerShell默认UTF8带BOM写JSON致解析崩"]
 preconditions:
   - 目标运行与构建平台为 Windows 10/11
   - 具备安装包脚本（如 build-res/installer.nsi）与真实交互式桌面会话
   - 具备正式产品 .ico 图标文件（多尺寸嵌入）
 lifecycle: 在用
-version: 1
-derived_from: 多端桌面/移动研发项目 Win11 安装包规范、无黑窗审计（DM-GAP-211-01）及桌面部署排障实战；原 shu-code-win-installer 充实重建
+version: 2
+derived_from: 多端桌面/移动研发项目 Win11 安装包规范、无黑窗审计（DM-GAP-211-01）及桌面部署排障实战；v2（DAO-113）新增 Windows JSON/发布清单禁 UTF-8 BOM 读写双保险
 ---
 # shu-code-win-installer Win11 洁净安装包、无黑窗与进程脱离拉起术
 
@@ -24,7 +24,7 @@ derived_from: 多端桌面/移动研发项目 Win11 安装包规范、无黑窗�
 2. **GUI 与全部托管子进程零黑窗**：桌面主程序使用 Windows GUI 子系统编译；所有后台拉起的原生子进程（C11/libuv、Node `child_process`、Go 侧车）在 Windows 下必须显式传递 `CREATE_NO_WINDOW`（`0x08000000`）/ `UV_PROCESS_WINDOWS_HIDE_CONSOLE` / `windowsHide: true`，彻底杜绝运行时一闪而过的 cmd 黑框。
 3. **GUI 应用拉起必须脱离终端 Job Object**：从自动化 shell、CI Agent 或 PowerShell 直接 `Start-Process` 启动桌面 GUI 应用时，常因绑定父终端 Job Object 在命令结束瞬间被系统强杀，或经 `explorer.exe` 落入后台不可见态；必须通过真实交互式桌面会话（或脱离 Job Object 的受控拉起方式）启动，并在 3 秒后截屏核实前台主窗口与任务栏图标可见。
 4. **同进程 HTTP + 截屏严禁 `execFileSync` 死锁**：Node 脚本同时提供本地 HTTP 服务并调用无头 Edge/Chrome 截图访问自身端口时，**严禁**使用同步 `execFileSync` 阻塞单线程事件循环导致死锁，必须使用异步 `execFile` + `finally` 清理临时目录。
-5. **`.ps1` 编码纪律**：所有 Windows PowerShell 脚本统一保存为 **UTF-8 with BOM**，正文严禁使用中文弯引号（改用「」或 ASCII 引号），防止 Windows PowerShell 5.1 解析出乱码目录或语法报错。
+5. **`.ps1` 与 `.json` 双向编码纪律（`DAO-113`）**：所有 Windows PowerShell `.ps1` 源码仍统一保存为 **UTF-8 with BOM**，正文严禁使用中文弯引号（改用「」或 ASCII 引号），防止 PowerShell 5.1 解析乱码或语法报错；**Windows `.json` / 发布清单禁 UTF-8 BOM 双保险**：① **写端**：PowerShell 5.1 写 `.json`/发布清单/配置文件严禁默认 `-Encoding UTF8`，强制 `[System.IO.File]::WriteAllText($p, $json, [System.Text.UTF8Encoding]::new($false))`（无 BOM）；② **读端**：Node/V8/C11 JSON 解析入口读取前显式剥离前导 `\uFEFF`（`0xEF 0xBB 0xBF`）并配带 BOM 回归单测；③ **豁免**：纯二进制文件与明确要求带 BOM 的旧版 CSV/Excel 导出文件不适用。
 
 ## 执行清单
 
@@ -33,6 +33,7 @@ derived_from: 多端桌面/移动研发项目 Win11 安装包规范、无黑窗�
 3. 构建正式安装包并在隔离环境走一遍安装向导，核对界面选项与零黑窗行为
 4. 重启部署桌面应用后通过真实交互式桌面会话拉起，3 秒后截屏确认主窗口前台可见、任务栏图标亮起且核心常驻健康
 5. 检查自动化截图与验证脚本均使用异步 `execFile` 并在 `finally` 回收子进程与临时目录
+6. 检查发布与配置写入脚本对 `.json`/发布清单强制无 BOM 写入，且解析读入口剥离前导 `\uFEFF` 并附带 BOM 回归单测
 
 ## AI 做不到的
 
@@ -48,6 +49,10 @@ derived_from: 多端桌面/移动研发项目 Win11 安装包规范、无黑窗�
 | 后台无黑窗 | 仅设 `SW_HIDE` 漏设 `CREATE_NO_WINDOW` / `UV_PROCESS_WINDOWS_HIDE_CONSOLE` | 全栈统一加 `CREATE_NO_WINDOW` + `windowsHide: true`（底座缺口走 `DM-GAP-211-01`） | 启动主程序及全部插件/侧车全程 0 黑框闪现 |
 | 脱离 Job Object | 在短命 shell 里直接启动 GUI 随命令退出被杀 | 经交互桌面会话拉起并脱离父进程树，拉起后等待 3s 检查进程与窗口句柄 | 终端退出 10s 后主程序仍存活且截屏前台可见 |
 | 同进程无头截图 | `http.createServer()` 同进程调 `execFileSync('msedge', ...)` 死锁 | 使用 `util.promisify(execFile)` 异步调用 + 超时控制 + `finally` 清理 | 截图 100% 在超时内返回且无残留 `msedge` 进程 |
+| JSON/清单无 BOM | PS 5.1 用默认 `-Encoding UTF8` 带 BOM 写回 `release-manifest.json` 致 `JSON.parse` 崩 | 写端强制 `[System.IO.File]::WriteAllText($p, $json, [System.Text.UTF8Encoding]::new($false))` + 读端剥前导 `\uFEFF` 并配带 BOM 回归单测 | 首字节非 `EF BB BF` 且带 BOM 输入回归单测绿 |
+
+- **反例（禁）**：发布脚本在 PowerShell 5.1 中用 `Set-Content -Encoding UTF8` 回写 `release-manifest.json`，静默写入 `0xEF 0xBB 0xBF`，正式版启动 `JSON.parse` 直接抛错离线。
+- **正例**：发布脚本改用 `WriteAllText(..., UTF8Encoding($false))` 输出无 BOM JSON，读入口先剥前导 `\uFEFF` 并固化带 BOM 回归单测，读写双端闭环。
 
 ### 二、构建命令参考
 

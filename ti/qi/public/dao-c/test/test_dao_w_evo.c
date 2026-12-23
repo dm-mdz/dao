@@ -1011,14 +1011,18 @@ static void dao__tc_mcp_tools_list(dm_in const char *pcSelfBin)
   dao_sb_st stRoot;
 
   /* 1. 静态参数表长度与关键参数零截断校验 */
-  CHECK((NULL != pstBf) && (15u == pstBf->uParamLen), "DAO-088 dao_backfill param count == 15");
+  CHECK((NULL != pstBf) && (16u == pstBf->uParamLen), "DAO-121 dao_backfill param count == 16");
   CHECK(DM_TRUE == dao__spec_has_param(pstBf, "checklist"), "P1-1 dao_backfill has checklist");
+  CHECK(DM_TRUE == dao__spec_has_param(pstBf, "not_applicable"),
+        "DAO-121 dao_backfill has not_applicable");
   CHECK(DM_TRUE == dao__spec_has_param(pstBf, "problem"), "P1-1 dao_backfill has problem");
   CHECK(DM_TRUE == dao__spec_has_param(pstBf, "gate_evidence"),
         "P1-1 dao_backfill has gate_evidence");
   CHECK(DM_TRUE == dao__spec_has_param(pstBf, "waive"), "P1-1 dao_backfill has waive");
 
-  CHECK((NULL != pstFin) && (26u == pstFin->uParamLen), "DAO-097 dao_finish param count == 26");
+  CHECK((NULL != pstFin) && (27u == pstFin->uParamLen), "DAO-121 dao_finish param count == 27");
+  CHECK(DM_TRUE == dao__spec_has_param(pstFin, "not_applicable"),
+        "DAO-121 dao_finish has not_applicable");
   CHECK(DM_TRUE == dao__spec_has_param(pstFin, "escalation_ref"),
         "DAO-097 dao_finish has escalation_ref");
   CHECK(DM_TRUE == dao__spec_has_param(pstFin, "waive"), "P1-1 dao_finish has waive");
@@ -1039,11 +1043,14 @@ static void dao__tc_mcp_tools_list(dm_in const char *pcSelfBin)
   CHECK(DM_TRUE == dao__spec_has_param(pstQ, "include_quiet"), "P1-1 dao_queue has include_quiet");
   CHECK(DM_TRUE == dao__spec_has_param(pstQ, "all_flows"), "DAO-055 dao_queue has all_flows");
 
-  CHECK((NULL != pstGap) && (10u == pstGap->uParamLen), "DAO-055 dao_report_gap param count == 10");
+  CHECK((NULL != pstGap) && (11u == pstGap->uParamLen),
+        "DAO-114 dao_report_gap param count == 11");
   CHECK(DM_TRUE == dao__spec_has_param(pstGap, "source_chat"),
         "DAO-055 dao_report_gap has source_chat");
   CHECK(DM_TRUE == dao__spec_has_param(pstGap, "evidence"), "DAO-055 dao_report_gap has evidence");
   CHECK(DM_TRUE == dao__spec_has_param(pstGap, "boundary"), "DAO-055 dao_report_gap has boundary");
+  CHECK(DM_TRUE == dao__spec_has_param(pstGap, "user_quotes"),
+        "DAO-114 dao_report_gap has user_quotes");
 
   /* 2. 端到端 MCP tools/list JSON-RPC 2.0 实跑校验 */
   dao_sb_init(&stBin);
@@ -1123,8 +1130,9 @@ static void dao__tc_mcp_tools_list(dm_in const char *pcSelfBin)
                   "DAO-055 MCP dao_queue exposes all/include_quiet/all_flows");
             CHECK((NULL != pstPGap) && (NULL != dao_json_obj_get(pstPGap, "source_chat")) &&
                       (NULL != dao_json_obj_get(pstPGap, "evidence")) &&
-                      (NULL != dao_json_obj_get(pstPGap, "boundary")),
-                  "DAO-055 MCP dao_report_gap exposes source_chat/evidence/boundary");
+                      (NULL != dao_json_obj_get(pstPGap, "boundary")) &&
+                      (NULL != dao_json_obj_get(pstPGap, "user_quotes")),
+                  "DAO-114 MCP dao_report_gap exposes source_chat/evidence/boundary/user_quotes");
             dao_json_free(pstDoc);
           }
         }
@@ -2994,9 +3002,9 @@ static void dao__tc_dao055_cli_evidence_and_all_flows(dm_in const char *pcSelfBi
 
   /* 1. report-gap with numeric/bool-like string values (evidence="100", source_chat="42", boundary="true") */
   {
-    const char *apcArgv[18] = {
-        stBin.pcData, "--root",     stRoot.pcData, "--flow", "ti",
-        "--role",     "岗位",       "--name",      "研发·1", "report-gap",
+    const char *apcArgv[] = {
+        stBin.pcData, "--no-hub",   "--root",      stRoot.pcData, "--flow", "ti",
+        "--role",     "岗位",       "--name",      "研发·1",      "report-gap",
         "layer=势",   "goal=6/40",  "evidence=100", "source_chat=42",
         "boundary=true", "--note",  "12345",       NULL};
     memset(&stCfg, 0, sizeof(stCfg));
@@ -3108,9 +3116,9 @@ static void dao__tc_dao055_cli_evidence_and_all_flows(dm_in const char *pcSelfBi
 
   /* 3. dao queue --all-flows CLI switch end-to-end */
   {
-    const char *apcQ[12] = {stBin.pcData, "--root", stRoot.pcData, "--flow", "alpha",
-                            "--role",     "总监",   "--name",      "总监·qa", "queue",
-                            "--all-flows", NULL};
+    const char *apcQ[] = {stBin.pcData, "--no-hub", "--root", stRoot.pcData, "--flow", "alpha",
+                          "--role",     "总监",     "--name", "总监·qa",     "queue",
+                          "--all-flows", NULL};
     memset(&stCfg, 0, sizeof(stCfg));
     stCfg.pcFile = stBin.pcData;
     stCfg.ppcArgv = apcQ;
@@ -4018,6 +4026,862 @@ static void dao__tc_dao065_resolve_gap(dm_in const char *pcSelfBin)
   return;
 }
 
+static bool_t dao__wevo_contains_ci(dm_in const char *pcHay, dm_in const char *pcNeedle)
+{
+  size_t uHayLen = 0u;
+  size_t uNeedLen = 0u;
+  size_t uPos = 0u;
+
+  if ((NULL == pcHay) || (NULL == pcNeedle) || ('\0' == pcNeedle[0]))
+  {
+    return DM_FALSE;
+  }
+  uHayLen = strlen(pcHay);
+  uNeedLen = strlen(pcNeedle);
+  if (uHayLen < uNeedLen)
+  {
+    return DM_FALSE;
+  }
+  for (uPos = 0u; (uPos + uNeedLen) <= uHayLen; uPos++)
+  {
+    if (0 == dao_strncasecmp(pcHay + uPos, pcNeedle, uNeedLen))
+    {
+      return DM_TRUE;
+    }
+  }
+  return DM_FALSE;
+}
+
+static void dao__tc_dao110_111_redline_anchors(void)
+{
+  dao_sb_st stRoot;
+  dao_sb_st stTrFile;
+  dao_sb_st stStateBig;
+  dao_sb_st stEvFile;
+  dao_sb_st stArgs;
+  dao_sb_st stCapTop2;
+  dao_ctx_st *pstCtx = NULL;
+  dao_json_st *pstRes = NULL;
+  dao_error_st stErr;
+  char acTid[64];
+
+  dao_sb_init(&stRoot);
+  dao_sb_init(&stTrFile);
+  dao_sb_init(&stStateBig);
+  dao_sb_init(&stEvFile);
+  dao_sb_init(&stArgs);
+  dao_sb_init(&stCapTop2);
+  dao_err_clear(&stErr);
+  dao__unset_probe_env();
+
+  dao__wevo_mk_tmp("dao110_111", &stRoot);
+  dao__wevo_write_file(stRoot.pcData, "ti/config.toml",
+                       "[storage]\ngit_commit = false\n[cards]\nwarn_bytes = 10240\n");
+  dao__wevo_write_file(stRoot.pcData, "yong/demo/config.toml",
+                       "[cards]\nwarn_bytes = 10240\n[context_health]\n"
+                       "state_capsule_max_bytes = 2048\n");
+  dao__wevo_write_card(
+      stRoot.pcData, "yong/demo/dao/public/dao-r110.md",
+      "id: dao-r110\nlayer: \xe9\x81\x93\nmode: \xe5\x9b\xba\xe5\xae\x9a\n"
+      "title: Redline Dao\nparent: []\nuse_when: test\nnot_when: never\n"
+      "problem_types: [test]\npreconditions: [p1, p2]\nlifecycle: \xe5\x9c\xa8\xe7\x94\xa8\n"
+      "version: 1");
+  dao__wevo_write_card(
+      stRoot.pcData, "yong/demo/fa/public/fa-r110.md",
+      "id: fa-r110\nlayer: \xe6\xb3\x95\nmode: \xe5\x9b\xba\xe5\xae\x9a\n"
+      "title: Redline Fa\nparent: [dao-r110]\nuse_when: test\nnot_when: never\n"
+      "problem_types: [test]\npreconditions: [p1, p2]\nlifecycle: \xe5\x9c\xa8\xe7\x94\xa8\n"
+      "version: 1");
+  dao__wevo_write_file(stRoot.pcData, "ev.txt", "real evidence\n");
+
+  /* >2KB STATE.md to prove redlines=TOP1/TOP2 stays BEFORE --- STATE.md --- and never truncates */
+  {
+    dao_sb_st stBigBody;
+    size_t uI = 0u;
+    dao_sb_init(&stBigBody);
+    for (uI = 0u; uI < 90u; uI++)
+    {
+      (void)dao_sb_append(&stBigBody,
+                          "STATE fact line: keep strict C11 zero-warning builds and tests.\n");
+    }
+    dao__wevo_write_file(stRoot.pcData, "STATE_BIG.md", stBigBody.pcData);
+    dao_sb_free(&stBigBody);
+  }
+  dao__wevo_write_file(stRoot.pcData, "tr110.jsonl",
+                       "{\"type\":\"PLANNER_RESPONSE\",\"model\":\"test-model\","
+                       "\"input_tokens\":30000}\n");
+  (void)dao_sb_appendf(&stTrFile, "%s/tr110.jsonl", stRoot.pcData);
+  (void)dao_sb_appendf(&stStateBig, "%s/STATE_BIG.md", stRoot.pcData);
+  (void)dao_sb_appendf(&stEvFile, "%s/ev.txt", stRoot.pcData);
+  (void)dm_os_setenv("DAO_TRANSCRIPT_PATH", stTrFile.pcData);
+  (void)dm_os_setenv("DAO_STATE_FILE", stStateBig.pcData);
+
+  CHECK(DAO_ERR_OK == dao_ctx_open(stRoot.pcData, "demo", &pstCtx, &stErr),
+        "TC-110-111 open ctx ok");
+  if (NULL != pstCtx)
+  {
+    acTid[0] = '\0';
+    CHECK(DAO_ERR_OK == dao__wevo_call(pstCtx, "post", "core.r110", "dao_start_task",
+                                       "{\"episode\":\"ep-110\",\"subtask\":\"s1\","
+                                       "\"goal\":\"verify redline anchors\","
+                                       "\"kind\":\"\xe5\x9b\xba\xe5\xae\x9a\"}",
+                                       &pstRes, &stErr),
+          "TC-110-111 start_task ok");
+    if (NULL != pstRes)
+    {
+      (void)snprintf(acTid, sizeof(acTid), "%s", dao_st_jstr(pstRes, "task"));
+      dao_json_free(pstRes);
+      pstRes = NULL;
+    }
+
+    /* Trigger compaction -> TC-120-A1: post_compact_capsule redlines=TOP1/TOP2 before STATE.md */
+    dao__wevo_write_file(stRoot.pcData, "tr110.jsonl",
+                         "{\"type\":\"PLANNER_RESPONSE\",\"model\":\"test-model\","
+                         "\"input_tokens\":50000,\"cache_read_tokens\":10000}\n"
+                         "{\"type\":\"CHECKPOINT\",\"status\":\"DONE\"}\n");
+    dao_sb_clear(&stArgs);
+    (void)dao_sb_appendf(&stArgs, "{\"task\":\"%s\"}", acTid);
+    CHECK(DAO_ERR_OK == dao__wevo_call(pstCtx, "post", "core.r110", "dao_status", stArgs.pcData,
+                                       &pstRes, &stErr),
+          "TC-110-111 status after compaction ok");
+    if (NULL != pstRes)
+    {
+      const char *pcCap = dao_st_jstr(pstRes, "post_compact_capsule");
+      const char *pcRed = (NULL != pcCap) ? strstr(pcCap, "redlines=TOP1:") : NULL;
+      const char *pcTop2 = (NULL != pcCap) ? strstr(pcCap, "TOP2:") : NULL;
+      const char *pcStateHdr = (NULL != pcCap) ? strstr(pcCap, "--- STATE.md ---") : NULL;
+      CHECK((NULL != pcCap) && (strlen(pcCap) <= 2048u) &&
+                (DM_TRUE == dao_utf8_valid(pcCap, strlen(pcCap))),
+            "TC-110-111 post_compact_capsule <=2048B and valid UTF-8");
+      CHECK((NULL != pcRed) && (NULL != pcTop2) && (NULL != pcStateHdr) && (pcRed < pcStateHdr) &&
+                (pcTop2 < pcStateHdr),
+            "TC-110-111 capsule embeds redlines=TOP1 + TOP2 strictly before --- STATE.md ---");
+      CHECK((NULL != pcTop2) &&
+                (NULL != strstr(pcTop2, "\xe5\x8f\x8c\xe5\x90\x91\xe9\x98\xb2\xe8\xa3\xb8\xe5\x9b\x9e")) &&
+                (NULL != strstr(pcTop2, "\xe6\xb4\xbe\xe6\xb4\xbb/\xe6\x89\x93\xe5\x9b\x9e/\xe5\x82\xac\xe5\x8a\x9e")) &&
+                (NULL != strstr(pcTop2, "[no-wake]")) && (NULL != strstr(pcTop2, "IDLE")),
+            "TC-120-A1 capsule TOP2 includes bidirectional no-bare-reply + [no-wake] + IDLE");
+      CHECK((NULL != pcCap) && (DM_FALSE == dao__wevo_contains_ci(pcCap, "botflow_")),
+            "TC-120-A1 capsule is M2 neutral (0 botflow_)");
+      /* Deep copy TOP2 before dao_json_free(pstRes) to prevent UAF in TC-120-A3/A5 */
+      if (NULL != pcTop2)
+      {
+        const char *pcNl = strchr(pcTop2, '\n');
+        size_t uTop2Len = (NULL != pcNl) ? (size_t)(pcNl - pcTop2) : strlen(pcTop2);
+        dao_sb_clear(&stCapTop2);
+        (void)dao_sb_append_n(&stCapTop2, pcTop2, uTop2Len);
+      }
+      dao_json_free(pstRes);
+      pstRes = NULL;
+    }
+
+    /* TC-120-A2 & A3: dao_finish redline_footer + exact byte match with stCapTop2 */
+    dao__wevo_select_chain(pstCtx, "core.r110", acTid, "dao-r110", "fa-r110");
+    dao_sb_clear(&stArgs);
+    (void)dao_sb_appendf(&stArgs, "{\"task\":\"%s\",\"quick\":true,\"outputs\":[\"%s\"]}", acTid,
+                         stEvFile.pcData);
+    CHECK(DAO_ERR_OK == dao__wevo_call(pstCtx, "post", "core.r110", "dao_finish", stArgs.pcData,
+                                       &pstRes, &stErr),
+          "TC-110-111 dao_finish ok");
+    if (NULL != pstRes)
+    {
+      const char *pcFooter = dao_st_jstr(pstRes, "redline_footer");
+      const char *pcFooterTop2 = (NULL != pcFooter) ? strstr(pcFooter, "TOP2:") : NULL;
+      CHECK((NULL != pcFooter) && (NULL != strstr(pcFooter, "TOP1:")) &&
+                (NULL != pcFooterTop2) &&
+                (DM_TRUE == dao_utf8_valid(pcFooter, strlen(pcFooter))),
+            "TC-110-111 dao_finish exposes valid UTF-8 redline_footer with TOP1 & TOP2");
+      CHECK((NULL != pcFooterTop2) &&
+                (NULL != strstr(pcFooterTop2, "\xe5\x8f\x8c\xe5\x90\x91\xe9\x98\xb2\xe8\xa3\xb8\xe5\x9b\x9e")) &&
+                (NULL != strstr(pcFooterTop2, "\xe6\xb4\xbe\xe6\xb4\xbb/\xe6\x89\x93\xe5\x9b\x9e/\xe5\x82\xac\xe5\x8a\x9e")) &&
+                (NULL != strstr(pcFooterTop2, "[no-wake]")) &&
+                (NULL != strstr(pcFooterTop2, "IDLE")),
+            "TC-120-A2 finish redline_footer includes bidirectional no-bare-reply + [no-wake] + IDLE");
+      CHECK((NULL != pcFooter) && (DM_FALSE == dao__wevo_contains_ci(pcFooter, "botflow_")),
+            "TC-120-A2 finish redline_footer is M2 neutral (0 botflow_)");
+      CHECK((NULL != pcFooterTop2) && (stCapTop2.uLen > 0u) &&
+                (strlen(pcFooterTop2) == stCapTop2.uLen) &&
+                (0 == memcmp(pcFooterTop2, stCapTop2.pcData, stCapTop2.uLen)),
+            "TC-120-A3 finish TOP2 matches capsule TOP2 byte-for-byte");
+      dao_json_free(pstRes);
+      pstRes = NULL;
+    }
+    dao_ctx_free(pstCtx);
+  }
+
+  /* TC-120-A4: dao_inject_agents() built-in mirror anchors + <=18432B + 0 botflow_ */
+  {
+    dao_sb_st stInjDir;
+    dao_sb_st stInjPath;
+    dao_inject_res_st stInjRes;
+    char *pcInj = NULL;
+    size_t uInjLen = 0u;
+    dao_sb_init(&stInjDir);
+    dao_sb_init(&stInjPath);
+    dao__wevo_mk_tmp("dao120_a4_inj", &stInjDir);
+    (void)dao_sb_appendf(&stInjPath, "%s/AGENTS.md", stInjDir.pcData);
+    CHECK(DAO_ERR_OK == dao_inject_agents(stInjPath.pcData, DM_FALSE, &stInjRes, &stErr),
+          "TC-120-A4 dao_inject_agents creates temp AGENTS.md");
+    CHECK(DM_OK == dm_fs_read_file(stInjPath.pcData, 0u, &pcInj, &uInjLen),
+          "TC-120-A4 read injected AGENTS.md ok");
+    if (NULL != pcInj)
+    {
+      CHECK(uInjLen <= 18432u, "TC-120-A4 injected AGENTS.md <= 18432 bytes");
+      CHECK((NULL != strstr(pcInj, "\xe5\x8f\x8c\xe5\x90\x91\xe6\x98\xbe\xe5\xbc\x8f\xe5\x94\xa4\xe9\x86\x92")) &&
+                (NULL != strstr(pcInj, "[no-wake]")) &&
+                (NULL != strstr(pcInj, "shu-ti-handoff")) &&
+                (NULL != strstr(pcInj, "shu-ti-agent-doc-craft")) &&
+                (NULL != strstr(pcInj, "shu-ti-blind-review")),
+            "TC-120-A4 injected AGENTS.md includes DAO-120 bidirectional & pointer anchors");
+      CHECK(DM_FALSE == dao__wevo_contains_ci(pcInj, "botflow_"),
+            "TC-120-A4 injected AGENTS.md has 0 botflow_");
+      dm_free(pcInj);
+    }
+    (void)dm_fs_rm_rf(stInjDir.pcData);
+    dao_sb_free(&stInjPath);
+    dao_sb_free(&stInjDir);
+  }
+
+  /* TC-120-A5a/A5b/A5c: 3-band deterministic budget (1810B +/- STATE, cap=280/256/253) */
+  {
+    dao_config_st stCapCfg;
+    dao_call_ctx_st stCallC;
+    dao_task_st stLongTask;
+    dao_task_st stShortTask;
+    dao_sb_st stLongGoal;
+    dao_sb_st stCap;
+    dao_sb_st stMissingState;
+    dao_json_st *pstArgNoState = dao_json_new_obj();
+    dao_json_st *pstArgBigState = dao_json_new_obj();
+    bool_t bTrunc = DM_FALSE;
+    size_t uI = 0u;
+
+    memset(&stCapCfg, 0, sizeof(stCapCfg));
+    memset(&stCallC, 0, sizeof(stCallC));
+    memset(&stLongTask, 0, sizeof(stLongTask));
+    memset(&stShortTask, 0, sizeof(stShortTask));
+    dao_sb_init(&stLongGoal);
+    dao_sb_init(&stMissingState);
+    (void)dao_sb_appendf(&stMissingState, "%s/NO_SUCH_STATE.md", stRoot.pcData);
+    (void)dao_json_obj_set(pstArgNoState, "state_file", dao_json_new_str(stMissingState.pcData));
+    (void)dao_json_obj_set(pstArgBigState, "state_file", dao_json_new_str(stStateBig.pcData));
+
+    /* Build ~1810 B metadata prefix with multibyte Chinese chars spanning 1755 B UTF-8 boundary */
+    for (uI = 0u; uI < 58u; uI++)
+    {
+      (void)dao_sb_append(&stLongGoal, "\xe4\xb8\xad\xe6\x96\x87\xe7\x9b\xae\xe6\xa0\x87\xe8\xbe\xb9\xe7\x95\x8c\xe6\xb5\x8b\xe8\xaf\x95_abc123 ");
+    }
+    stCapCfg.stCtxHealth.uStateCapsuleMaxBytes = 2048u;
+    stCallC.pcRoot = stRoot.pcData;
+    stCallC.pstCfg = &stCapCfg;
+    stLongTask.pcId = "T-LONG-1810";
+    stLongTask.pcPost = "core.r120";
+    stLongTask.pcGoal = stLongGoal.pcData;
+
+    /* TC-120-A5a: ~1810B prefix WITHOUT STATE.md */
+    dao_probe_build_state_capsule(&stCallC, &stLongTask, pstArgNoState, &stCap, &bTrunc);
+    {
+      const char *pcTop2 = (NULL != stCap.pcData) ? strstr(stCap.pcData, "TOP2:") : NULL;
+      const char *pcNl = (NULL != pcTop2) ? strchr(pcTop2, '\n') : NULL;
+      size_t uT2Len = (NULL != pcNl) ? (size_t)(pcNl - pcTop2) : ((NULL != pcTop2) ? strlen(pcTop2) : 0u);
+      CHECK((stCap.uLen <= 2048u) && (DM_TRUE == dao_utf8_valid(stCap.pcData, stCap.uLen)),
+            "TC-120-A5a ~1810B no-STATE capsule <=2048B & valid UTF-8");
+      CHECK((DM_TRUE == bTrunc) && (NULL != strstr(stCap.pcData, "[TRUNCATED:")),
+            "TC-120-A5a ~1810B no-STATE sets bTruncated & emits [TRUNCATED:");
+      CHECK((NULL != pcTop2) && (stCapTop2.uLen > 0u) && (uT2Len == stCapTop2.uLen) &&
+                (0 == memcmp(pcTop2, stCapTop2.pcData, stCapTop2.uLen)),
+            "TC-120-A5a ~1810B no-STATE preserves full TOP2 byte-for-byte");
+      CHECK(DM_FALSE == dao__wevo_contains_ci(stCap.pcData, "botflow_"),
+            "TC-120-A5a ~1810B no-STATE has 0 botflow_");
+    }
+    dao_sb_free(&stCap);
+
+    /* TC-120-A5b: ~1810B prefix WITH >2KB STATE_BIG.md */
+    dao_probe_build_state_capsule(&stCallC, &stLongTask, pstArgBigState, &stCap, &bTrunc);
+    {
+      const char *pcTop2 = (NULL != stCap.pcData) ? strstr(stCap.pcData, "TOP2:") : NULL;
+      const char *pcNl = (NULL != pcTop2) ? strchr(pcTop2, '\n') : NULL;
+      size_t uT2Len = (NULL != pcNl) ? (size_t)(pcNl - pcTop2) : ((NULL != pcTop2) ? strlen(pcTop2) : 0u);
+      CHECK((stCap.uLen <= 2048u) && (DM_TRUE == dao_utf8_valid(stCap.pcData, stCap.uLen)),
+            "TC-120-A5b ~1810B with-STATE capsule <=2048B & valid UTF-8");
+      CHECK((DM_TRUE == bTrunc) && (NULL != strstr(stCap.pcData, "[TRUNCATED:")),
+            "TC-120-A5b ~1810B with-STATE sets bTruncated & emits [TRUNCATED:");
+      CHECK((NULL != pcTop2) && (stCapTop2.uLen > 0u) && (uT2Len == stCapTop2.uLen) &&
+                (0 == memcmp(pcTop2, stCapTop2.pcData, stCapTop2.uLen)),
+            "TC-120-A5b ~1810B with-STATE preserves full TOP2 byte-for-byte");
+      CHECK(DM_FALSE == dao__wevo_contains_ci(stCap.pcData, "botflow_"),
+            "TC-120-A5b ~1810B with-STATE has 0 botflow_");
+    }
+    dao_sb_free(&stCap);
+
+    /* TC-120-A5c: Narrow custom caps (cap=280, cap=256 in Band 2; cap=253 in Band 3) */
+    stShortTask.pcId = "T-NARROW";
+    stShortTask.pcPost = "core.r120";
+    stShortTask.pcGoal = "short goal for ~80B meta boundary test";
+
+    /* cap=280, meta~80, state=0 -> full 254B redlines beat 38B marker, bTrunc=TRUE, no [TRUNCATED: */
+    stCapCfg.stCtxHealth.uStateCapsuleMaxBytes = 280u;
+    dao_probe_build_state_capsule(&stCallC, &stShortTask, pstArgNoState, &stCap, &bTrunc);
+    {
+      const char *pcTop2 = (NULL != stCap.pcData) ? strstr(stCap.pcData, "TOP2:") : NULL;
+      const char *pcNl = (NULL != pcTop2) ? strchr(pcTop2, '\n') : NULL;
+      size_t uT2Len = (NULL != pcNl) ? (size_t)(pcNl - pcTop2) : ((NULL != pcTop2) ? strlen(pcTop2) : 0u);
+      CHECK((stCap.uLen <= 280u) && (DM_TRUE == dao_utf8_valid(stCap.pcData, stCap.uLen)),
+            "TC-120-A5c(280) capsule <=280B & valid UTF-8");
+      CHECK((DM_TRUE == bTrunc) && (NULL == strstr(stCap.pcData, "[TRUNCATED:")),
+            "TC-120-A5c(280) Band 2 sets bTruncated=TRUE and omits optional 38B marker");
+      CHECK((NULL != strstr(stCap.pcData, "redlines=TOP1:")) && (NULL != pcTop2) &&
+                (stCapTop2.uLen > 0u) && (uT2Len == stCapTop2.uLen) &&
+                (0 == memcmp(pcTop2, stCapTop2.pcData, stCapTop2.uLen)),
+            "TC-120-A5c(280) Band 2 preserves complete 254B redlines + TOP2 byte-for-byte");
+    }
+    dao_sb_free(&stCap);
+
+    /* cap=256, meta~80, state=0 -> Band 2 preserves complete 254B redlines */
+    stCapCfg.stCtxHealth.uStateCapsuleMaxBytes = 256u;
+    dao_probe_build_state_capsule(&stCallC, &stShortTask, pstArgNoState, &stCap, &bTrunc);
+    {
+      const char *pcTop2 = (NULL != stCap.pcData) ? strstr(stCap.pcData, "TOP2:") : NULL;
+      const char *pcNl = (NULL != pcTop2) ? strchr(pcTop2, '\n') : NULL;
+      size_t uT2Len = (NULL != pcNl) ? (size_t)(pcNl - pcTop2) : ((NULL != pcTop2) ? strlen(pcTop2) : 0u);
+      CHECK((stCap.uLen <= 256u) && (DM_TRUE == dao_utf8_valid(stCap.pcData, stCap.uLen)),
+            "TC-120-A5c(256) capsule <=256B & valid UTF-8");
+      CHECK((DM_TRUE == bTrunc) && (NULL == strstr(stCap.pcData, "[TRUNCATED:")),
+            "TC-120-A5c(256) Band 2 sets bTruncated=TRUE and omits optional 38B marker");
+      CHECK((NULL != strstr(stCap.pcData, "redlines=TOP1:")) && (NULL != pcTop2) &&
+                (stCapTop2.uLen > 0u) && (uT2Len == stCapTop2.uLen) &&
+                (0 == memcmp(pcTop2, stCapTop2.pcData, stCapTop2.uLen)),
+            "TC-120-A5c(256) Band 2 preserves complete 254B redlines + TOP2 byte-for-byte");
+    }
+    dao_sb_free(&stCap);
+
+    /* cap=253 (<254B Band 3) -> deterministic valid UTF-8 redline prefix, bTrunc=TRUE, 0 OOB */
+    stCapCfg.stCtxHealth.uStateCapsuleMaxBytes = 253u;
+    dao_probe_build_state_capsule(&stCallC, &stShortTask, pstArgNoState, &stCap, &bTrunc);
+    CHECK((stCap.uLen <= 253u) && (stCap.uLen > 0u) &&
+              (DM_TRUE == dao_utf8_valid(stCap.pcData, stCap.uLen)),
+          "TC-120-A5c(253) Band 3 capsule <=253B & valid UTF-8");
+    CHECK((DM_TRUE == bTrunc) && (NULL == strstr(stCap.pcData, "[TRUNCATED:")) &&
+              (NULL != strstr(stCap.pcData, "redlines=TOP1:")),
+          "TC-120-A5c(253) Band 3 sets bTruncated=TRUE, omits marker, emits redline prefix");
+    dao_sb_free(&stCap);
+
+    stCapCfg.stCtxHealth.uStateCapsuleMaxBytes = 2048u;
+    dao_json_free(pstArgBigState);
+    dao_json_free(pstArgNoState);
+    dao_sb_free(&stMissingState);
+    dao_sb_free(&stLongGoal);
+  }
+
+  dao__unset_probe_env();
+  (void)dm_fs_rm_rf(stRoot.pcData);
+  dao_sb_free(&stCapTop2);
+  dao_sb_free(&stArgs);
+  dao_sb_free(&stEvFile);
+  dao_sb_free(&stStateBig);
+  dao_sb_free(&stTrFile);
+  dao_sb_free(&stRoot);
+  return;
+}
+
+static void dao__tc_dao114_user_quotes_and_dao115_scan(void)
+{
+  dao_sb_st stRoot;
+  dao_sb_st stArgs;
+  dao_sb_st stLongQ;
+  dao_ctx_st *pstTiCtx = NULL;
+  dao_ctx_st *pstAlphaCtx = NULL;
+  dao_json_st *pstRes = NULL;
+  dao_error_st stErr;
+  char acGapA[64];
+  char acGapWarn[64];
+  char acGapNa[64];
+  char acGapAlpha[64];
+  char acSecretBuf[128];
+
+  dao_sb_init(&stRoot);
+  dao_sb_init(&stArgs);
+  dao_sb_init(&stLongQ);
+  dao_err_clear(&stErr);
+  acGapA[0] = '\0';
+  acGapWarn[0] = '\0';
+  acGapNa[0] = '\0';
+  acGapAlpha[0] = '\0';
+
+  dao__wevo_mk_tmp("dao114_115", &stRoot);
+  dao__wevo_write_file(stRoot.pcData, "ti/config.toml",
+                       "[storage]\ngit_commit = false\n[cards]\nwarn_bytes = 10240\n");
+  dao__wevo_write_file(stRoot.pcData, "yong/alpha/config.toml",
+                       "[storage]\ngit_commit = false\n[cards]\nwarn_bytes = 10240\n");
+
+  CHECK(DAO_ERR_OK == dao_ctx_open(stRoot.pcData, "ti", &pstTiCtx, &stErr),
+        "TC-114 open ti ctx ok");
+  CHECK(DAO_ERR_OK == dao_ctx_open(stRoot.pcData, "alpha", &pstAlphaCtx, &stErr),
+        "TC-114 open alpha ctx ok");
+
+  if ((NULL != pstTiCtx) && (NULL != pstAlphaCtx))
+  {
+    /* TC-114a: report-gap with user_quotes + source_chat persists and appears in queue --all-flows */
+    CHECK(DAO_ERR_OK == dao__wevo_call(
+                            pstTiCtx, "post", "core.q114", "dao_report_gap",
+                            "{\"layer\":\"\xe5\x8a\xbf\",\"goal\":\"preserve boss quote\","
+                            "\"source_chat\":\"conv_28:1900\","
+                            "\"user_quotes\":\"\xe8\x80\x81\xe6\x9d\xbf\xe5\x8e\x9f\xe8\xaf\x9d:"
+                            " no fake stubs in test\"}",
+                            &pstRes, &stErr),
+          "TC-114a report-gap with user_quotes ok");
+    if (NULL != pstRes)
+    {
+      (void)snprintf(acGapA, sizeof(acGapA), "%s", dao_st_jstr(pstRes, "gap"));
+      CHECK((NULL != dao_st_jstr(pstRes, "user_quotes")) &&
+                (NULL != strstr(dao_st_jstr(pstRes, "user_quotes"), "no fake stubs in test")),
+            "TC-114a report-gap echoes user_quotes");
+      CHECK(NULL == dao_json_obj_get(pstRes, "warning"),
+            "TC-114a report-gap with user_quotes emits 0 warning");
+      dao_json_free(pstRes);
+      pstRes = NULL;
+    }
+
+    /* TC-114b: 1500 UTF-8 multi-byte chars passes; 1501 UTF-8 chars rejected with DAO_ERR_ARGS */
+    {
+      size_t uI = 0u;
+      dao_sb_clear(&stLongQ);
+      for (uI = 0u; uI < 1500u; uI++)
+      {
+        (void)dao_sb_append(&stLongQ, "\xe6\xb5\x8b"); /* 1 UTF-8 char (3 bytes) */
+      }
+      dao_sb_clear(&stArgs);
+      (void)dao_sb_appendf(&stArgs,
+                           "{\"layer\":\"\xe5\x8a\xbf\",\"goal\":\"boundary 1500 chars\","
+                           "\"user_quotes\":\"%s\"}",
+                           stLongQ.pcData);
+      CHECK(DAO_ERR_OK == dao__wevo_call(pstTiCtx, "post", "core.q114", "dao_report_gap",
+                                         stArgs.pcData, &pstRes, &stErr),
+            "TC-114b exactly 1500 UTF-8 chars accepted");
+      if (NULL != pstRes)
+      {
+        /* Resolve this helper gap so TC-115 scan also verifies resolved exclusion */
+        const char *pcResId = dao_st_jstr(pstRes, "gap");
+        dao_json_st *pstClose = NULL;
+        dao_sb_clear(&stArgs);
+        (void)dao_sb_appendf(&stArgs,
+                             "{\"gap\":\"%s\",\"resolution\":\"\xe5\xb7\xb2\xe8\x90\xbd\xe5\x9c\xb0\","
+                             "\"reason\":\"close boundary test gap\"}",
+                             pcResId);
+        CHECK(DAO_ERR_OK == dao__wevo_call(pstTiCtx, "director", "dir.q114", "dao_resolve_gap",
+                                           stArgs.pcData, &pstClose, &stErr),
+              "TC-114b resolve boundary gap ok");
+        dao_json_free(pstClose);
+        dao_json_free(pstRes);
+        pstRes = NULL;
+      }
+
+      (void)dao_sb_append(&stLongQ, "\xe6\xb5\x8b"); /* 1501 UTF-8 chars */
+      dao_sb_clear(&stArgs);
+      (void)dao_sb_appendf(&stArgs,
+                           "{\"layer\":\"\xe5\x8a\xbf\",\"goal\":\"exceed 1501 chars\","
+                           "\"user_quotes\":\"%s\"}",
+                           stLongQ.pcData);
+      CHECK(DAO_ERR_ARGS == dao__wevo_call(pstTiCtx, "post", "core.q114", "dao_report_gap",
+                                           stArgs.pcData, &pstRes, &stErr),
+            "TC-114b 1501 UTF-8 chars rejected with DAO_ERR_ARGS");
+      dao_json_free(pstRes);
+      pstRes = NULL;
+    }
+
+    /* TC-114b: secret rejection (split literals via snprintf to keep oss-check clean) */
+    {
+      static const char *const s_apcParts[][3] = {
+          {"sk", "-", "1234567890abcdef"},
+          {"ghp", "_", "1234567890abcdef"},
+          {"AK", "IA", "1234567890ABCDEF"},
+          {"-----", "BEGIN ", "PRIVATE KEY-----"},
+          {"Bear", "er ", "abcdefghijklmnop1234"},
+          {"pass", "word=", "mysecret123"},
+          {"tok", "en: ", "supersecret99"},
+          {"api_", "key=", "\"quoted_secret_val\""}};
+      size_t uS = 0u;
+      for (uS = 0u; uS < (sizeof(s_apcParts) / sizeof(s_apcParts[0])); uS++)
+      {
+        dao_sb_st stEsc;
+        dao_sb_init(&stEsc);
+        (void)snprintf(acSecretBuf, sizeof(acSecretBuf), "quote %s%s%s end", s_apcParts[uS][0],
+                       s_apcParts[uS][1], s_apcParts[uS][2]);
+        dao_sb_clear(&stArgs);
+        {
+          dao_json_st *pstObj = dao_json_new_obj();
+          dao_jset_str(pstObj, "layer", "\xe5\x8a\xbf");
+          dao_jset_str(pstObj, "goal", "reject unredacted secret");
+          dao_jset_str(pstObj, "user_quotes", acSecretBuf);
+          (void)dao_json_serialize(pstObj, DM_FALSE, &stEsc);
+          dao_json_free(pstObj);
+        }
+        CHECK(DAO_ERR_ARGS == dao__wevo_call(pstTiCtx, "post", "core.q114", "dao_report_gap",
+                                             stEsc.pcData, &pstRes, &stErr),
+              "TC-114b unredacted secret in user_quotes rejected with DAO_ERR_ARGS");
+        dao_json_free(pstRes);
+        pstRes = NULL;
+        dao_sb_free(&stEsc);
+      }
+    }
+
+    /* TC-114b: redacted values and technical fields (max_token/token_file/context_token) MUST pass */
+    {
+      (void)snprintf(acSecretBuf, sizeof(acSecretBuf),
+                     "%s%s[REDACTED] %s%s<REDACTED> %s%s[REDACTED] "
+                     "max_token=400000 token_file=/tmp/dao_tok context_token:12345678",
+                     "pass", "word=", "Bear", "er ", "sk", "-");
+      {
+        dao_json_st *pstObj = dao_json_new_obj();
+        dao_sb_st stEsc;
+        dao_sb_init(&stEsc);
+        dao_jset_str(pstObj, "layer", "\xe5\x8a\xbf");
+        dao_jset_str(pstObj, "goal", "redacted and tech params pass");
+        dao_jset_str(pstObj, "user_quotes", acSecretBuf);
+        (void)dao_json_serialize(pstObj, DM_FALSE, &stEsc);
+        dao_json_free(pstObj);
+        CHECK(DAO_ERR_OK == dao__wevo_call(pstAlphaCtx, "post", "core.q114", "dao_report_gap",
+                                           stEsc.pcData, &pstRes, &stErr),
+              "TC-114b [REDACTED] & max_token/token_file/context_token pass with 0 false positive");
+        if (NULL != pstRes)
+        {
+          (void)snprintf(acGapAlpha, sizeof(acGapAlpha), "%s", dao_st_jstr(pstRes, "gap"));
+          dao_json_free(pstRes);
+          pstRes = NULL;
+        }
+        dao_sb_free(&stEsc);
+      }
+    }
+
+    /* TC-114c: source_chat without user_quotes emits warning + missing_user_quotes=true in queue */
+    CHECK(DAO_ERR_OK == dao__wevo_call(
+                            pstTiCtx, "post", "core.q114", "dao_report_gap",
+                            "{\"layer\":\"\xe5\x8a\xbf\",\"goal\":\"source_chat missing quotes\","
+                            "\"source_chat\":\"conv_28:1950\"}",
+                            &pstRes, &stErr),
+          "TC-114c report-gap with source_chat but no user_quotes still succeeds");
+    if (NULL != pstRes)
+    {
+      const char *pcWarn = dao_st_jstr(pstRes, "warning");
+      (void)snprintf(acGapWarn, sizeof(acGapWarn), "%s", dao_st_jstr(pstRes, "gap"));
+      CHECK((NULL != pcWarn) && (NULL != strstr(pcWarn, "user_quotes")),
+            "TC-114c source_chat without user_quotes returns soft warning");
+      dao_json_free(pstRes);
+      pstRes = NULL;
+    }
+
+    /* TC-114c: pure technical discovery with N/A emits 0 warning and no missing_user_quotes */
+    CHECK(DAO_ERR_OK == dao__wevo_call(
+                            pstTiCtx, "post", "core.q114", "dao_report_gap",
+                            "{\"layer\":\"\xe5\x8a\xbf\",\"goal\":\"pure tech discovery\","
+                            "\"source_chat\":\"ci_log:1\","
+                            "\"user_quotes\":\"N/A (pure technical discovery)\"}",
+                            &pstRes, &stErr),
+          "TC-114c N/A user_quotes succeeds");
+    if (NULL != pstRes)
+    {
+      (void)snprintf(acGapNa, sizeof(acGapNa), "%s", dao_st_jstr(pstRes, "gap"));
+      CHECK(NULL == dao_json_obj_get(pstRes, "warning"), "TC-114c N/A user_quotes emits 0 warning");
+      dao_json_free(pstRes);
+      pstRes = NULL;
+    }
+
+    /* Verify queue --all-flows exposes user_quotes and missing_user_quotes accurately */
+    CHECK(DAO_ERR_OK == dao__wevo_call(pstTiCtx, "director", "dir.q114", "dao_queue",
+                                       "{\"all_flows\":true,\"section\":\"gaps\"}", &pstRes,
+                                       &stErr),
+          "TC-114 queue --all-flows section=gaps ok");
+    if (NULL != pstRes)
+    {
+      const dao_json_st *pstItems = dao_json_obj_get(pstRes, "items");
+      size_t uI = 0u;
+      bool_t bSawA = DM_FALSE;
+      bool_t bSawWarn = DM_FALSE;
+      bool_t bSawNa = DM_FALSE;
+      if ((NULL != pstItems) && (DAO_JSON_ARR == pstItems->eType))
+      {
+        for (uI = 0u; uI < pstItems->u.stArr.uLen; uI++)
+        {
+          const dao_json_st *pstIt = pstItems->u.stArr.ppstItems[uI];
+          const char *pcId = dao_st_jstr(pstIt, "gap");
+          const char *pcFlow = dao_st_jstr(pstIt, "flow");
+          if ((NULL != pcFlow) && (0 == strcmp(pcFlow, "ti")) && (NULL != pcId) &&
+              (0 == strcmp(pcId, acGapA)))
+          {
+            const char *pcUq = dao_st_jstr(pstIt, "user_quotes");
+            bSawA = ((NULL != pcUq) && (NULL != strstr(pcUq, "no fake stubs in test")) &&
+                     (NULL == dao_json_obj_get(pstIt, "missing_user_quotes")))
+                        ? DM_TRUE
+                        : DM_FALSE;
+          }
+          else if ((NULL != pcFlow) && (0 == strcmp(pcFlow, "ti")) && (NULL != pcId) &&
+                   (0 == strcmp(pcId, acGapWarn)))
+          {
+            const dao_json_st *pstMiss = dao_json_obj_get(pstIt, "missing_user_quotes");
+            bSawWarn = ((NULL != pstMiss) && (DAO_JSON_BOOL == pstMiss->eType) &&
+                        (DM_TRUE == pstMiss->u.bVal) &&
+                        (NULL == dao_json_obj_get(pstIt, "user_quotes")))
+                           ? DM_TRUE
+                           : DM_FALSE;
+          }
+          else if ((NULL != pcFlow) && (0 == strcmp(pcFlow, "ti")) && (NULL != pcId) &&
+                   (0 == strcmp(pcId, acGapNa)))
+          {
+            bSawNa = ((NULL != dao_st_jstr(pstIt, "user_quotes")) &&
+                      (NULL == dao_json_obj_get(pstIt, "missing_user_quotes")))
+                         ? DM_TRUE
+                         : DM_FALSE;
+          }
+        }
+      }
+      CHECK(DM_TRUE == bSawA, "TC-114a queue exposes verbatim user_quotes without missing flag");
+      CHECK(DM_TRUE == bSawWarn, "TC-114c queue flags missing_user_quotes=true when absent");
+      CHECK(DM_TRUE == bSawNa, "TC-114c queue exposes N/A user_quotes without missing flag");
+      dao_json_free(pstRes);
+      pstRes = NULL;
+    }
+
+    /* TC-115-scan: dao_state_scan_local_open_gaps across ti (3 open, 1 resolved) + alpha (1 open) */
+    {
+      dao_sv_st stIds;
+      size_t uTot = 0u;
+
+      dao_sv_init(&stIds);
+      CHECK(DAO_ERR_OK == dao_state_scan_local_open_gaps(stRoot.pcData, &uTot, &stIds, 0u),
+            "TC-115 scan all open gaps ok");
+      CHECK((4u == uTot) && (4u == stIds.uLen),
+            "TC-115 scan finds 4 open gaps across ti+alpha (excludes resolved gap)");
+      CHECK((DM_TRUE == dao_sv_contains(&stIds, acGapA)) &&
+                (DM_TRUE == dao_sv_contains(&stIds, acGapWarn)) &&
+                (DM_TRUE == dao_sv_contains(&stIds, acGapNa)) &&
+                (DM_TRUE == dao_sv_contains(&stIds, acGapAlpha)),
+            "TC-115 scan returns exact open gap IDs from both flows");
+      dao_sv_free(&stIds);
+
+      dao_sv_init(&stIds);
+      uTot = 0u;
+      CHECK(DAO_ERR_OK == dao_state_scan_local_open_gaps(stRoot.pcData, &uTot, &stIds, 2u),
+            "TC-115 scan with uMaxSamples=2 ok");
+      CHECK((4u == uTot) && (2u == stIds.uLen),
+            "TC-115 scan respects uMaxSamples=2 while reporting full total=4");
+      dao_sv_free(&stIds);
+
+      uTot = 0u;
+      CHECK(DAO_ERR_OK == dao_state_scan_local_open_gaps(stRoot.pcData, &uTot, NULL, 0u),
+            "TC-115 scan with NULL pstSampleIds ok");
+      CHECK(4u == uTot, "TC-115 scan with NULL pstSampleIds reports total=4");
+    }
+  }
+
+  dao_ctx_free(pstAlphaCtx);
+  dao_ctx_free(pstTiCtx);
+  (void)dm_fs_rm_rf(stRoot.pcData);
+  dao_sb_free(&stLongQ);
+  dao_sb_free(&stArgs);
+  dao_sb_free(&stRoot);
+  return;
+}
+
+/* TC-121-M7: Sentinel hub.json isolation positive / negative / --no-hub controls */
+static void dao__tc_dao121_hub_leak_guard(dm_in const char *pcSelfBin)
+{
+  dao_sb_st stBin;
+  dao_sb_st stRepo;
+  dao_sb_st stSentinelHome;
+  dao_sb_st stSentinelLocal;
+  dao_sb_st stEmptyLocal;
+  char acOldHome[1024];
+  char acOldLocalAppData[1024];
+  char acOldLocalDir[1024];
+  bool_t bHadHome = DM_FALSE;
+  bool_t bHadLocalAppData = DM_FALSE;
+  bool_t bHadLocalDir = DM_FALSE;
+  dao_spawn_cfg_st stCfg;
+  dao_spawn_res_st stSpawn;
+  dao_json_st *pstDoc = NULL;
+  dao_error_st stErr;
+  size_t uTot = 0u;
+
+  dao_sb_init(&stBin);
+  dao_sb_init(&stRepo);
+  dao_sb_init(&stSentinelHome);
+  dao_sb_init(&stSentinelLocal);
+  dao_sb_init(&stEmptyLocal);
+  dao_err_clear(&stErr);
+
+  CHECK(DM_TRUE == dao__wevo_find_cli_bin(pcSelfBin, &stBin),
+        "TC-121-M7 locates dao CLI binary");
+  if (0u == stBin.uLen)
+  {
+    dao_sb_free(&stEmptyLocal);
+    dao_sb_free(&stSentinelLocal);
+    dao_sb_free(&stSentinelHome);
+    dao_sb_free(&stRepo);
+    dao_sb_free(&stBin);
+    return;
+  }
+
+  memset(acOldHome, 0, sizeof(acOldHome));
+  memset(acOldLocalAppData, 0, sizeof(acOldLocalAppData));
+  memset(acOldLocalDir, 0, sizeof(acOldLocalDir));
+  if (DM_OK == dao_plat_getenv("HOME", acOldHome, sizeof(acOldHome)))
+  {
+    bHadHome = DM_TRUE;
+  }
+  if (DM_OK == dao_plat_getenv("LOCALAPPDATA", acOldLocalAppData, sizeof(acOldLocalAppData)))
+  {
+    bHadLocalAppData = DM_TRUE;
+  }
+  if (DM_OK == dao_plat_getenv("DAO_LOCAL_DIR", acOldLocalDir, sizeof(acOldLocalDir)))
+  {
+    bHadLocalDir = DM_TRUE;
+  }
+
+  dao__wevo_mk_tmp("dao121_m7_repo", &stRepo);
+  dao__wevo_mk_tmp("dao121_m7_home", &stSentinelHome);
+  dao__wevo_mk_tmp("dao121_m7_empty", &stEmptyLocal);
+  dao__wevo_write_file(stRepo.pcData, "ti/config.toml", "git_commit = false\n");
+  dao__wevo_write_file(stSentinelHome.pcData, ".dao-local/hub.json",
+                       "{\"enabled\":true,\"hub_url\":\"http://127.0.0.1:1\"}\n");
+  (void)dao_plat_path_join(&stSentinelLocal, stSentinelHome.pcData, ".dao-local");
+
+  (void)dm_os_unsetenv("DAO_HUB_URL");
+  (void)dm_os_unsetenv("DAO_HUB_TOKEN");
+  (void)dm_os_unsetenv("DAO_HUB_TOKEN_FILE");
+  (void)dm_os_unsetenv("LOCALAPPDATA");
+  (void)dm_os_setenv("HOME", stSentinelHome.pcData);
+
+  /* 1. Positive control: empty DAO_LOCAL_DIR blocks HOME/.dao-local/hub.json fallback */
+  (void)dm_os_setenv("DAO_LOCAL_DIR", stEmptyLocal.pcData);
+  {
+    const char *apcPos[] = {
+        stBin.pcData,       "--root",
+        stRepo.pcData,      "--flow",
+        "ti",               "--role",
+        "岗位",             "--name",
+        "研发·1",           "report-gap",
+        "layer=器",         "goal=TC121M7_isolated",
+        "evidence=unit",    "source_chat=N/A",
+        "boundary=local",   NULL};
+    memset(&stCfg, 0, sizeof(stCfg));
+    stCfg.pcFile = stBin.pcData;
+    stCfg.ppcArgv = apcPos;
+    stCfg.u32TimeoutMs = 5000u;
+    CHECK(DM_OK == dao_plat_spawn_sync(&stCfg, &stSpawn),
+          "TC-121-M7 positive isolated report-gap spawn ok");
+    CHECK(0 == stSpawn.i64ExitCode,
+          "TC-121-M7 empty DAO_LOCAL_DIR blocks HOME/.dao-local/hub.json sentinel (exit 0)");
+    if ((0 == stSpawn.i64ExitCode) && (NULL != stSpawn.stStdout.pcData))
+    {
+      CHECK(DAO_ERR_OK == dao_json_parse(stSpawn.stStdout.pcData, &pstDoc, &stErr),
+            "TC-121-M7 positive report-gap outputs valid JSON");
+      if (NULL != pstDoc)
+      {
+        const dao_json_st *pstGoal = dao_json_obj_get(pstDoc, "goal");
+        CHECK((NULL != pstGoal) && (DAO_JSON_STR == pstGoal->eType) &&
+                  (0 == strcmp(pstGoal->u.pcStr, "TC121M7_isolated")),
+              "TC-121-M7 positive report-gap echoes goal");
+        dao_json_free(pstDoc);
+        pstDoc = NULL;
+      }
+    }
+    dao_spawn_res_free(&stSpawn);
+  }
+  uTot = 0u;
+  CHECK((DAO_ERR_OK == dao_state_scan_local_open_gaps(stRepo.pcData, &uTot, NULL, 0u)) &&
+            (1u == uTot),
+        "TC-121-M7 positive control wrote 1 gap strictly to local temp repo");
+
+  /* 2. Negative control: pointing DAO_LOCAL_DIR at sentinel hub.json must fail-fast non-zero */
+  (void)dm_os_setenv("DAO_LOCAL_DIR", stSentinelLocal.pcData);
+  {
+    const char *apcNeg[] = {
+        stBin.pcData,       "--root",
+        stRepo.pcData,      "--flow",
+        "ti",               "--role",
+        "岗位",             "--name",
+        "研发·1",           "report-gap",
+        "layer=器",         "goal=TC121M7_sentinel_fail",
+        "evidence=unit",    "source_chat=N/A",
+        "boundary=local",   NULL};
+    memset(&stCfg, 0, sizeof(stCfg));
+    stCfg.pcFile = stBin.pcData;
+    stCfg.ppcArgv = apcNeg;
+    stCfg.u32TimeoutMs = 5000u;
+    CHECK(DM_OK == dao_plat_spawn_sync(&stCfg, &stSpawn),
+          "TC-121-M7 negative sentinel report-gap spawn ok");
+    CHECK(0 != stSpawn.i64ExitCode,
+          "TC-121-M7 sentinel hub_url without --no-hub fails fast non-zero (sentinel active)");
+    dao_spawn_res_free(&stSpawn);
+  }
+  uTot = 0u;
+  CHECK((DAO_ERR_OK == dao_state_scan_local_open_gaps(stRepo.pcData, &uTot, NULL, 0u)) &&
+            (1u == uTot),
+        "TC-121-M7 negative control did not silently fall back to local repo (still 1 gap)");
+
+  /* 3. --no-hub control: explicit --no-hub overrides sentinel DAO_LOCAL_DIR and writes locally */
+  {
+    const char *apcNoHub[] = {
+        stBin.pcData,       "--no-hub",
+        "--root",           stRepo.pcData,
+        "--flow",           "ti",
+        "--role",           "岗位",
+        "--name",           "研发·1",
+        "report-gap",       "layer=器",
+        "goal=TC121M7_no_hub", "evidence=unit",
+        "source_chat=N/A",  "boundary=local",
+        NULL};
+    memset(&stCfg, 0, sizeof(stCfg));
+    stCfg.pcFile = stBin.pcData;
+    stCfg.ppcArgv = apcNoHub;
+    stCfg.u32TimeoutMs = 5000u;
+    CHECK(DM_OK == dao_plat_spawn_sync(&stCfg, &stSpawn),
+          "TC-121-M7 --no-hub report-gap spawn ok");
+    CHECK(0 == stSpawn.i64ExitCode,
+          "TC-121-M7 --no-hub bypasses sentinel hub.json and exits 0");
+    dao_spawn_res_free(&stSpawn);
+  }
+  uTot = 0u;
+  CHECK((DAO_ERR_OK == dao_state_scan_local_open_gaps(stRepo.pcData, &uTot, NULL, 0u)) &&
+            (2u == uTot),
+        "TC-121-M7 --no-hub control wrote 2nd gap locally");
+
+  /* Restore environment and clean temp directories before SLUB check */
+  if (DM_TRUE == bHadHome)
+  {
+    (void)dm_os_setenv("HOME", acOldHome);
+  }
+  else
+  {
+    (void)dm_os_unsetenv("HOME");
+  }
+  if (DM_TRUE == bHadLocalAppData)
+  {
+    (void)dm_os_setenv("LOCALAPPDATA", acOldLocalAppData);
+  }
+  else
+  {
+    (void)dm_os_unsetenv("LOCALAPPDATA");
+  }
+  if (DM_TRUE == bHadLocalDir)
+  {
+    (void)dm_os_setenv("DAO_LOCAL_DIR", acOldLocalDir);
+  }
+  else
+  {
+    (void)dm_os_unsetenv("DAO_LOCAL_DIR");
+  }
+  (void)dm_fs_rm_rf(stEmptyLocal.pcData);
+  (void)dm_fs_rm_rf(stSentinelHome.pcData);
+  (void)dm_fs_rm_rf(stRepo.pcData);
+  dao_sb_free(&stEmptyLocal);
+  dao_sb_free(&stSentinelLocal);
+  dao_sb_free(&stSentinelHome);
+  dao_sb_free(&stRepo);
+  dao_sb_free(&stBin);
+  return;
+}
+
 static void dao__tc_slub_zero_leak(void)
 {
   size_t uTagCount = dm_mem_tag_count();
@@ -4045,8 +4909,16 @@ static void dao__tc_slub_zero_leak(void)
 
 int main(int argc, char **argv)
 {
+  dao_sb_st stHubIsoDir;
+
   dao_mem_init();
   dao__unset_probe_env();
+  (void)dm_os_unsetenv("DAO_HUB_URL");
+  (void)dm_os_unsetenv("DAO_HUB_TOKEN");
+  (void)dm_os_unsetenv("DAO_HUB_TOKEN_FILE");
+  dao_sb_init(&stHubIsoDir);
+  dao__wevo_mk_tmp("hub_iso", &stHubIsoDir);
+  (void)dm_os_setenv("DAO_LOCAL_DIR", stHubIsoDir.pcData);
   dao__tc_e1_gates();
   dao__tc_e2_e3_full();
   dao__tc_mcp_tools_list((argc > 0) ? argv[0] : "test_dao_w_evo");
@@ -4059,6 +4931,12 @@ int main(int argc, char **argv)
   dao__tc_dao052_win_probe_and_utf8((argc > 0) ? argv[0] : "test_dao_w_evo");
   dao__tc_dao055_cli_evidence_and_all_flows((argc > 0) ? argv[0] : "test_dao_w_evo");
   dao__tc_dao065_resolve_gap((argc > 0) ? argv[0] : "test_dao_w_evo");
+  dao__tc_dao110_111_redline_anchors();
+  dao__tc_dao114_user_quotes_and_dao115_scan();
+  dao__tc_dao121_hub_leak_guard((argc > 0) ? argv[0] : "test_dao_w_evo");
+  (void)dm_os_unsetenv("DAO_LOCAL_DIR");
+  (void)dm_fs_rm_rf(stHubIsoDir.pcData);
+  dao_sb_free(&stHubIsoDir);
   dao__tc_slub_zero_leak();
   printf("test_dao_w_evo: %d passed, %d failed\n", g_iPass, g_iFail);
   return (0 == g_iFail) ? 0 : 1;

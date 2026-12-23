@@ -1018,6 +1018,28 @@ static void dao__sg_check_agents_inject_guard7b(dm_in const char *pcData, dm_in 
            "SG7b template includes counter-example");
   SG_CHECK((NULL != pcData) && (NULL != strstr(pcData, "status=")),
            "SG7b template includes telegraphic example");
+  SG_CHECK(
+      (NULL != pcData) &&
+          (NULL != strstr(pcData, "\xe8\xbf\xbd\xe9\x97\xae\xe5\x9c\xa8\xe9\x80\x94\xe8\xbf\x9b\xe5\xba\xa6")),
+      "SG7b template requires ETA on in-flight progress query");
+  SG_CHECK(
+      (NULL != pcData) &&
+          (NULL != strstr(pcData, "\xe9\xa2\x84\xe8\xae\xa1\xe5\x89\xa9\xe4\xbd\x99\xe8\x80\x97\xe6\x97\xb6")),
+      "SG7b template requires estimated remaining time column");
+  SG_CHECK(
+      (NULL != pcData) &&
+          (NULL != strstr(pcData, "\xe5\x90\x88\xe5\x85\xa5 trunk \xe5\x89\x8d")),
+      "SG7b template includes DAO-110 pre-trunk acceptance anchor");
+  SG_CHECK((NULL != pcData) && (NULL != strstr(pcData, "\xe7\xa6\x81\xe4\xbc\xaa\xe9\x80\xa0\xe6\xa1\xa9")),
+           "SG7b template includes DAO-110 no-fake-stub anchor");
+  SG_CHECK((NULL != pcData) && (NULL != strstr(pcData, "\xe5\x85\xbc\xe5\xae\xb9")),
+           "SG7b template includes DAO-110 compatible-stub anti-one-size-fits-all anchor");
+  SG_CHECK((NULL != pcData) && (NULL != strstr(pcData, "\xe6\x98\xbe\xe5\xbc\x8f\xe5\x94\xa4\xe9\x86\x92")),
+           "SG7b template includes DAO-111 explicit-wake anchor");
+  SG_CHECK((NULL != pcData) && (NULL != strstr(pcData, "\xe6\xa1\x8c\xe9\x9d\xa2")),
+           "SG7b template includes DAO-112 desktop hygiene anchor");
+  SG_CHECK((NULL != pcData) && (NULL != strstr(pcData, "user_quotes")),
+           "SG7b template includes DAO-114 user_quotes anchor");
 
   for (uIdx = 0u; (NULL != pcData) && (uIdx < uLen); uIdx++)
   {

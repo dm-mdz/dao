@@ -15,8 +15,8 @@ preconditions:
   - 可运行纯 C11 `dao-code floor-guard`（或同契约检查器）校验 git diff
   - 质量底线与豁免责任人可由用户拍板确认
 lifecycle: 在用
-version: 3
-derived_from: 继承自 fa-code-redteam；融合 addyosmani/agent-skills constraint-driven-development/definition-of-done 并直连纯 C11 `dao-code floor-guard`；v2（DAO-064）升级 6 类 Diff 拦截，新增横向压行（crammed-line）文件级棘轮与跨语言豁免边界；v3（DAO-092）升级 7 类 Diff 拦截，新增 Cat 7 反寄养伪拆分（foster-split）与 Cat 3/5 对 arch_line_whitelist.json 保护
+version: 4
+derived_from: 继承自 fa-code-redteam；融合 addyosmani/agent-skills constraint-driven-development/definition-of-done 并直连纯 C11 `dao-code floor-guard`；v2（DAO-064）升级 6 类 Diff 拦截，新增横向压行（crammed-line）文件级棘轮与跨语言豁免边界；v3（DAO-092）升级 7 类 Diff 拦截，新增 Cat 7 反寄养伪拆分（foster-split）与 Cat 3/5 对 arch_line_whitelist.json 保护；v4（DAO-122）增合并前 <10–30s 真机老坑确定性自动门禁棘轮
 ---
 # shu-code-floor-guard-ratchet 质量底线、Floor Guard 与棘轮术
 
@@ -24,7 +24,7 @@ derived_from: 继承自 fa-code-redteam；融合 addyosmani/agent-skills constra
 
 1. **区分 DoD（常驻底线）与 Acceptance Criteria（单任务验收）**：验收答“是否做了对的事”；DoD 固定复用、答“是否达交付水准”（正确性/质量/集成/文档/发版就绪），不因赶工降档；二者兼满才算完工。
 2. **`CONSTRAINTS.md` 必绑命令与数值理由**：仓根建单一真相源 `CONSTRAINTS.md`（`AGENTS.md` 单行指针引用），含「无条件底线 Floor」「数值门禁（Dimension/Rule/Checked by/Runs at）」「待追平棘轮」与「带 Owner 与过期日（默认 ≤90 天）Exceptions」；无命令的数字即空想，写清理由防误删。
-3. **4 档生命周期挂载 + 锁 Diff**：BUILD（<5s，改文件级类型/Lint/密钥/底线）→ VERIFY（<90s，相关测+变更覆盖率）→ REVIEW（分钟级，全量+Floor Guard）→ SHIP（CI，方向棘轮+依赖安全）。慢检查移出编辑循环防 `--no-verify`，昂贵扫描锁到 diff 范围。
+3. **4 档生命周期挂载 + 锁 Diff + 合并前 `<10–30s` 老坑棘轮**：BUILD（<5s，改文件级类型/Lint/密钥/底线）→ VERIFY（<90s，相关测+变更覆盖率）→ REVIEW（分钟级，全量+Floor Guard）→ SHIP（CI，方向棘轮+依赖安全）。慢检查移出编辑循环防 `--no-verify`，昂贵扫描锁到 diff 范围；合入临时 RC 分支前加挂 `<10–30s` 真机老坑确定性自动门禁棘轮（见做法三，仅作前置滤网绝不替代 `L3-live` 与 `S5b`）。
 4. **Diff 级 Floor Guard 拦截 7 类降标作弊（直连纯 C11 `dao-code floor-guard`）**：扫描 merge-base 至工作区全量 diff（含未跟踪文件），覆盖：① 削弱测试、② 消音绕过、③ 放宽阈值/豁免（含多行美化 `arch_line_whitelist.json` 中调大 `ceiling`/`max_lines`）、④ 生产桩后门、⑤ 改考卷/门禁（含修改 `arch_line_whitelist.json`，`WARN`，`--strict` 阻断）、⑥ **横向压行假瘦身（`crammed-line` / `crammed-multiline-statements`）**（`ERROR`，单文件棘轮只减不增）、⑦ **反寄养伪拆分（`foster-split`）**（`foster-line-cap-comment` `ERROR` 单文件棘轮；新建文件 `mechanical-part-filename` `WARN`，`--strict` 阻断；细则见做法一）。严守**收紧静默、放松报警**，退出码 `0` 干净 / `1` 违规 / `2` 工具或 git 失败（绝不当 `0`）；**仅报规则与 `file:line`，零源码回显防泄密**（gitleaks 等必开 `--redact`）。
 5. **三档独立校验 + 棘轮锁历史基线**：独立性 **External（外部标准如 axe-core/osv-scanner/Lighthouse）> Project（人控 Lint/架构边界）> Suite（自写单测）**，底线至少含 1 项 External。历史指标落后时先测今日值入棘轮表（只进不退，容差 ~0.5%），上升即锁死；新门禁上线必过红/绿/错误三对照。
 
@@ -67,6 +67,13 @@ git diff HEAD~1 | dao-code floor-guard --stdin --json              # 管道输�
 - **合理默认值**：变更覆盖率 `≥ 80%`；总覆盖率「今日实值棘轮（0.5% 容差）」；依赖 0 高危漏洞；LCP `≤ 2500ms` / CLS `≤ 0.1`；无障碍 0 Critical/Serious；豁免 `≤ 90 天`。
 - **三阶工具化**：① 书面契约 → ② 项目脚本 → ③ 专用执行器（`dao-code floor-guard` + `dao-code verify`）；首日即可零依赖启用 Floor Guard 再逐项补齐。
 
+### 三、真机老坑左移：合并前 `<10–30s` 确定性自动门禁棘轮
+
+- **踩一次沉淀一条**：凡真机踩过的确定性回归老坑（图标资源缺失、零 Emoji/零本机 `file://` 硬编码、未登记 Stub、页面切换内存/事件监听器泄漏基线、空载 RPC 频率上限、跨端状态枚举一致性），即沉淀一条 `<10–30s` 项目预合自动脚本，在合入临时 RC 分支**之前**本地自动挡截。
+- **不可替代硬边界**：本预合棘轮**仅作前置滤网拦截已知确定性老坑，绝不可替代最终真机/实景 `L3-live` 与 `S5b` 验收**。
+- **正例**：真机曾踩“图标资源缺失与空载 RPC 刷屏”，当即补入 15 秒预合自动脚本挡截后续提交，并在 S5b 照常跑完真机 `L3-live` 验收。
+- **反例（禁）**：拿 10 秒预合脚本绿灯冒充真机 `L3-live` 通过，或重复踩同一老坑多次仍不沉淀进预合自动棘轮。
+
 ## 做到什么算好
 
 - `CONSTRAINTS.md` 落盘且每条有命令与理由、至少 1 项外部校验、历史弱项有棘轮，门禁经红/绿/错误三对照验真。
@@ -87,3 +94,4 @@ AI 遇红灯最省力路径是改考卷或横向压行凑指标；用无运行�
 - v1（Wave B）：吸收 `addyosmani/agent-skills` `constraint-driven-development`/`floor-guard.md`/`definition-of-done.md` 核心机制，直连纯 C11 `dao-code floor-guard`。
 - v2（DAO-064）：Diff 拦截由 5 类升格为 6 类，新增横向压行（`crammed-line` / `crammed-multiline-statements`）文件级棘轮，明确跨语言豁免边界与 `--unified=0` 跨行上下文局限。
 - v3（DAO-092）：Diff 拦截由 6 类升格为 7 类，新增 Cat 7 反寄养伪拆分（`foster-split`：`foster-line-cap-comment` 棘轮 `ERROR` + 新建文件 `mechanical-part-filename` `WARN`）及 Cat 3/5 对多行美化 `arch_line_whitelist.json` 的篡改保护。
+- v4（DAO-122）：增合并前 `<10–30s` 真机老坑确定性自动门禁棘轮（不替代 `L3-live` 与 `S5b`）。

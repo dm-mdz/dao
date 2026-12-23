@@ -363,7 +363,8 @@ function Invoke-WithCleanDaoEnv {
   $FixedVars = @(
     "ANTIGRAVITY_CONVERSATION_ID", "ANTIGRAVITY_TRAJECTORY_ID", "ANTIGRAVITY_APP_DATA_DIR",
     "CODEX_THREAD_ID", "CODEX_SESSION_ID", "OPENCODE_SESSION_ID",
-    "DAO_TRANSCRIPT_PATH", "DAO_FLOW", "DAO_ROOT", "DAO_ORCHESTRATOR"
+    "DAO_TRANSCRIPT_PATH", "DAO_FLOW", "DAO_ROOT", "DAO_ORCHESTRATOR",
+    "DAO_HUB_URL", "DAO_HUB_TOKEN", "DAO_HUB_TOKEN_FILE", "DAO_LOCAL_DIR"
   )
   $ClearVars = New-Object System.Collections.Generic.List[string]
   foreach ($fv in $FixedVars) {
@@ -380,12 +381,16 @@ function Invoke-WithCleanDaoEnv {
     $SavedEnv[$cv] = [Environment]::GetEnvironmentVariable($cv, "Process")
     [Environment]::SetEnvironmentVariable($cv, $null, "Process")
   }
+  $CleanLocalDir = Join-Path ([System.IO.Path]::GetTempPath()) ("dao_clean_local_" + [Guid]::NewGuid().ToString("N"))
+  New-Item -ItemType Directory -Path $CleanLocalDir -Force | Out-Null
+  [Environment]::SetEnvironmentVariable("DAO_LOCAL_DIR", $CleanLocalDir, "Process")
   try {
     & $Action
   } finally {
     foreach ($cv in $ClearVars) {
       [Environment]::SetEnvironmentVariable($cv, $SavedEnv[$cv], "Process")
     }
+    Remove-Item -Path $CleanLocalDir -Recurse -Force -ErrorAction SilentlyContinue
   }
 }
 

@@ -66,6 +66,7 @@ typedef struct dao_call_ctx
   dao_record_store_st *pstStore;
   const dao_state_st *pstState;
   const dao_actor_st *pstActor;
+  const char *pcOriginDevice; /* LAN Hub 转发时的远端来源设备名（本地为 NULL） */
   bool_t bReadOnly;
   bool_t bScoresReady;
   dao_scores_st stScores;
@@ -437,6 +438,7 @@ void dao_session_attach_delivery(dm_in const dao_call_ctx_st *pstC,
                                  dm_in const dao_task_st *pstTask,
                                  dm_in const dao_finish_gates_st *pstGates,
                                  dm_io dao_json_st *pstOutObj);
+dao_json_st *dao_session_marks_to_json(dm_in const dao_card_marks_st *pstMarks, dm_in size_t uLen);
 
 void dao_gate_extract_kv(dm_in const dao_json_st *pstArgs, dm_io dao_kvlist_st *pstGateEv,
                          dm_io dao_kvlist_st *pstGateWaive);
@@ -774,6 +776,23 @@ void dao_probe_auto_hook_ex(dm_io dao_call_ctx_st *pstC, dm_in const dao_task_st
                             dm_io dao_json_st *pstOutObj);
 void dao_probe_load_chain_fixed_map(dm_in const dao_record_store_st *pstStore,
                                     dm_in const char *pcTaskId, dm_io dao_kvlist_st *pstOutMap);
+#define DAO_GIT_DIRTY_HASH_MAX_FILES 128u
+#define DAO_GIT_DIRTY_HASH_MAX_FILE_BYTES ((uint64)32u * 1024u * 1024u)
+
+typedef struct dao_git_dirty_snap
+{
+  bool_t bProbed;
+  dao_sb_st stTopLevel;
+  dao_sb_st stHead;
+  dao_sv_st stFiles;
+  dao_kvlist_st stHashes;
+} dao_git_dirty_snap_st;
+
+void dao_git_dirty_snap_init(dm_out dao_git_dirty_snap_st *pstSnap);
+void dao_git_dirty_snap_free(dm_io dao_git_dirty_snap_st *pstSnap);
+bool_t dao_probe_collect_git_dirty_hashes(dm_in const char *pcWorkCwd,
+                                          dm_out dao_git_dirty_snap_st *pstOut);
+
 void dao_probe_reconcile_finish(dm_io dao_call_ctx_st *pstC, dm_in const dao_task_st *pstTask,
                                 dm_in const dao_json_st *pstArgs,
                                 dm_in const dao_finish_gates_st *pstGates,

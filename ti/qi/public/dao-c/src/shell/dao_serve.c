@@ -23,7 +23,7 @@
 #include <dm/http.h>
 #include <dm/mem.h>
 
-#include <ctype.h>  /* isalpha / isspace */
+#include <ctype.h>  /* isalnum / isalpha / isspace / tolower */
 #include <signal.h> /* SIGINT / SIGTERM */
 #include <stdio.h>  /* fprintf / printf / fflush / snprintf */
 #include <string.h> /* memcmp / memcpy / memset / strchr / strcmp / strlen / strncmp / strstr */
@@ -33,6 +33,8 @@
 #define DAO__HTTP_MAX_UPLOAD_BODY ((size_t)15u * 1024u * 1024u)
 #define DAO__HTTP_HEADER_TIMEOUT_MS 10000u
 #define DAO__HTTP_READ_CHUNK 8192u
+#define DAO__HTTP_MAX_INFLIGHT 64u
+#define DAO__HUB_TOKEN_MIN_LEN 24u
 
 typedef struct dao__srv dao__srv_st;
 
@@ -46,10 +48,24 @@ typedef struct dao__http_req
   char acToken[128];
   char acPostRaw[256];
   char acContentType[128];
+  char acCallerRole[64];
+  char acCallerNameRaw[256];
+  char acCallerPlatform[64];
+  char acCallerDeviceRaw[128];
   bool_t bKeepAlive;
   char *pcBody;
   size_t uBodyLen;
 } dao__http_req_st;
+
+typedef struct dao__auth_ctx
+{
+  dao_auth_tier_et eAuthTier;
+  dao_role_et eRole;
+  char acActorName[256];
+  char acActorPlatform[32];
+  bool_t bActorVerified;
+  char acOriginDevice[40];
+} dao__auth_ctx_st;
 
 typedef struct dao__work_job
 {
@@ -57,8 +73,12 @@ typedef struct dao__work_job
   dao__srv_st *pstSrv;
   dm_conn_id_t u64ConnID;
   dao__http_req_st stReq;
+  dao_auth_tier_et eAuthTier;
   dao_role_et eRole;
   char acActorName[256];
+  char acActorPlatform[32];
+  bool_t bActorVerified;
+  char acOriginDevice[40];
   int iStatus;
   char acRespContentType[128];
   dao_sb_st stRespBody;
@@ -70,8 +90,7 @@ typedef struct dao__stream_ctx
   dao__srv_st *pstSrv;
   dm_conn_id_t u64ConnID;
   dao__http_req_st stReq;
-  dao_role_et eRole;
-  char acActorName[256];
+  dao__auth_ctx_st stAuth;
   dao_sb_st stBody;
   size_t uMaxBody;
   bool_t bIsOptions;
@@ -84,6 +103,13 @@ struct dao__srv
   dm_pipe_st stStdin;
   const char *pcRoot;
   const char *pcFlow;
+  char acBindIp[64];
+  bool_t bLanMode;
+  dao_host_policy_st stHostPolicy;
+  char acHubToken[128];
+  char acHubProposeToken[128];
+  bool_t bHasHubToken;
+  bool_t bHasHubProposeToken;
   uint16 u16Port;
   uint16 u16CodePort;
   uint16 u16VideoPort;
@@ -277,6 +303,84 @@ static void dao__http_send_err(dm_in dm_conn_id_t u64ConnID, dm_in int iStatus,
   return;
 }
 
+static bool_t dao__serve_ct_eq(dm_in const char *pcA, dm_in const char *pcB)
+{
+  size_t uLa = 0u;
+  size_t uLb = 0u;
+  size_t uIdx = 0u;
+  unsigned char uDiff = 0u;
+
+  if ((NULL == pcA) || (NULL == pcB))
+  {
+    return DM_FALSE;
+  }
+  uLa = strlen(pcA);
+  uLb = strlen(pcB);
+  if (uLa != uLb)
+  {
+    return DM_FALSE;
+  }
+  for (uIdx = 0u; uIdx < uLa; uIdx++)
+  {
+    uDiff |= (unsigned char)((unsigned char)pcA[uIdx] ^ (unsigned char)pcB[uIdx]);
+  }
+  return (0u == uDiff) ? DM_TRUE : DM_FALSE;
+}
+
+static bool_t dao__has_ctrl_char(dm_in const char *pcStr, dm_in size_t uLen)
+{
+  size_t uIdx = 0u;
+
+  for (uIdx = 0u; uIdx < uLen; uIdx++)
+  {
+    unsigned char uCh = (unsigned char)pcStr[uIdx];
+    if ((uCh < 0x20u) || (0x7Fu == uCh))
+    {
+      return DM_TRUE;
+    }
+  }
+  return DM_FALSE;
+}
+
+static bool_t dao__extract_bearer_token(dm_in const char *pcAuth, dm_out char *pcDst,
+                                        dm_in size_t uDstSz, dm_out int *piErrStatus)
+{
+  const char *pcTok = NULL;
+  size_t uLen = 0u;
+  size_t uIdx = 0u;
+
+  if ((NULL == pcAuth) || ('\0' == pcAuth[0]))
+  {
+    return DM_TRUE;
+  }
+  if (0 != dao_strncasecmp(pcAuth, "Bearer ", 7u))
+  {
+    return DM_TRUE;
+  }
+  pcTok = pcAuth + 7u;
+  uLen = strlen(pcTok);
+  if (uLen >= uDstSz)
+  {
+    *piErrStatus = 431;
+    return DM_FALSE;
+  }
+  if (0u == uLen)
+  {
+    return DM_TRUE;
+  }
+  for (uIdx = 0u; uIdx < uLen; uIdx++)
+  {
+    unsigned char uCh = (unsigned char)pcTok[uIdx];
+    if ((uCh <= 0x20u) || (uCh >= 0x7Fu))
+    {
+      return DM_TRUE;
+    }
+  }
+  memcpy(pcDst, pcTok, uLen);
+  pcDst[uLen] = '\0';
+  return DM_TRUE;
+}
+
 static bool_t dao__copy_http_req(dm_in const dm_http_req_st *pstIn, dm_out dao__http_req_st *pstOut,
                                  dm_out int *piErrStatus)
 {
@@ -288,6 +392,10 @@ static bool_t dao__copy_http_req(dm_in const dm_http_req_st *pstIn, dm_out dao__
   const char *pcToken = dm_http_req_header_get(pstIn, "X-Dao-Token");
   const char *pcPost = dm_http_req_header_get(pstIn, "X-Dao-Post");
   const char *pcCt = pstIn->pcContentType;
+  const char *pcCallerRole = dm_http_req_header_get(pstIn, "X-Dao-Caller-Role");
+  const char *pcCallerName = dm_http_req_header_get(pstIn, "X-Dao-Caller-Name");
+  const char *pcCallerPlat = dm_http_req_header_get(pstIn, "X-Dao-Caller-Platform");
+  const char *pcCallerDev = dm_http_req_header_get(pstIn, "X-Dao-Caller-Device");
 
   memset(pstOut, 0, sizeof(*pstOut));
   pstOut->bKeepAlive = pstIn->bKeepAlive;
@@ -314,11 +422,18 @@ static bool_t dao__copy_http_req(dm_in const dm_http_req_st *pstIn, dm_out dao__
     *piErrStatus = 431;
     return DM_FALSE;
   }
-  if ((NULL != pcToken) &&
-      (DM_FALSE ==
-       dao__copy_exact(pcToken, strlen(pcToken), pstOut->acToken, sizeof(pstOut->acToken))))
+  if ((NULL != pcToken) && ('\0' != pcToken[0]))
   {
-    *piErrStatus = 431;
+    if (DM_FALSE ==
+        dao__copy_exact(pcToken, strlen(pcToken), pstOut->acToken, sizeof(pstOut->acToken)))
+    {
+      *piErrStatus = 431;
+      return DM_FALSE;
+    }
+  }
+  else if (DM_FALSE == dao__extract_bearer_token(pstIn->pcAuthHeader, pstOut->acToken,
+                                                 sizeof(pstOut->acToken), piErrStatus))
+  {
     return DM_FALSE;
   }
   if ((NULL != pcPost) &&
@@ -335,7 +450,258 @@ static bool_t dao__copy_http_req(dm_in const dm_http_req_st *pstIn, dm_out dao__
     *piErrStatus = 431;
     return DM_FALSE;
   }
+  if ((NULL != pcCallerRole) &&
+      (DM_FALSE == dao__copy_exact(pcCallerRole, strlen(pcCallerRole), pstOut->acCallerRole,
+                                   sizeof(pstOut->acCallerRole))))
+  {
+    *piErrStatus = 431;
+    return DM_FALSE;
+  }
+  if ((NULL != pcCallerName) &&
+      (DM_FALSE == dao__copy_exact(pcCallerName, strlen(pcCallerName), pstOut->acCallerNameRaw,
+                                   sizeof(pstOut->acCallerNameRaw))))
+  {
+    *piErrStatus = 431;
+    return DM_FALSE;
+  }
+  if ((NULL != pcCallerPlat) &&
+      (DM_FALSE == dao__copy_exact(pcCallerPlat, strlen(pcCallerPlat), pstOut->acCallerPlatform,
+                                   sizeof(pstOut->acCallerPlatform))))
+  {
+    *piErrStatus = 431;
+    return DM_FALSE;
+  }
+  if ((NULL != pcCallerDev) &&
+      (DM_FALSE == dao__copy_exact(pcCallerDev, strlen(pcCallerDev), pstOut->acCallerDeviceRaw,
+                                   sizeof(pstOut->acCallerDeviceRaw))))
+  {
+    *piErrStatus = 431;
+    return DM_FALSE;
+  }
   return DM_TRUE;
+}
+
+static bool_t dao__hub_tool_allowed(dm_in dao_auth_tier_et eTier, dm_in const char *pcTool)
+{
+  static const char *const s_apcFullTools[] = {
+      "dao_report_gap",    "dao_queue",    "dao_resolve_gap", "dao_lock_status",
+      "dao_cards",         "dao_status",   "dao_trace",       "dao_drafts",
+      "dao_problems",      "dao_judgments","dao_settled_query","dao_search",
+      "dao_view",          "dao_compare",  "dao_preview",
+  };
+  size_t uIdx = 0u;
+
+  if (NULL == pcTool)
+  {
+    return DM_FALSE;
+  }
+  if (DAO_AUTH_HUB_PROPOSE == eTier)
+  {
+    return ((0 == strcmp(pcTool, "dao_report_gap")) || (0 == strcmp(pcTool, "dao_lock_status")))
+               ? DM_TRUE
+               : DM_FALSE;
+  }
+  if (DAO_AUTH_HUB_FULL == eTier)
+  {
+    for (uIdx = 0u; uIdx < sizeof(s_apcFullTools) / sizeof(s_apcFullTools[0]); uIdx++)
+    {
+      if (0 == strcmp(pcTool, s_apcFullTools[uIdx]))
+      {
+        return DM_TRUE;
+      }
+    }
+  }
+  return DM_FALSE;
+}
+
+static bool_t dao__hub_route_allowed(dm_in dao_auth_tier_et eTier, dm_in const char *pcMethod,
+                                     dm_in const char *pcPath)
+{
+  static const char *const s_apcFullGets[] = {
+      "/api/whoami",      "/api/tools",        "/api/wall",         "/api/sheet",
+      "/api/ti-overview", "/api/lock-status",  "/api/model-stats",  "/api/health-check",
+      "/api/queue-all",
+  };
+  size_t uIdx = 0u;
+
+  if (DAO_AUTH_LOCAL == eTier)
+  {
+    return DM_TRUE;
+  }
+  if ((NULL == pcMethod) || (NULL == pcPath))
+  {
+    return DM_FALSE;
+  }
+  if (0 == strcmp(pcMethod, "GET"))
+  {
+    if (DAO_AUTH_HUB_PROPOSE == eTier)
+    {
+      return ((0 == strcmp(pcPath, "/api/whoami")) || (0 == strcmp(pcPath, "/api/lock-status")))
+                 ? DM_TRUE
+                 : DM_FALSE;
+    }
+    if (DAO_AUTH_HUB_FULL == eTier)
+    {
+      for (uIdx = 0u; uIdx < sizeof(s_apcFullGets) / sizeof(s_apcFullGets[0]); uIdx++)
+      {
+        if (0 == strcmp(pcPath, s_apcFullGets[uIdx]))
+        {
+          return DM_TRUE;
+        }
+      }
+    }
+    return DM_FALSE;
+  }
+  if ((0 == strcmp(pcMethod, "POST")) && (0 == strncmp(pcPath, "/api/", 5u)) &&
+      ('\0' != pcPath[5]))
+  {
+    return dao__hub_tool_allowed(eTier, pcPath + 5);
+  }
+  return DM_FALSE;
+}
+
+static bool_t dao__hub_is_browse_tool(dm_in const char *pcTool)
+{
+  return ((0 == strcmp(pcTool, "dao_search")) || (0 == strcmp(pcTool, "dao_view")) ||
+          (0 == strcmp(pcTool, "dao_compare")) || (0 == strcmp(pcTool, "dao_preview")))
+             ? DM_TRUE
+             : DM_FALSE;
+}
+
+static bool_t dao__auth_hub_caller(dm_in const dao__http_req_st *pstReq,
+                                   dm_in dao_auth_tier_et eTier, dm_out dao__auth_ctx_st *pstAuth,
+                                   dm_out int *piErrStatus)
+{
+  dao_role_et eRole = (DAO_AUTH_HUB_FULL == eTier) ? DAO_ROLE_DIRECTOR : DAO_ROLE_POST;
+  dao_sb_st stDec;
+  dao_sb_st stDev;
+  const char *pcPlat = "hub-client";
+
+  memset(pstAuth, 0, sizeof(*pstAuth));
+  pstAuth->eAuthTier = eTier;
+  if ('\0' != pstReq->acCallerRole[0])
+  {
+    if ((DM_TRUE == dao__has_ctrl_char(pstReq->acCallerRole, strlen(pstReq->acCallerRole))) ||
+        (DM_FALSE == dao_role_parse(pstReq->acCallerRole, &eRole)))
+    {
+      *piErrStatus = 400;
+      return DM_FALSE;
+    }
+  }
+  pstAuth->eRole = eRole;
+  /* DAO_ROLE_USER 经 Hub 转发强制未验身份，继续受 dao_service quote 校验约束 */
+  pstAuth->bActorVerified = (DAO_ROLE_USER == eRole) ? DM_FALSE : DM_TRUE;
+
+  dao_sb_init(&stDec);
+  if ('\0' != pstReq->acCallerNameRaw[0])
+  {
+    size_t uBeg = 0u;
+    size_t uEnd = 0u;
+    dao_serve_percent_decode(pstReq->acCallerNameRaw, &stDec);
+    uEnd = stDec.uLen;
+    while ((uBeg < uEnd) && (0 != isspace((unsigned char)stDec.pcData[uBeg])))
+    {
+      uBeg++;
+    }
+    while ((uEnd > uBeg) && (0 != isspace((unsigned char)stDec.pcData[uEnd - 1u])))
+    {
+      uEnd--;
+    }
+    if ((uEnd <= uBeg) || ((uEnd - uBeg) > 128u) ||
+        (DM_TRUE == dao__has_ctrl_char(stDec.pcData + uBeg, uEnd - uBeg)))
+    {
+      dao_sb_free(&stDec);
+      *piErrStatus = 400;
+      return DM_FALSE;
+    }
+    memcpy(pstAuth->acActorName, stDec.pcData + uBeg, uEnd - uBeg);
+    pstAuth->acActorName[uEnd - uBeg] = '\0';
+  }
+  else
+  {
+    (void)snprintf(pstAuth->acActorName, sizeof(pstAuth->acActorName), "%s", dao_role_zh(eRole));
+  }
+  dao_sb_free(&stDec);
+
+  if (0 == strcmp(pstReq->acCallerPlatform, "cli"))
+  {
+    pcPlat = "cli";
+  }
+  else if (0 == strcmp(pstReq->acCallerPlatform, "mcp"))
+  {
+    pcPlat = "mcp";
+  }
+  else if (0 == strcmp(pstReq->acCallerPlatform, "web"))
+  {
+    pcPlat = "web";
+  }
+  (void)snprintf(pstAuth->acActorPlatform, sizeof(pstAuth->acActorPlatform), "%s", pcPlat);
+
+  if ('\0' != pstReq->acCallerDeviceRaw[0])
+  {
+    size_t uDevLen = strlen(pstReq->acCallerDeviceRaw);
+    if ((uDevLen > 128u) || (DM_TRUE == dao__has_ctrl_char(pstReq->acCallerDeviceRaw, uDevLen)))
+    {
+      *piErrStatus = 400;
+      return DM_FALSE;
+    }
+    dao_sb_init(&stDev);
+    if ((DAO_ERR_OK == dao_records_sanitize_device_name(pstReq->acCallerDeviceRaw, uDevLen, &stDev)) &&
+        (stDev.uLen > 0u) && (stDev.uLen < sizeof(pstAuth->acOriginDevice)))
+    {
+      memcpy(pstAuth->acOriginDevice, stDev.pcData, stDev.uLen);
+      pstAuth->acOriginDevice[stDev.uLen] = '\0';
+    }
+    dao_sb_free(&stDev);
+  }
+  return DM_TRUE;
+}
+
+static bool_t dao__auth_request(dm_in const dao__srv_st *pstSrv,
+                                dm_in const dao__http_req_st *pstReq,
+                                dm_out dao__auth_ctx_st *pstAuth, dm_out int *piErrStatus)
+{
+  dao_sb_st stPostDec;
+  dao_sb_st stActorName;
+  dao_role_et eRole = DAO_ROLE_POST;
+
+  memset(pstAuth, 0, sizeof(*pstAuth));
+  *piErrStatus = 401;
+  if ('\0' == pstReq->acToken[0])
+  {
+    return DM_FALSE;
+  }
+  dao_sb_init(&stPostDec);
+  dao_sb_init(&stActorName);
+  dao_serve_percent_decode(pstReq->acPostRaw, &stPostDec);
+  if (DM_TRUE == dao_serve_keys_auth(&pstSrv->stKeys, pstReq->acToken,
+                                     (NULL != stPostDec.pcData) ? stPostDec.pcData : "", &eRole,
+                                     &stActorName))
+  {
+    pstAuth->eAuthTier = DAO_AUTH_LOCAL;
+    pstAuth->eRole = eRole;
+    (void)snprintf(pstAuth->acActorName, sizeof(pstAuth->acActorName), "%s",
+                   (NULL != stActorName.pcData) ? stActorName.pcData : "");
+    (void)snprintf(pstAuth->acActorPlatform, sizeof(pstAuth->acActorPlatform), "%s", "web");
+    pstAuth->bActorVerified = DM_TRUE;
+    dao_sb_free(&stPostDec);
+    dao_sb_free(&stActorName);
+    return DM_TRUE;
+  }
+  dao_sb_free(&stPostDec);
+  dao_sb_free(&stActorName);
+
+  if ((DM_TRUE == pstSrv->bHasHubToken) &&
+      (DM_TRUE == dao__serve_ct_eq(pstReq->acToken, pstSrv->acHubToken)))
+  {
+    return dao__auth_hub_caller(pstReq, DAO_AUTH_HUB_FULL, pstAuth, piErrStatus);
+  }
+  if ((DM_TRUE == pstSrv->bHasHubProposeToken) &&
+      (DM_TRUE == dao__serve_ct_eq(pstReq->acToken, pstSrv->acHubProposeToken)))
+  {
+    return dao__auth_hub_caller(pstReq, DAO_AUTH_HUB_PROPOSE, pstAuth, piErrStatus);
+  }
+  return DM_FALSE;
 }
 
 static void dao__handle_whoami(dm_io dao__work_job_st *pstJob)
@@ -700,6 +1066,11 @@ static void dao__handle_post_tool(dm_io dao__work_job_st *pstJob, dm_in const da
       (NULL != pstArgsObj) && (DAO_JSON_OBJ == pstArgsObj->eType))
   {
     const dao_json_st *pstTf = dao_json_obj_get(pstArgsObj, "target_flow");
+    bool_t bStripTask = ((DAO_AUTH_LOCAL != pstJob->eAuthTier) &&
+                         (DM_TRUE == dao__hub_is_browse_tool(pcTool)) &&
+                         (NULL != dao_json_obj_get(pstArgsObj, "task")))
+                            ? DM_TRUE
+                            : DM_FALSE;
     if ((NULL != pstTf) && (DAO_JSON_NULL != pstTf->eType))
     {
       if ((DAO_JSON_STR != pstTf->eType) || ('\0' == pstTf->u.pcStr[0]))
@@ -718,6 +1089,23 @@ static void dao__handle_post_tool(dm_io dao__work_job_st *pstJob, dm_in const da
     }
     dao_json_free(pstArgsObj);
     pstArgsObj = NULL;
+    /* Hub 只读看板调用 browse 工具时强制剥离 task 字段，保 0 账本写入 */
+    if (DM_TRUE == bStripTask)
+    {
+      const char *pcBase = (stCleanArgs.uLen > 0u) ? stCleanArgs.pcData : stArgs.pcData;
+      dao_json_st *pstTmp = NULL;
+      dao_sb_st stNoTask;
+      dao_sb_init(&stNoTask);
+      if ((NULL != pcBase) && (DAO_ERR_OK == dao_json_parse(pcBase, &pstTmp, &stErr)) &&
+          (NULL != pstTmp) && (DAO_JSON_OBJ == pstTmp->eType))
+      {
+        (void)dao__serialize_without_key(pstTmp, "task", &stNoTask);
+        dao_sb_clear(&stCleanArgs);
+        (void)dao_sb_append(&stCleanArgs, (NULL != stNoTask.pcData) ? stNoTask.pcData : "{}");
+      }
+      dao_json_free(pstTmp);
+      dao_sb_free(&stNoTask);
+    }
   }
   if ((0u == stTargetFlow.uLen) && (0 != strcmp(pcTool, "dao_start_task")))
   {
@@ -770,6 +1158,8 @@ static void dao__handle_post_tool(dm_io dao__work_job_st *pstJob, dm_in const da
     stCall.pstActor = pstAct;
     stCall.pcTool = pcTool;
     stCall.pcArgsJson = (NULL != pcFinalArgs) ? pcFinalArgs : "{}";
+    stCall.pcOriginDevice =
+        ('\0' != pstJob->acOriginDevice[0]) ? pstJob->acOriginDevice : NULL;
     eRc = dao_call(&stCall, &stOut, &stErr);
     dao_ctx_free(pstCtx);
   }
@@ -1607,15 +1997,21 @@ static void dao__handle_health_check(dm_io dao__work_job_st *pstJob)
     (void)dao_json_obj_set(pstOssObj, "findings", pstFArr);
   }
 
-  /* doctor */
+  /* doctor（强制 bSkipHubProbe=DM_TRUE 防 Hub 环境自调工作池死锁） */
   {
     dao_sb_st stDocJson;
     dao_error_st stIgn;
+    dao_doctor_opt_st stDocOpt;
     bool_t bDocOk = DM_FALSE;
 
     dao_sb_init(&stDocJson);
     dao_err_clear(&stIgn);
-    (void)dao_doctor_run(pcRoot, "code-flow", NULL, &stDocJson, &bDocOk);
+    memset(&stDocOpt, 0, sizeof(stDocOpt));
+    stDocOpt.pcRoot = pcRoot;
+    stDocOpt.pcFlow = "code-flow";
+    stDocOpt.pcBinPath = NULL;
+    stDocOpt.bSkipHubProbe = DM_TRUE;
+    (void)dao_doctor_run_ex(&stDocOpt, &stDocJson, &bDocOk);
     if (DM_FALSE == bDocOk)
     {
       bOverallOk = DM_FALSE;
@@ -1838,6 +2234,75 @@ static void dao__handle_project_audit(dm_io dao__work_job_st *pstJob)
   return;
 }
 
+static void dao__handle_tools_list(dm_io dao__work_job_st *pstJob)
+{
+  dao_sb_st stAll;
+  dao_json_st *pstDoc = NULL;
+  const dao_json_st *pstTools = NULL;
+  dao_json_st *pstOut = NULL;
+  dao_json_st *pstFilt = NULL;
+  dao_error_st stIgn;
+  size_t uIdx = 0u;
+
+  if (DAO_AUTH_LOCAL == pstJob->eAuthTier)
+  {
+    (void)dao_tools_list_json(DM_TRUE, pstJob->eRole, &pstJob->stRespBody);
+    pstJob->iStatus = 200;
+    return;
+  }
+  dao_sb_init(&stAll);
+  dao_err_clear(&stIgn);
+  (void)dao_tools_list_json(DM_TRUE, pstJob->eRole, &stAll);
+  if ((NULL != stAll.pcData) && (DAO_ERR_OK == dao_json_parse(stAll.pcData, &pstDoc, &stIgn)) &&
+      (NULL != pstDoc) && (DAO_JSON_OBJ == pstDoc->eType))
+  {
+    pstTools = dao_json_obj_get(pstDoc, "tools");
+    pstOut = dao_json_new_obj();
+    pstFilt = dao_json_new_arr();
+    if ((NULL != pstTools) && (DAO_JSON_ARR == pstTools->eType))
+    {
+      for (uIdx = 0u; uIdx < pstTools->u.stArr.uLen; uIdx++)
+      {
+        const dao_json_st *pstRow = pstTools->u.stArr.ppstItems[uIdx];
+        const dao_json_st *pstName =
+            (DAO_JSON_OBJ == pstRow->eType) ? dao_json_obj_get(pstRow, "name") : NULL;
+        if ((NULL != pstName) && (DAO_JSON_STR == pstName->eType) &&
+            (DM_TRUE == dao__hub_tool_allowed(pstJob->eAuthTier, pstName->u.pcStr)))
+        {
+          dao_json_st *pstCopy = dao_json_new_obj();
+          const dao_json_st *pstSum = dao_json_obj_get(pstRow, "summary");
+          const dao_json_st *pstRo = dao_json_obj_get(pstRow, "read_only");
+          (void)dao_json_obj_set(pstCopy, "name", dao_json_new_str(pstName->u.pcStr));
+          (void)dao_json_obj_set(
+              pstCopy, "summary",
+              dao_json_new_str(((NULL != pstSum) && (DAO_JSON_STR == pstSum->eType))
+                                   ? pstSum->u.pcStr
+                                   : ""));
+          (void)dao_json_obj_set(
+              pstCopy, "read_only",
+              dao_json_new_bool(((NULL != pstRo) && (DAO_JSON_BOOL == pstRo->eType))
+                                    ? pstRo->u.bVal
+                                    : DM_TRUE));
+          (void)dao_json_arr_push(pstFilt, pstCopy);
+        }
+      }
+    }
+    (void)dao_json_obj_set(pstOut, "count", dao_json_new_int((int64)pstFilt->u.stArr.uLen));
+    (void)dao_json_obj_set(pstOut, "tools", pstFilt);
+    (void)dao_json_serialize(pstOut, DM_FALSE, &pstJob->stRespBody);
+    dao_json_free(pstOut);
+    dao_json_free(pstDoc);
+  }
+  else
+  {
+    dao_json_free(pstDoc);
+    (void)dao_sb_append(&pstJob->stRespBody, "{\"count\":0,\"tools\":[]}");
+  }
+  dao_sb_free(&stAll);
+  pstJob->iStatus = 200;
+  return;
+}
+
 static void dao__worker_cb(dm_io dm_work_st *pstReq)
 {
   dao__work_job_st *pstJob = (dao__work_job_st *)dm_req_get_data((dm_req_st *)pstReq);
@@ -1848,8 +2313,16 @@ static void dao__worker_cb(dm_io dm_work_st *pstReq)
   memset(&stAct, 0, sizeof(stAct));
   stAct.eRole = pstJob->eRole;
   stAct.pcName = pstJob->acActorName;
-  stAct.pcPlatform = "web";
-  stAct.bVerified = DM_TRUE;
+  if (DAO_AUTH_LOCAL == pstJob->eAuthTier)
+  {
+    stAct.pcPlatform = "web";
+    stAct.bVerified = DM_TRUE;
+  }
+  else
+  {
+    stAct.pcPlatform = pstJob->acActorPlatform;
+    stAct.bVerified = pstJob->bActorVerified;
+  }
   (void)snprintf(pstJob->acRespContentType, sizeof(pstJob->acRespContentType),
                  "application/json; charset=utf-8");
 
@@ -1863,8 +2336,7 @@ static void dao__worker_cb(dm_io dm_work_st *pstReq)
   }
   else if ((0 == strcmp(pcMeth, "GET")) && (0 == strcmp(pcPath, "/api/tools")))
   {
-    (void)dao_tools_list_json(DM_TRUE, pstJob->eRole, &pstJob->stRespBody);
-    pstJob->iStatus = 200;
+    dao__handle_tools_list(pstJob);
   }
   else if ((0 == strcmp(pcMeth, "GET")) && (0 == strcmp(pcPath, "/api/wall")))
   {
@@ -1975,29 +2447,37 @@ static void dao__reply_options(dm_in dm_conn_id_t u64ConnID, dm_in const char *p
   return;
 }
 
-/* 接管 pcOwnedBody（若非 NULL，须为 dao_mem_alloc/dao_sb_st 堆分配指针；失败时内部释放） */
+/* 接管 pstReq->pcBody（若非 NULL，须为 dao_mem_alloc/dao_sb_st 堆分配指针；失败时内部释放） */
 static void dao__submit_work_job(dm_io dao__srv_st *pstSrv, dm_in dm_conn_id_t u64ConnID,
-                                 dm_in const dao__http_req_st *pstReq, dm_in dao_role_et eRole,
-                                 dm_in const char *pcActorName, dm_io char *pcOwnedBody,
-                                 dm_in size_t uBodyLen)
+                                 dm_in const dao__http_req_st *pstReq,
+                                 dm_in const dao__auth_ctx_st *pstAuth)
 {
-  dao__work_job_st *pstJob =
-      (dao__work_job_st *)dao_mem_calloc(1u, sizeof(*pstJob), DAO_MEM_TAG_HTTP);
+  dao__work_job_st *pstJob = NULL;
 
+  if (pstSrv->uInFlightWork >= DAO__HTTP_MAX_INFLIGHT)
+  {
+    dao_mem_free(pstReq->pcBody);
+    dao__http_send_err(u64ConnID, 503, "io", "server busy", pstReq->acOrigin, DM_TRUE);
+    return;
+  }
+  pstJob = (dao__work_job_st *)dao_mem_calloc(1u, sizeof(*pstJob), DAO_MEM_TAG_HTTP);
   if (NULL == pstJob)
   {
-    dao_mem_free(pcOwnedBody);
+    dao_mem_free(pstReq->pcBody);
     dao__http_send_err(u64ConnID, 500, "nomem", "out of memory", pstReq->acOrigin, DM_TRUE);
     return;
   }
   pstJob->pstSrv = pstSrv;
   pstJob->u64ConnID = u64ConnID;
   pstJob->stReq = *pstReq;
-  pstJob->stReq.pcBody = pcOwnedBody;
-  pstJob->stReq.uBodyLen = uBodyLen;
-  pstJob->eRole = eRole;
-  (void)snprintf(pstJob->acActorName, sizeof(pstJob->acActorName), "%s",
-                 (NULL != pcActorName) ? pcActorName : "");
+  pstJob->eAuthTier = pstAuth->eAuthTier;
+  pstJob->eRole = pstAuth->eRole;
+  (void)snprintf(pstJob->acActorName, sizeof(pstJob->acActorName), "%s", pstAuth->acActorName);
+  (void)snprintf(pstJob->acActorPlatform, sizeof(pstJob->acActorPlatform), "%s",
+                 pstAuth->acActorPlatform);
+  pstJob->bActorVerified = pstAuth->bActorVerified;
+  (void)snprintf(pstJob->acOriginDevice, sizeof(pstJob->acOriginDevice), "%s",
+                 pstAuth->acOriginDevice);
   pstJob->bCloseAfter = (DM_FALSE == pstReq->bKeepAlive) ? DM_TRUE : DM_FALSE;
   dao_sb_init(&pstJob->stRespBody);
 
@@ -2020,9 +2500,7 @@ static void dao__on_http_req(dm_in const dm_http_req_st *pstIn, dm_io void *pvUs
 {
   dao__srv_st *pstSrv = (dao__srv_st *)pvUser;
   dao__http_req_st stReq;
-  dao_sb_st stPostDec;
-  dao_sb_st stActorName;
-  dao_role_et eRole = DAO_ROLE_POST;
+  dao__auth_ctx_st stAuth;
   int iErrStatus = 400;
   bool_t bForceClose = DM_FALSE;
   char *pcBodyCopy = NULL;
@@ -2040,7 +2518,7 @@ static void dao__on_http_req(dm_in const dm_http_req_st *pstIn, dm_io void *pvUs
   }
   bForceClose = (DM_FALSE == stReq.bKeepAlive) ? DM_TRUE : DM_FALSE;
 
-  if (DM_FALSE == dao_serve_host_ok(stReq.acHost, pstSrv->u16Port))
+  if (DM_FALSE == dao_serve_host_ok_ex(stReq.acHost, pstSrv->u16Port, &pstSrv->stHostPolicy))
   {
     dm_mem_zeroize(stReq.acToken, sizeof(stReq.acToken));
     dao__http_send_err(pstIn->u64ConnID, 403, "forbidden", "invalid Host header", stReq.acOrigin,
@@ -2074,18 +2552,29 @@ static void dao__on_http_req(dm_in const dm_http_req_st *pstIn, dm_io void *pvUs
                        bForceClose);
     return;
   }
-  dao_sb_init(&stPostDec);
-  dao_sb_init(&stActorName);
-  dao_serve_percent_decode(stReq.acPostRaw, &stPostDec);
-  if (DM_FALSE == dao_serve_keys_auth(&pstSrv->stKeys, stReq.acToken,
-                                      (NULL != stPostDec.pcData) ? stPostDec.pcData : "", &eRole,
-                                      &stActorName))
+  if (DM_FALSE == dao__auth_request(pstSrv, &stReq, &stAuth, &iErrStatus))
   {
     dm_mem_zeroize(stReq.acToken, sizeof(stReq.acToken));
-    dao_sb_free(&stPostDec);
-    dao_sb_free(&stActorName);
-    dao__http_send_err(pstIn->u64ConnID, 401, "unauthorized", "invalid or missing X-Dao-Token",
-                       stReq.acOrigin, bForceClose);
+    if (400 == iErrStatus)
+    {
+      dao__http_send_err(pstIn->u64ConnID, 400, "args", "invalid X-Dao-Caller header",
+                         stReq.acOrigin, bForceClose);
+    }
+    else
+    {
+      dao__http_send_err(pstIn->u64ConnID, 401, "unauthorized",
+                         "invalid or missing X-Dao-Token / Authorization", stReq.acOrigin,
+                         bForceClose);
+    }
+    return;
+  }
+  if ((DAO_AUTH_LOCAL != stAuth.eAuthTier) &&
+      (DM_FALSE == dao__hub_route_allowed(stAuth.eAuthTier, stReq.acMethod, stReq.acPath)))
+  {
+    dm_mem_zeroize(stReq.acToken, sizeof(stReq.acToken));
+    dao__http_send_err(pstIn->u64ConnID, 403, "forbidden",
+                       "endpoint is not allowed for LAN Hub token tier", stReq.acOrigin,
+                       bForceClose);
     return;
   }
   if ((pstIn->u32BodyLen > 0u) && (NULL != pstIn->pu8Body))
@@ -2095,17 +2584,14 @@ static void dao__on_http_req(dm_in const dm_http_req_st *pstIn, dm_io void *pvUs
     if (NULL == pcBodyCopy)
     {
       dm_mem_zeroize(stReq.acToken, sizeof(stReq.acToken));
-      dao_sb_free(&stPostDec);
-      dao_sb_free(&stActorName);
       dao__http_send_err(pstIn->u64ConnID, 500, "nomem", "out of memory", stReq.acOrigin, DM_TRUE);
       return;
     }
   }
-  dao__submit_work_job(pstSrv, pstIn->u64ConnID, &stReq, eRole, stActorName.pcData, pcBodyCopy,
-                       (size_t)pstIn->u32BodyLen);
+  stReq.pcBody = pcBodyCopy;
+  stReq.uBodyLen = (size_t)pstIn->u32BodyLen;
+  dao__submit_work_job(pstSrv, pstIn->u64ConnID, &stReq, &stAuth);
   dm_mem_zeroize(stReq.acToken, sizeof(stReq.acToken));
-  dao_sb_free(&stPostDec);
-  dao_sb_free(&stActorName);
   return;
 }
 
@@ -2114,10 +2600,8 @@ static int dao__on_upload_head(dm_in const dm_http_req_st *pstIn, dm_io void *pv
 {
   dao__srv_st *pstSrv = (dao__srv_st *)pvUser;
   dao__http_req_st stReq;
+  dao__auth_ctx_st stAuth;
   dao__stream_ctx_st *pstCtx = NULL;
-  dao_sb_st stPostDec;
-  dao_sb_st stActorName;
-  dao_role_et eRole = DAO_ROLE_POST;
   int iErrStatus = 400;
   size_t uMaxBody = DAO__HTTP_MAX_BODY;
 
@@ -2133,7 +2617,7 @@ static int dao__on_upload_head(dm_in const dm_http_req_st *pstIn, dm_io void *pv
                        "invalid or oversized request header", NULL, DM_TRUE);
     return DM_INVALID;
   }
-  if (DM_FALSE == dao_serve_host_ok(stReq.acHost, pstSrv->u16Port))
+  if (DM_FALSE == dao_serve_host_ok_ex(stReq.acHost, pstSrv->u16Port, &pstSrv->stHostPolicy))
   {
     dm_mem_zeroize(stReq.acToken, sizeof(stReq.acToken));
     dao__http_send_err(pstIn->u64ConnID, 403, "forbidden", "invalid Host header", stReq.acOrigin,
@@ -2170,35 +2654,34 @@ static int dao__on_upload_head(dm_in const dm_http_req_st *pstIn, dm_io void *pv
     return DM_OVERFLOW;
   }
 
-  dao_sb_init(&stPostDec);
-  dao_sb_init(&stActorName);
-  dao_serve_percent_decode(stReq.acPostRaw, &stPostDec);
-  if (DM_FALSE == dao_serve_keys_auth(&pstSrv->stKeys, stReq.acToken,
-                                      (NULL != stPostDec.pcData) ? stPostDec.pcData : "", &eRole,
-                                      &stActorName))
+  if (DM_FALSE == dao__auth_request(pstSrv, &stReq, &stAuth, &iErrStatus))
   {
     dm_mem_zeroize(stReq.acToken, sizeof(stReq.acToken));
-    dao_sb_free(&stPostDec);
-    dao_sb_free(&stActorName);
-    dao__http_send_err(pstIn->u64ConnID, 401, "unauthorized", "invalid or missing X-Dao-Token",
-                       stReq.acOrigin, DM_TRUE);
+    dao__http_send_err(pstIn->u64ConnID, (400 == iErrStatus) ? 400 : 401,
+                       (400 == iErrStatus) ? "args" : "unauthorized",
+                       "invalid or missing X-Dao-Token", stReq.acOrigin, DM_TRUE);
+    return DM_PERM;
+  }
+  /* Hub 口令一律硬拦 15 MiB 侧车流式上传 */
+  if (DAO_AUTH_LOCAL != stAuth.eAuthTier)
+  {
+    dm_mem_zeroize(stReq.acToken, sizeof(stReq.acToken));
+    dao__http_send_err(pstIn->u64ConnID, 403, "forbidden",
+                       "sidecar upload stream is forbidden for LAN Hub tokens", stReq.acOrigin,
+                       DM_TRUE);
     return DM_PERM;
   }
   pstCtx = (dao__stream_ctx_st *)dao_mem_calloc(1u, sizeof(*pstCtx), DAO_MEM_TAG_HTTP);
   if (NULL == pstCtx)
   {
     dm_mem_zeroize(stReq.acToken, sizeof(stReq.acToken));
-    dao_sb_free(&stPostDec);
-    dao_sb_free(&stActorName);
     dao__http_send_err(pstIn->u64ConnID, 500, "nomem", "out of memory", stReq.acOrigin, DM_TRUE);
     return DM_ALLOC;
   }
   pstCtx->pstSrv = pstSrv;
   pstCtx->u64ConnID = pstIn->u64ConnID;
   pstCtx->stReq = stReq;
-  pstCtx->eRole = eRole;
-  (void)snprintf(pstCtx->acActorName, sizeof(pstCtx->acActorName), "%s",
-                 (NULL != stActorName.pcData) ? stActorName.pcData : "");
+  pstCtx->stAuth = stAuth;
   pstCtx->uMaxBody = uMaxBody;
   dao_sb_init(&pstCtx->stBody);
   if ((DM_TRUE == pstIn->bHasContentLength) && (pstIn->u64ContentLength > 0u) &&
@@ -2207,8 +2690,6 @@ static int dao__on_upload_head(dm_in const dm_http_req_st *pstIn, dm_io void *pv
     (void)dao_sb_reserve(&pstCtx->stBody, (size_t)pstIn->u64ContentLength);
   }
   dm_mem_zeroize(stReq.acToken, sizeof(stReq.acToken));
-  dao_sb_free(&stPostDec);
-  dao_sb_free(&stActorName);
   *ppvStreamCtx = pstCtx;
   return DM_OK;
 }
@@ -2260,8 +2741,9 @@ static void dao__on_upload_end(dm_io void *pvStreamCtx, dm_in int iRc)
         pstCtx->stBody.uLen = 0u;
         pstCtx->stBody.uCap = 0u;
       }
-      dao__submit_work_job(pstCtx->pstSrv, pstCtx->u64ConnID, &pstCtx->stReq, pstCtx->eRole,
-                           pstCtx->acActorName, pcBody, uBodyLen);
+      pstCtx->stReq.pcBody = pcBody;
+      pstCtx->stReq.uBodyLen = uBodyLen;
+      dao__submit_work_job(pstCtx->pstSrv, pstCtx->u64ConnID, &pstCtx->stReq, &pstCtx->stAuth);
     }
   }
   dm_mem_zeroize(pstCtx->stReq.acToken, sizeof(pstCtx->stReq.acToken));
@@ -2336,6 +2818,267 @@ static void dao__on_stdin_read(dm_io dm_stream_st *pstStream, dm_in ssize_t iNre
   return;
 }
 
+static bool_t dao__hub_token_strong(dm_in const char *pcTok)
+{
+  size_t uLen = 0u;
+  size_t uIdx = 0u;
+  bool_t bAllSame = DM_TRUE;
+
+  if (NULL == pcTok)
+  {
+    return DM_FALSE;
+  }
+  uLen = strlen(pcTok);
+  if ((uLen < DAO__HUB_TOKEN_MIN_LEN) || (uLen >= 128u))
+  {
+    return DM_FALSE;
+  }
+  for (uIdx = 0u; uIdx < uLen; uIdx++)
+  {
+    unsigned char uCh = (unsigned char)pcTok[uIdx];
+    if ((uCh < 0x21u) || (uCh > 0x7Eu))
+    {
+      return DM_FALSE;
+    }
+    if (pcTok[uIdx] != pcTok[0])
+    {
+      bAllSame = DM_FALSE;
+    }
+  }
+  if (DM_TRUE == bAllSame)
+  {
+    return DM_FALSE;
+  }
+  if ((0 == dao_strcasecmp(pcTok, "changeme_changeme_changeme")) ||
+      (0 == dao_strcasecmp(pcTok, "password_password_password")) ||
+      (0 == dao_strcasecmp(pcTok, "your_hub_token_placeholder")))
+  {
+    return DM_FALSE;
+  }
+  return DM_TRUE;
+}
+
+static dao_err_code_et dao__load_hub_secret(dm_in const char *pcFile, dm_in const char *pcEnvName,
+                                            dm_out char acOut[128], dm_out bool_t *pbLoaded,
+                                            dm_out dao_error_st *pstErr)
+{
+  acOut[0] = '\0';
+  *pbLoaded = DM_FALSE;
+  if ((NULL != pcFile) && ('\0' != pcFile[0]))
+  {
+    char *pcRaw = NULL;
+    size_t uRawLen = 0u;
+    size_t uBeg = 0u;
+    size_t uEnd = 0u;
+    if (DM_OK != dm_fs_read_file(pcFile, 4096u, &pcRaw, &uRawLen))
+    {
+      return dao_err_set(pstErr, DAO_ERR_ARGS, "failed to read hub token file: %s", pcFile);
+    }
+    uEnd = uRawLen;
+    while ((uBeg < uEnd) && (0 != isspace((unsigned char)pcRaw[uBeg])))
+    {
+      uBeg++;
+    }
+    while ((uEnd > uBeg) && (0 != isspace((unsigned char)pcRaw[uEnd - 1u])))
+    {
+      uEnd--;
+    }
+    if ((uEnd <= uBeg) || ((uEnd - uBeg) >= 128u))
+    {
+      dm_mem_zeroize(pcRaw, uRawLen);
+      dm_free(pcRaw);
+      return dao_err_set(pstErr, DAO_ERR_ARGS, "hub token file is empty or oversized: %s", pcFile);
+    }
+    memcpy(acOut, pcRaw + uBeg, uEnd - uBeg);
+    acOut[uEnd - uBeg] = '\0';
+    dm_mem_zeroize(pcRaw, uRawLen);
+    dm_free(pcRaw);
+    *pbLoaded = DM_TRUE;
+    return DAO_ERR_OK;
+  }
+  if ((NULL != pcEnvName) &&
+      (DM_OK == dao_plat_getenv(pcEnvName, acOut, 128u)) && ('\0' != acOut[0]))
+  {
+    size_t uEnd = strlen(acOut);
+    while ((uEnd > 0u) && (0 != isspace((unsigned char)acOut[uEnd - 1u])))
+    {
+      acOut[--uEnd] = '\0';
+    }
+    if (uEnd > 0u)
+    {
+      *pbLoaded = DM_TRUE;
+    }
+  }
+  return DAO_ERR_OK;
+}
+
+static bool_t dao__allow_host_valid(dm_in const char *pcItem, dm_in size_t uLen)
+{
+  size_t uIdx = 0u;
+
+  if ((0u == uLen) || (uLen >= 128u))
+  {
+    return DM_FALSE;
+  }
+  for (uIdx = 0u; uIdx < uLen; uIdx++)
+  {
+    unsigned char uCh = (unsigned char)pcItem[uIdx];
+    bool_t bOk = ((0 != isalnum(uCh)) || ('-' == uCh) || ('.' == uCh) || (':' == uCh))
+                     ? DM_TRUE
+                     : DM_FALSE;
+    if (DM_FALSE == bOk)
+    {
+      return DM_FALSE;
+    }
+  }
+  return DM_TRUE;
+}
+
+static dao_err_code_et dao__srv_init_bind_and_hub(dm_io dao__srv_st *pstSrv,
+                                                  dm_in const dao_serve_opt_st *pstOpt,
+                                                  dm_out dao_error_st *pstErr)
+{
+  const char *pcBind = ((NULL != pstOpt->pcBind) && ('\0' != pstOpt->pcBind[0]))
+                           ? pstOpt->pcBind
+                           : "127.0.0.1";
+  struct sockaddr_in stA4;
+  struct sockaddr_in6 stA6;
+  bool_t bIsLoopback = DM_FALSE;
+  dao_err_code_et eRc = DAO_ERR_OK;
+  char acEnvHosts[1024];
+  const char *pcAllowCsv = pstOpt->pcAllowHosts;
+
+  if (strlen(pcBind) >= sizeof(pstSrv->acBindIp))
+  {
+    return dao_err_set(pstErr, DAO_ERR_ARGS, "invalid --bind IP literal (too long)");
+  }
+  if (0 == dm_ip4_addr(pcBind, 0, &stA4))
+  {
+    const uint8 *pu4 = (const uint8 *)&stA4.sin_addr;
+    bIsLoopback = (127u == pu4[0]) ? DM_TRUE : DM_FALSE;
+  }
+  else if (0 == dm_ip6_addr(pcBind, 0, &stA6))
+  {
+    const uint8 *pu6 = (const uint8 *)&stA6.sin6_addr;
+    size_t uI = 0u;
+    bIsLoopback = DM_TRUE;
+    for (uI = 0u; uI < 15u; uI++)
+    {
+      if (0u != pu6[uI])
+      {
+        bIsLoopback = DM_FALSE;
+        break;
+      }
+    }
+    if (1u != pu6[15])
+    {
+      bIsLoopback = DM_FALSE;
+    }
+  }
+  else
+  {
+    return dao_err_set(pstErr, DAO_ERR_ARGS,
+                       "--bind must be a valid IPv4/IPv6 literal (got '%s')", pcBind);
+  }
+  (void)snprintf(pstSrv->acBindIp, sizeof(pstSrv->acBindIp), "%s", pcBind);
+  pstSrv->bLanMode = (DM_FALSE == bIsLoopback) ? DM_TRUE : DM_FALSE;
+  pstSrv->stHostPolicy.bLanMode = pstSrv->bLanMode;
+  (void)snprintf(pstSrv->stHostPolicy.acBindIp, sizeof(pstSrv->stHostPolicy.acBindIp), "%s",
+                 pstSrv->acBindIp);
+
+  if (((NULL == pcAllowCsv) || ('\0' == pcAllowCsv[0])) &&
+      (DM_OK == dao_plat_getenv("DAO_SERVE_ALLOW_HOSTS", acEnvHosts, sizeof(acEnvHosts))) &&
+      ('\0' != acEnvHosts[0]))
+  {
+    pcAllowCsv = acEnvHosts;
+  }
+  if ((NULL != pcAllowCsv) && ('\0' != pcAllowCsv[0]))
+  {
+    const char *pcCur = pcAllowCsv;
+    while ('\0' != *pcCur)
+    {
+      const char *pcComma = strchr(pcCur, ',');
+      size_t uSegLen = (NULL != pcComma) ? (size_t)(pcComma - pcCur) : strlen(pcCur);
+      size_t uBeg = 0u;
+      size_t uEnd = uSegLen;
+      size_t uTrimLen = 0u;
+      size_t uK = 0u;
+      while ((uBeg < uEnd) && (0 != isspace((unsigned char)pcCur[uBeg])))
+      {
+        uBeg++;
+      }
+      while ((uEnd > uBeg) && (0 != isspace((unsigned char)pcCur[uEnd - 1u])))
+      {
+        uEnd--;
+      }
+      uTrimLen = uEnd - uBeg;
+      if (uTrimLen > 0u)
+      {
+        if (DM_FALSE == dao__allow_host_valid(pcCur + uBeg, uTrimLen))
+        {
+          return dao_err_set(pstErr, DAO_ERR_ARGS,
+                             "invalid --allow-host entry (wildcards '*' and non-RFC1123 chars forbidden)");
+        }
+        if (pstSrv->stHostPolicy.uAllowHostLen >= 16u)
+        {
+          return dao_err_set(pstErr, DAO_ERR_ARGS, "too many --allow-host entries (max 16)");
+        }
+        for (uK = 0u; uK < uTrimLen; uK++)
+        {
+          pstSrv->stHostPolicy.aacAllowHosts[pstSrv->stHostPolicy.uAllowHostLen][uK] =
+              (char)tolower((unsigned char)pcCur[uBeg + uK]);
+        }
+        pstSrv->stHostPolicy.aacAllowHosts[pstSrv->stHostPolicy.uAllowHostLen][uTrimLen] = '\0';
+        pstSrv->stHostPolicy.uAllowHostLen++;
+      }
+      pcCur = (NULL != pcComma) ? (pcComma + 1) : (pcCur + uSegLen);
+    }
+  }
+
+  eRc = dao__load_hub_secret(pstOpt->pcHubTokenFile, "DAO_HUB_TOKEN", pstSrv->acHubToken,
+                             &pstSrv->bHasHubToken, pstErr);
+  if (DAO_ERR_OK != eRc)
+  {
+    return eRc;
+  }
+  if ((DM_TRUE == pstSrv->bHasHubToken) && (DM_FALSE == dao__hub_token_strong(pstSrv->acHubToken)))
+  {
+    dm_mem_zeroize(pstSrv->acHubToken, sizeof(pstSrv->acHubToken));
+    pstSrv->bHasHubToken = DM_FALSE;
+    if ((DM_TRUE == pstSrv->bLanMode) ||
+        ((NULL != pstOpt->pcHubTokenFile) && ('\0' != pstOpt->pcHubTokenFile[0])))
+    {
+      return dao_err_set(pstErr, DAO_ERR_ARGS,
+                         "LAN Hub token must be >= 24 visible non-space ASCII chars");
+    }
+  }
+  if ((DM_TRUE == pstSrv->bLanMode) && (DM_FALSE == pstSrv->bHasHubToken))
+  {
+    return dao_err_set(pstErr, DAO_ERR_ARGS,
+                       "non-loopback --bind requires Hub token (>= 24 chars) via "
+                       "--hub-token-file or DAO_HUB_TOKEN");
+  }
+
+  eRc = dao__load_hub_secret(pstOpt->pcHubProposeFile, "DAO_HUB_PROPOSE_TOKEN",
+                             pstSrv->acHubProposeToken, &pstSrv->bHasHubProposeToken, pstErr);
+  if (DAO_ERR_OK != eRc)
+  {
+    return eRc;
+  }
+  if ((DM_TRUE == pstSrv->bHasHubProposeToken) &&
+      (DM_FALSE == dao__hub_token_strong(pstSrv->acHubProposeToken)))
+  {
+    dm_mem_zeroize(pstSrv->acHubProposeToken, sizeof(pstSrv->acHubProposeToken));
+    pstSrv->bHasHubProposeToken = DM_FALSE;
+    if ((NULL != pstOpt->pcHubProposeFile) && ('\0' != pstOpt->pcHubProposeFile[0]))
+    {
+      return dao_err_set(pstErr, DAO_ERR_ARGS,
+                         "Hub propose token must be >= 24 visible non-space ASCII chars");
+    }
+  }
+  return DAO_ERR_OK;
+}
+
 static dao_err_code_et dao__srv_listen_http(dm_io dao__srv_st *pstSrv, dm_in uint16 u16Port,
                                             dm_out dao_error_st *pstErr)
 {
@@ -2375,9 +3118,9 @@ static dao_err_code_et dao__srv_listen_http(dm_io dao__srv_st *pstSrv, dm_in uin
   {
     return dao_err_set(pstErr, DAO_ERR_IO, "failed to register HTTP upload stream route");
   }
-  if (DM_OK != dm_link_listen(DM_LINK_PROTO_HTTP, "127.0.0.1", u16Port))
+  if (DM_OK != dm_link_listen(DM_LINK_PROTO_HTTP, pstSrv->acBindIp, u16Port))
   {
-    return dao_err_set(pstErr, DAO_ERR_IO, "failed to listen on 127.0.0.1:%u",
+    return dao_err_set(pstErr, DAO_ERR_IO, "failed to listen on %s:%u", pstSrv->acBindIp,
                        (unsigned int)u16Port);
   }
   pstSrv->u16Port = (0u != u16Port) ? u16Port : dm_http_last_bound_port();
@@ -2440,6 +3183,8 @@ static void dao__srv_cleanup(dm_io dao__srv_st *pstSrv)
     pstSrv->bHealthLockInit = DM_FALSE;
   }
   dm_mem_zeroize(&pstSrv->stKeys, sizeof(pstSrv->stKeys));
+  dm_mem_zeroize(pstSrv->acHubToken, sizeof(pstSrv->acHubToken));
+  dm_mem_zeroize(pstSrv->acHubProposeToken, sizeof(pstSrv->acHubProposeToken));
   dao_sb_free(&pstSrv->stHealthCache);
   dao_sb_free(&pstSrv->stTokenPath);
   dao_sb_free(&pstSrv->stPageHtml);
@@ -2472,9 +3217,13 @@ int dao_serve_run_opt(dm_in const dao_serve_opt_st *pstOpt)
   {
     stSrv.bHealthLockInit = DM_TRUE;
   }
-  stSrv.pstSidecarMgr =
-      dao_serve_sidecar_mgr_init(pstLoop, stSrv.pcRoot, stSrv.bNoAutoSidecar);
-  eRc = dao_serve_build_page(&stSrv.stPageHtml);
+  eRc = dao__srv_init_bind_and_hub(&stSrv, pstOpt, &stErr);
+  if (DAO_ERR_OK == eRc)
+  {
+    stSrv.pstSidecarMgr =
+        dao_serve_sidecar_mgr_init(pstLoop, stSrv.pcRoot, stSrv.bNoAutoSidecar);
+    eRc = dao_serve_build_page(&stSrv.stPageHtml);
+  }
   if (DAO_ERR_OK == eRc)
   {
     eRc = dao_serve_keys_init(&stSrv.stKeys);
@@ -2523,7 +3272,16 @@ int dao_serve_run_opt(dm_in const dao_serve_opt_st *pstOpt)
       dm_close((dm_handle_st *)&stSrv.stStdin, NULL);
     }
   }
-  printf("dao serve: http://127.0.0.1:%u/\n", (unsigned int)stSrv.u16Port);
+  if (NULL != strchr(stSrv.acBindIp, ':'))
+  {
+    printf("dao serve: http://[%s]:%u/ (lan_hub=%s)\n", stSrv.acBindIp, (unsigned int)stSrv.u16Port,
+           (DM_TRUE == stSrv.bHasHubToken) ? "enabled" : "disabled");
+  }
+  else
+  {
+    printf("dao serve: http://%s:%u/ (lan_hub=%s)\n", stSrv.acBindIp, (unsigned int)stSrv.u16Port,
+           (DM_TRUE == stSrv.bHasHubToken) ? "enabled" : "disabled");
+  }
   printf("token file: %s\n", stSrv.stTokenPath.pcData);
   fflush(stdout);
 

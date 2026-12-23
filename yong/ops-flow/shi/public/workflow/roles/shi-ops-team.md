@@ -12,8 +12,8 @@ preconditions:
   - 已选定全域运营与情报流（ops-flow）及生效偏好包（L0 或 L1/L2）
   - 项目工作区已划清 intel/ 三层活库、竞品核验、搜索方案、宣发电商与审阅报告的物理目录边界
 lifecycle: 在用
-version: 4
-derived_from: shi-ops-team v3；v4（DAO-088）对齐 fa-ti-orchestrate 并发（默认 <=5 / 看板跨波 <=7）、DAO-087 主控亲验与 DAO-088 AI 间电报体英文
+version: 5
+derived_from: shi-ops-team v3；v4（DAO-088）对齐 fa-ti-orchestrate 并发（默认 <=5 / 看板跨波 <=7）、DAO-087 主控亲验与 DAO-088 AI 间电报体英文；v5（DAO-120）补两段式冷盲、1 号槽 boss_context_and_intent 及显式切割反哺指令单
 ---
 # shi-ops-team 全域运营与情报流岗位编制与协同总纲
 
@@ -79,7 +79,7 @@ flowchart TD
 2. **物理目录独占写权限 + 人控配置红线**：5 岗写盘目录物理隔离，并发写集 0 重叠；`情报扫雷` 独占写 `intel/` Product 层，**严禁擅自修改或开启人控 `intel/_config/watchlists.yaml` 监控开关（仅可提议）**；`合规复盘质检` **纯只读**，严禁改文案、价格、配置或线索原件。
 3. **常驻雷达独立环境协同线**：常驻雷达心跳在独立轻量运营环境定时运行，不抢研发主机构建资源；只写 `intel/` 活库并按周呈交《待拍板机会简报》给薄主控转交用户拍板，绝不擅自拉起 O2 或生产流。
 4. **小 / 中 / 大三档配阵、防 0 审计与双联进度表**：**小活**（单渠道单篇优化或 `≤ 1` 象限轻扫雷）直派 1 岗不拉工头，但**严禁 0 审计**（必过 O4 简白板前置轻量核 + O5 上线前合规错价终审 + O6 独立复盘质检）；**中型**（单引擎闭环或 2–3 渠道）直连锁白板后派 2–3 岗；**大活**（双引擎/多产品/大促）启 1 个 `波次工头` 互斥拆波（并发默认 `≤ 5` / 看板跨波 `≤ 7`）。开工按 `shi-ops-workflow` 晒 `O0–O6` 表 A，多波配 O5 5 术卡表 B。
-5. **同产品续聊返修 + 纯只读冷盲质检**：返修优先续聊原专业岗保口径一致，单 Bot 换班遵体层 `ti/skill/dao/SKILL.md`；`合规复盘质检` 保持全新 0 压缩只读，严禁改资产、严禁喂入《反哺指令单》、严禁推翻用户已拍板定调。
+5. **同产品续聊返修 + 纯只读冷盲质检**：返修优先续聊原专业岗保口径一致，单 Bot 换班遵体层 `ti/skill/dao/SKILL.md`；`合规复盘质检` 保持全新 0 压缩只读，严禁改资产、严禁喂入《反哺指令单》、严禁推翻用户已拍板定调；薄主控交质检必附 1 号槽 `boss_context_and_intent`（`≤30` 行，含老板立项目标、商业定调与拍板取舍，0 执行辩解）供两段式冷盲裁决前对齐（`shu-ti-handoff`/`shu-ti-blind-review`），严明区分 `boss_context_and_intent`（必交）≠ 历史《反哺指令单》/过程辩解（仍严禁喂入）。
 
 ## 执行清单
 
@@ -110,7 +110,7 @@ flowchart TD
 ### 二、跨岗硬交接契约
 
 - **情报扫雷 → 实机研判**：交「过 `quotes_check.py` 验真的 `intel/observations/` + `intel/events/` 原始快照 + `intel/health/runs.jsonl` 异常源清单 + 《待拍板机会简报》」，不带拍脑袋否决结论。
-- **搜索增长 / 渠道宣发 → 合规复盘质检**：交「发布包/配置页 + 预览裁切与末步配置截图 + 错价五道锁单（交易类）+ `draft_sha256/epoch` + 门禁证据」，零口头找补、零夹带历史《反哺指令单》。
+- **搜索增长 / 渠道宣发 → 合规复盘质检**：交「发布包/配置页 + 预览裁切与末步配置截图 + 错价五道锁单（交易类）+ `draft_sha256/epoch` + 门禁证据」，零口头找补、零夹带历史《反哺指令单》；薄主控须核验并随附 1 号槽 `boss_context_and_intent`（`≤30` 行，含老板立项目标、商业定调与拍板取舍，0 执行辩解）供两段式冷盲裁决前对齐（`shu-ti-handoff`/`shu-ti-blind-review`），严明区分 `boss_context_and_intent`（必交）≠ 历史《反哺指令单》/过程辩解（仍严禁喂入）。
 
 ## 做到什么算好
 
@@ -130,4 +130,4 @@ flowchart TD
 ## 来源与继承
 
 - 单主父卡挂在 `shi-ops-workflow` 下（`parent: [shi-ops-workflow]`），引用 `shi-ti-base-roles`、`shi-ti-base-common`。
-- 落位 `yong/ops-flow/shi/public/workflow/roles/`；v4（`DAO-088`）对齐 `fa-ti-orchestrate` 并发上限、`DAO-087` 主控亲验及 `DAO-088` AI 间电报体指针。
+- 落位 `yong/ops-flow/shi/public/workflow/roles/`；v4（`DAO-088`）对齐 `fa-ti-orchestrate` 并发上限、`DAO-087` 主控亲验及 `DAO-088` AI 间电报体指针；v5（`DAO-120`）补两段式冷盲、1 号槽 `boss_context_and_intent` 及显式切割历史《反哺指令单》。

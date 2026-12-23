@@ -13,8 +13,8 @@ preconditions:
   - 具备各目标平台合法正式签名证书、权限清单与原生构建宿主机（Mac 编 macOS/iOS）
   - 具备干净隔离或受控真机安装验收环境
 lifecycle: 在用
-version: 4
-derived_from: 多端桌面/移动研发项目出包与真机核验手册；项目级工程协作规范；v2（DAO-057）补跨机祖先核验；v3（DAO-059）补 deliverable 与 delivery_receipt；v4（DAO-076）与 fa-code-oss-release 边界互指
+version: 5
+derived_from: 多端出包与真机核验手册；v2–v4（DAO-057/059/076）；v5（DAO-105）齐口批次术语
 ---
 # fa-code-release-clean 跨 Win11/macOS/iOS/Android 正式签名打包与零宿主污染交付法
 
@@ -54,7 +54,7 @@ derived_from: 多端桌面/移动研发项目出包与真机核验手册；项�
 ### 二、跨机覆盖祖先核验与热替换区分
 
 - **祖先核验（仅跨机同步/传 bundle/远程覆盖触发）**：① 查目标机 `git rev-parse HEAD` 与 `git status --short`；② 跑 `git merge-base --is-ancestor <目标HEAD> <待部署SHA>`；③ 非零或脏工作区即停手合并，禁 `checkout -f`/`reset --hard`（独立建仓无共同历史时改核近期提交与关键目录防漏合）。
-- **热替换 vs 正式包**：开发期单二进制热替换可免 dmg/公证，但**绝不豁免正式签名、拉起验收与跨机祖先核验**；RC/正式包按波次集中打包，禁小修频繁出四端包。
+- **热替换 vs 正式包**：开发期单二进制热替换可免 dmg/公证，但**绝不豁免正式签名、拉起验收与跨机祖先核验**；RC/正式包按批次集中打包，禁小修频繁出四端包。
 - **公网开源发布边界**：双仓公网开源发版、双许可防套皮、导出期确定性脱敏与 R1 零证书 CI/草稿发版统一走 `fa-code-oss-release`，与本卡并列互补。
 
 ## 做到什么算好
@@ -67,7 +67,7 @@ derived_from: 多端桌面/移动研发项目出包与真机核验手册；项�
 
 ## 什么现象说明它可能错了
 
-- 未收敛波次频繁打四端包：改按波次集中打包；只靠 CI 报完或漏 `deliverable=true`/`delivery_receipt`：视作未完工；单机开发硬卡跨机核验则属一刀切误用。
+- 未收敛批次频繁打四端包：改按批次集中打包；只靠 CI 报完或漏 `deliverable=true`/`delivery_receipt`：视作未完工；单机开发硬卡跨机核验则属一刀切误用。
 
 ## 来源与继承
 

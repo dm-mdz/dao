@@ -12,8 +12,8 @@ preconditions:
   - 已选定长篇小说创作流（novel-flow）及生效偏好包（L0 或 L1/L2）
   - 作品仓库已划清圣经/大纲、正文、脚本/审阅产物目录边界
 lifecycle: 在用
-version: 4
-derived_from: shi-novel-team v3；v4（DAO-088）对齐 DAO-083 单章小活防 0 审计（仅 3 类零行为免审）、DAO-087 交付前主控亲验可见可用与 DAO-088 并发（默认 <=5 / 看板 <=7）及 AI 间电报体英文
+version: 5
+derived_from: shi-novel-team v3；v4（DAO-088）对齐 DAO-083 单章小活防 0 审计（仅 3 类零行为免审）、DAO-087 交付前主控亲验可见可用与 DAO-088 并发（默认 <=5 / 看板 <=7）及 AI 间电报体英文；v5（DAO-120）补两段式冷盲与 1 号槽 boss_context_and_intent 交接指针
 ---
 # shi-novel-team 长篇小说岗位编制与协同总纲
 
@@ -73,7 +73,7 @@ flowchart TD
    - **中型**（2–3 岗或多章连写）：想段直连 `架构` 维护白板；做段启 1 个工头兼管横向串联；
    - **大活**（跨多卷大重构或多线并行）：架构先出全仓波及与串联清单，工头按零重叠写集并行调度。
 4. **同岗常驻续聊 + 单 Bot 动态换班**：同卷连写与返修续聊原 `架构`/`主笔` 会话保文风；两块水位表、绿/黄/红区自主换班（在整章收口或质检通过边界交接）与熔断/换模型上报红线统一遵体层 `ti/skill/dao/SKILL.md` 与 `shu-ti-handoff`。
-5. **整波写通后唯一 1 次独立冷盲质检 + 交付前主控亲验**：`质检` 必须零上下文只读、绝不复用制作方会话与辩解；最多 2 轮封口，只拦硬伤与明显 AI 腔，严禁越权改作者已拍板的文风审美；正式交付前薄主控必按 `DAO-087` 亲验章节文件、台账与审阅包对作者真实可见可用。
+5. **整波写通后唯一 1 次独立冷盲质检 + 交付前主控亲验**：`质检` 必须零上下文只读、绝不复用制作方会话与辩解；最多 2 轮封口，只拦硬伤与明显 AI 腔，严禁越权改作者已拍板的文风审美；薄主控交质检必附 1 号槽 `boss_context_and_intent`（`≤30` 行，含作者立意、文风拍板与手改原句，0 主笔辩解），质检先盲读审正文与接缝、定级裁决前对齐 1 号槽（`shu-ti-handoff`/`shu-ti-blind-review`）；正式交付前薄主控必按 `DAO-087` 亲验章节文件、台账与审阅包对作者真实可见可用。
 6. **先审后批 + 批写分离**：改卡由薄主控核对实证后批 `dao approve`，由维护岗凭批准凭证 `dao write`（加锁期间框架缺口走 `dao report-gap`，仅私有包走 `dao draft`，绝不直改框架）。
 
 ## 执行清单
@@ -105,7 +105,7 @@ flowchart TD
 
 - **架构 → 主笔**：只交「本章细纲 + 截至本时刻最小状态切片 + 活跃伏笔 + 后台禁露清单」。
 - **主笔 → 架构**：交稿三栏附「二级新增物清单」回写正本；遇三级新增物停笔问作者。
-- **制作方 → 质检**：仅交文件路径、关联正本、偏好包与验收清单，**零口头辩解**。
+- **制作方 → 质检**：仅交文件路径、关联正本、偏好包与验收清单，**零口头辩解**；薄主控须核验并随附 1 号槽 `boss_context_and_intent`（`≤30` 行，含作者立意、文风拍板与手改原句，0 主笔辩解），质检先盲读审正文与接缝、定级裁决前对齐 1 号槽（`shu-ti-handoff`/`shu-ti-blind-review`）。
 
 ## 做到什么算好
 
@@ -124,4 +124,4 @@ flowchart TD
 ## 来源与继承
 
 - 长篇小说多岗分工独立根势（`parent: []`），与 `shi-novel-workflow` 双根并行。
-- 承接 `shi-ti-base-roles`、`shi-ti-base-common`、`shu-ti-wave-foreman`、`shu-ti-blind-review`，落位 `yong/novel-flow/shi/public/workflow/roles/`；v4（`DAO-088`）对齐 `DAO-083` 小活防 0 审计、`DAO-087` 主控亲验及 `DAO-088` 并发与电报体指针。
+- 承接 `shi-ti-base-roles`、`shi-ti-base-common`、`shu-ti-wave-foreman`、`shu-ti-blind-review`，落位 `yong/novel-flow/shi/public/workflow/roles/`；v4（`DAO-088`）对齐 `DAO-083` 小活防 0 审计、`DAO-087` 主控亲验及 `DAO-088` 并发与电报体指针；v5（`DAO-120`）补两段式冷盲与 1 号槽 `boss_context_and_intent` 指针。
