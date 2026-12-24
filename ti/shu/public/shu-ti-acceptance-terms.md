@@ -75,4 +75,4 @@ derived_from: 自 shu-ti-handoff v12 做法四无损拆出；v2（DAO-122）补�
 
 ## 来源与继承
 
-- 挂 `fa-ti-judge` 下，引 `dao-ti-01`、`shu-ti-blind-review`；v1（DAO-105）自 `shu-ti-handoff` 做法四无损拆出；v2（DAO-122，承接 `G1223-115957-2`）补第 10 项跨设备音视频可播交付硬口径。
+- 挂 `fa-ti-judge` 下，引 `dao-ti-01`、`shu-ti-blind-review`；v1（DAO-105）自 `shu-ti-handoff` 做法四无损拆出；v2（DAO-122）补第 10 项跨设备音视频可播交付硬口径。

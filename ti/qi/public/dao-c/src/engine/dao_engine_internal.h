@@ -271,6 +271,10 @@ dao_err_code_et dao_prob_check_answers(dm_in const dao_answers_st *pstAns,
                                        dm_out dao_error_st *pstErr);
 dao_prob_level_et dao_prob_level_of(dm_in const dao_answers_st *pstAns,
                                     dm_in const dao_config_st *pstCfg);
+dao_prob_level_et dao_problem_effective_level(dm_in const dao_problem_report_st *pstRep,
+                                              dm_in bool_t bSevereFlag,
+                                              dm_in const dao_config_st *pstCfg,
+                                              dm_out bool_t *pbExplicit);
 const char *dao_prob_ladder(dm_in size_t uTimes);
 double dao_text_overlap_sim(dm_in const char *pcA, dm_in const char *pcB);
 double dao_method_card_sim(dm_in const char *pcMethod, dm_in const dao_card_st *pstCard);
@@ -359,6 +363,22 @@ typedef struct dao_rework_start_req
   const char *pcEscalationRef;
 } dao_rework_start_req_st;
 
+typedef enum dao_rw_act
+{
+  DAO_RW_ACT_ALLOW = 0,
+  DAO_RW_ACT_DIRECTOR_TRIAGE = 1,
+  DAO_RW_ACT_BOSS_ESCALATE = 2
+} dao_rw_act_et;
+
+typedef enum dao_settled_tag
+{
+  DAO_TAG_NONE = 0,
+  DAO_TAG_DIR_UNLOCK = 1,
+  DAO_TAG_BOSS_UNLOCK = 2,
+  DAO_TAG_DIR_TOLERATE = 3,
+  DAO_TAG_BOSS_TOLERATE = 4
+} dao_settled_tag_et;
+
 typedef struct dao_rework_eval
 {
   bool_t bHasWarning;
@@ -371,6 +391,18 @@ typedef struct dao_rework_eval
 } dao_rework_eval_st;
 
 void dao_rework_eval_free(dm_io dao_rework_eval_st *pstEval);
+void dao_rework_parse_settled_tag(dm_in const char *pcContent,
+                                  dm_out dao_settled_tag_et *peOutTag,
+                                  dm_out size_t *puOutTotalCount);
+bool_t dao_rework_boss_auth_ok(dm_in const dao_settled_st *pstS);
+void dao_rework_eval_task_action(dm_in const dao_call_ctx_st *pstC,
+                                 dm_in const dao_task_st *pstTask,
+                                 dm_out dao_rw_act_et *peOutAct,
+                                 dm_out uint32 *pu32OutRounds,
+                                 dm_out bool_t *pbOutHasUnresetP0);
+dao_json_st *dao_rework_collect_tolerated_debts_json(dm_in const dao_state_st *pstState,
+                                                     dm_in const char *pcEpisodeOpt,
+                                                     dm_in const char *pcTaskOpt);
 dao_err_code_et dao_rework_check_start(dm_in const dao_call_ctx_st *pstC,
                                        dm_in const dao_rework_start_req_st *pstReq,
                                        dm_io dao_rework_eval_st *pstEval,

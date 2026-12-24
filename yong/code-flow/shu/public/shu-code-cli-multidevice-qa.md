@@ -15,7 +15,7 @@ preconditions:
   - 目标测试真机清单与网络出站抓包/监控核查工具已就绪
 lifecycle: 在用
 version: 4
-derived_from: 继承自 fa-code-verify；融合 clig.dev、agent-first-clis 6 项准入与多真机零公网实战；v3（DAO-078，承接 G1216-054054）补齐 Windows PowerShell→SSH 114KB 死锁与 NTFS 0x400/SMB 防卡死护栏；v4（DAO-122）升级同层多物理机按设备分片并发与跨机互联集中快跑
+derived_from: 继承自 fa-code-verify；融合 clig.dev、agent-first-clis 6 项准入与多真机零公网实战；v3（DAO-078）补齐 Windows PowerShell→SSH 114KB 死锁与 NTFS 0x400/SMB 防卡死护栏；v4（DAO-122）升级同层多物理机按设备分片并发与跨机互联集中快跑
 ---
 # shu-code-cli-multidevice-qa Agent-First CLI、多真机与 CUA 防肉鸡术
 
@@ -90,4 +90,4 @@ derived_from: 继承自 fa-code-verify；融合 clig.dev、agent-first-clis 6 �
 ## 来源与继承
 
 - 挂 `fa-code-verify` 下，联动 `qi-code-testcases`、`qi-code-build-gates`、`shu-code-security-audit-playbook`。
-- v2（Wave C）：补齐 `addyosmani/agent-skills` `agent-first-clis.md` 6 项准入并收拢深度安全至 `shu-code-security-audit-playbook`；v3（DAO-078）：承接 `G1216-054054` 补齐 Windows PowerShell→SSH `114KB` 管道死锁与 NTFS `0x400`/SMB 防挂护栏；v4（DAO-122）：补同层按物理设备分片并发、跨机互联集中快跑与波完即释防永锁。
+- v2（Wave C）：补齐 `addyosmani/agent-skills` `agent-first-clis.md` 6 项准入并收拢深度安全至 `shu-code-security-audit-playbook`；v3（DAO-078）：补齐 Windows PowerShell→SSH `114KB` 管道死锁与 NTFS `0x400`/SMB 防挂护栏；v4（DAO-122）：补同层按物理设备分片并发、跨机互联集中快跑与波完即释防永锁。

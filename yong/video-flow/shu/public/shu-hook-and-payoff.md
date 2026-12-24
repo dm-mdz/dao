@@ -15,7 +15,7 @@ preconditions:
   - 有混音电平测量工具（qi-qa / qi-audio-mix）
 lifecycle: 在用
 version: 4
-derived_from: 3.0 shu-hook-and-payoff v1；v3（DAO-069）将跨卡数字节号改为目标卡现行真实小节标题；v4（DAO-122，G1223-115956）双模支持口播/系列片与纯画面无旁白创意片（mode=visual_no_vo），锁定条目 8 全模式不可豁免
+derived_from: 3.0 shu-hook-and-payoff v1；v3（DAO-069）将跨卡数字节号改为目标卡现行真实小节标题；v4（DAO-122）双模支持口播/系列片与纯画面无旁白创意片（mode=visual_no_vo），锁定条目 8 全模式不可豁免
 ---
 # shu-hook-and-payoff 开场 3–5 秒专门设计
 
@@ -111,4 +111,4 @@ derived_from: 3.0 shu-hook-and-payoff v1；v3（DAO-069）将跨卡数字节号�
   - 2026-10-23 历史期次 006/007（严重）：用户要求删文案写法，内容线删去两条，声音画面不动。
 - 2.0 出处：方法 narrative-structure（开头承诺与结尾兑现）；历史期次 002 R8 诊断（开场为 A-roll 预告句，核心截图 0:12 才出现）；历史期次 003 制作记录 D051、D052、D054。
 - 3.0 参考：R11（MrBeast 第 1 分钟最重要、开头兑现标题承诺）。
-- 2026-10-26 去重：结尾“音乐停 0.5–1 秒再落重音”改为引用 `shu-music-arc-by-section`「2. 段落起伏与骤停」（音乐一侧）和 `shu-rhythm`「二、变化点、情绪落点与骤停」（画面一侧），停顿时长只存这两处；开场配乐的强段入点、比正片让位高一档、1.5–2 秒落回只存本卡，`shu-music-arc-by-section` 引用本卡；v3（`DAO-069`）统一改用目标卡现行真实小节标题；v4（`DAO-122`，`G1223-115956`）补 `mode=visual_no_vo` 双模与条目 8 全模式不可豁免。
+- 2026-10-26 去重：结尾“音乐停 0.5–1 秒再落重音”改为引用 `shu-music-arc-by-section`「2. 段落起伏与骤停」（音乐一侧）和 `shu-rhythm`「二、变化点、情绪落点与骤停」（画面一侧），停顿时长只存这两处；开场配乐的强段入点、比正片让位高一档、1.5–2 秒落回只存本卡，`shu-music-arc-by-section` 引用本卡；v3（`DAO-069`）统一改用目标卡现行真实小节标题；v4（`DAO-122`）补 `mode=visual_no_vo` 双模与条目 8 全模式不可豁免。

@@ -15,7 +15,7 @@ preconditions:
   - 许可策略、商标保留与公网推送放行权已与用户对齐
 lifecycle: 在用
 version: 1
-derived_from: 基于跨平台双仓桌面/移动客户端连续 4 波开源实战闭环提炼（G1215-213724）
+derived_from: 基于跨平台双仓桌面/移动客户端连续 4 波开源实战闭环提炼
 ---
 # fa-code-oss-release 跨平台开源发布、双许可防套皮、确定性脱敏与 R1 零证书 CI/草稿发版法
 
@@ -76,4 +76,4 @@ derived_from: 基于跨平台双仓桌面/移动客户端连续 4 波开源实�
 
 ## 来源与继承
 
-- 挂 `dao-code-hygiene` 下，与 `fa-code-release-clean` 并列互补，引 `fa-ti-oss-export`、`qi-ti-oss-gate`、`qi-code-build-gates`；v1（`DAO-076`）提炼自跨平台双仓 4 波开源实战闭环（`G1215-213724`）。
+- 挂 `dao-code-hygiene` 下，与 `fa-code-release-clean` 并列互补，引 `fa-ti-oss-export`、`qi-ti-oss-gate`、`qi-code-build-gates`；v1（`DAO-076`）提炼自跨平台双仓 4 波开源实战闭环。

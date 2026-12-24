@@ -13,8 +13,8 @@ preconditions:
   - 仓库用 Git / 私有 Git 远端并已装 .githooks/{commit-msg,pre-push}
   - 各岗用专属角色账号建单流转
 lifecycle: 在用
-version: 9
-derived_from: 统一提单与 Git 分支合入规范；v8（DAO-105）对齐三层分支 trunk 与指针收口至 shu-code-worktree-merge / fa-code-batch-train；v9（DAO-122）明定内网临时 RC 分支通道边界与 4 重机械锁指针
+version: 10
+derived_from: 统一提单与 Git 分支合入规范；v8–v9（DAO-105/122）；v10（DAO-129）对齐三层分支（main/trunk/proj/<name>）、两类小修、锁 2 保护 proj/* 与单向前同步
 ---
 # fa-code-branch-issue-merge 权威提单、分支演进与 Commit/合入硬门禁法
 
@@ -25,8 +25,8 @@ derived_from: 统一提单与 Git 分支合入规范；v8（DAO-105）对齐三�
 3. **专属账号与责任人必填**：各岗用专属账号调接口，自动记 `reporter_id` 与 `audit_log[].actor_id`，必填 `assignee_id`、`qa_assignee_id`。
 4. **四步闭环 + 提单人复测 + QA 过筛**：守 **`NEW → IN_DEV → REPORTER_VERIFY → READY_TO_COMMIT → COMMITTED`**，提单人复测放行（禁开发自关），验收前独立 QA 全量过筛。
 5. **三层分支演进与 Hook 硬拦（5 步双关指针）**：
-   - 大换代废老支先打只读 `git tag`；多研发遵循 `fa-code-batch-train` 三层拓扑（`main` ← `release/vX.Y.Z` ← 常绿 `trunk`，兼容旧 `<dev-branch>` 别名）与 `shu-code-worktree-merge` 固定工作区 5 步双关及快照接力（`S5a` 测+审全过才合推 `trunk`，未授权仅本地 commit；`main` 与开源远端保持全量 `S5b` L3 + 发版前整机终审 + 逐次明批推送）。
-   - **内网临时 RC 通道与受保护主干/公网物理切割**：跨机原地编译仅限内网临时 RC 分支 **`refs/heads/rc/*`** 或 **`refs/heads/feat/*-rc*`**（**禁 `temp/*`**），推与删远端前必过 **`git remote get-url --push --all <remote>`** 全量私有校验与 4 重机械锁（单活跃、收口校验后必删、绝不替代 S5a/S5b，正本见 `shu-code-worktree-merge`）；受保护主干 `trunk`/`release/*`/`main`、`refs/tags/*` 及公网远端永久禁止经本通道推删。
+   - 大换代废老支先打只读 `git tag`；严格遵循 `fa-code-batch-train` 三层正式分支（`main` ← `trunk` ← `proj/<name>`，兼容旧 `<dev-branch>` 别名）与 `shu-code-worktree-merge` 固定工作区 5 步双关及单写合流队列：中大型项目内全部第 X 车次、A/B/C 车厢与项目内小修经 `S5a` 双关合回 `proj/<name>`（禁半成品直合 `trunk`，可主动 `git merge origin/trunk` 单向前同步），满 3/5 车次过 `S5b` 后按三档客观门禁反合 `trunk`；`trunk` 日常小修验通直合 `trunk`；`main` 由老板拍板封版 `trunk` 后合并并直接从 `main` 打 `vX.Y.Z` Tag。
+   - **内网临时 RC 通道与受保护主干/公网物理切割**：跨机原地编译仅限内网临时 RC 分支 **`refs/heads/rc/*`** 或 **`refs/heads/feat/*-rc*`**（**禁 `temp/*`**），推与删远端前必过 **`git remote get-url --push --all <remote>`** 全量私有校验与 4 重机械锁（单活跃、收口校验后必删、绝不替代 S5a/S5b，正本见 `shu-code-worktree-merge`）；受保护主干 `main`/`trunk`/`proj/*`/`release/*`、`refs/tags/*` 及公网远端永久禁止经本通道推删。
    - 所有 Commit 必带单号与结构化表头，由 `.githooks/{commit-msg,pre-push}` 硬拦（明禁裸 `wip:` 提交与 `--no-verify`）。
 6. **升级/修 Bug/发版前轻扫维护日志（反一刀切边界）**：升级、修 Bug 或发版前先轻扫**目标模块近期运行日志与总账异常**（ERROR 频次、高频 WARN、丢包/欠载/饿死/Flush 失败等暗病），有暗病先亮出处理或建单；**仅扫改动/发版涉及模块真实日志，严禁塞入全机无关第三方日志，严禁以翻日志替代真实功能/单测；纯文档、无运行态静态工具或首次冷启无历史日志跳过并明标**。
 
@@ -36,7 +36,7 @@ derived_from: 统一提单与 Git 分支合入规范；v8（DAO-105）对齐三�
 2. 升级/修 Bug/发版前按原则 6 轻扫涉及模块运行日志与总账（豁免项明标）
 3. 合入前补齐 5 项资料（PRD/SOW/HLD/LLD/TC）与 `Docs-Map` 映射
 4. 测试期一题一单建 `bug` 单（分支内测填 `branch` 与 `parent_issue_key`，复发补四要素）
-5. 交测/合入前二次拉最新 `origin/trunk` 过 `dao-code verify --require-ancestor origin/trunk --max-worktrees <K>`，按模板提交，`submit_dev` 回填 `root_cause`/`commit_sha`/`dev_evidence` 推 `REPORTER_VERIFY`，**须独立 QC 复测通过 + 独立 QA 审核通过双关全过**才推 `READY_TO_COMMIT`（获授权才可合推 `trunk`），合 `main` 后推 `COMMITTED`
+5. 交测/合入前二次拉最新目标主干 `origin/<integration_branch>`（项目 `proj/<name>`、日常小修 `trunk`）过 `dao-code verify --require-ancestor origin/<integration_branch> --max-worktrees <K>`，按模板提交，`submit_dev` 回填 `root_cause`/`commit_sha`/`dev_evidence` 推 `REPORTER_VERIFY`，**须独立 QC 复测通过 + 独立 QA 审核通过双关全过**才推 `READY_TO_COMMIT`（获授权才可按单写合流队列合推 `<integration_branch>`），封版合 `main` 后推 `COMMITTED`
 6. 验收前独立 QA 全量过筛
 
 ## AI 做不到的
@@ -57,7 +57,7 @@ derived_from: 统一提单与 Git 分支合入规范；v8（DAO-105）对齐三�
 
 ### 二、Git 分支演进、Commit 模板与硬门禁
 
-1. **三层分支演进、内网临时 RC 与真机隔离**：新项目建支绑总 `feature`；常规升级从 `trunk` 拉支；大换代废老支先打 `git tag -a archive/<branch>-<YYYYMMDD> -m "seal before rewrite"` 再另起干净支；测试期切绑 `bug` 单。多研发并行时在固定工作区定额内一律锚定 `origin/trunk` 切支/合推（详 `shu-code-worktree-merge` 与 `fa-code-batch-train`），跨机联调原地编译可走受 4 重机械锁保护的内网临时 RC 分支（推删前均验 `git remote get-url --push --all` 全私有，限 `refs/heads/rc/*|feat/*-rc*`，与受保护主干/公网远端严格切割），严禁平行未合散分支交替覆盖共享真机，跨机多端联调须先核两端 HEAD 同含最新 `origin/trunk` 祖先；发版由 `release/vX.Y.Z` 过 `S5b` 后合 `main` 并逐次授权推送。
+1. **三层分支演进、两类小修与内网临时 RC**：中大型项目基于 `trunk` 拉独立 `proj/<name>` 绑总 `feature`（项目内全部车次、车厢与小修统一锚定 `origin/proj/<name>`，满 3/5 车次过 `S5b` 按三档门禁反合 `trunk`）；`trunk` 日常小修锚定 `origin/trunk` 验通直合；大换代废老支先打 `git tag -a archive/<branch>-<YYYYMMDD> -m "seal before rewrite"` 再另起干净支；跨机原地编译走受 4 重锁保护的内网临时 RC（推删前均验 `git remote get-url --push --all` 全私有，限 `refs/heads/rc/*|feat/*-rc*`，严禁触 `main`/`trunk`/`proj/*`/`release/*`）；跨机联调核两端含最新目标主干祖先；对外发版由老板拍板封版 `trunk` 合并进 `main` 并直接从 `main` 打 `vX.Y.Z` Tag。
 2. **强制 Commit 模板**（`Issue`/`Summary`/`Verify` 硬必填，`Branch` 建议必填）：
 
 ```text
@@ -97,4 +97,4 @@ Reporter-Verify: <提单人复测结论与证据，或待复测>
 
 ## 来源与继承
 
-- 挂 `dao-code-lifecycle`，联动 `fa-code-batch-train`、`shu-code-worktree-merge`、`shu-code-tc-tracker` 与 `yong/code-flow/qi/public/githooks/`；v8–v9（DAO-105–122）对齐三层分支 `trunk`、内网临时 RC 4 锁边界与指针收口。
+- 挂 `dao-code-lifecycle`，联动 `fa-code-batch-train`、`shu-code-worktree-merge`、`shu-code-tc-tracker` 与 `yong/code-flow/qi/public/githooks/`；v8–v10（DAO-105–129）对齐三层分支 `main`/`trunk`/`proj/<name>`、两类小修与锁 2 保护 `proj/*`。

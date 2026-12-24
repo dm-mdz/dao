@@ -188,23 +188,78 @@ const char *dao_prob_level_zh(dm_in dao_prob_level_et eLv)
 
 dao_prob_level_et dao_prob_level_parse(dm_in const char *pcStr)
 {
-  if (NULL == pcStr)
+  if ((NULL == pcStr) || ('\0' == pcStr[0]))
   {
     return DAO_PROB_NONE;
   }
-  if ((0 == strcmp(pcStr, "\xe5\xb0\x8f")) || (0 == dao_strcasecmp(pcStr, "small")))
+  if ((0 == strcmp(pcStr, "\xe5\xb0\x8f")) || (0 == dao_strcasecmp(pcStr, "P2")) ||
+      (0 == dao_strcasecmp(pcStr, "small")) || (0 == dao_strcasecmp(pcStr, "low")))
   {
     return DAO_PROB_SMALL;
   }
-  if ((0 == strcmp(pcStr, "\xe4\xb8\xad")) || (0 == dao_strcasecmp(pcStr, "medium")))
+  if ((0 == strcmp(pcStr, "\xe4\xb8\xad")) || (0 == strcmp(pcStr, "\xe4\xb8\xad\xe7\xad\x89")) ||
+      (0 == dao_strcasecmp(pcStr, "P1")) || (0 == dao_strcasecmp(pcStr, "medium")))
   {
     return DAO_PROB_MEDIUM;
   }
-  if ((0 == strcmp(pcStr, "\xe4\xb8\xa5\xe9\x87\x8d")) || (0 == dao_strcasecmp(pcStr, "severe")))
+  if ((0 == strcmp(pcStr, "\xe4\xb8\xa5\xe9\x87\x8d")) || (0 == strcmp(pcStr, "\xe9\x87\x8d")) ||
+      (0 == dao_strcasecmp(pcStr, "P0")) || (0 == dao_strcasecmp(pcStr, "severe")) ||
+      (0 == dao_strcasecmp(pcStr, "critical")))
   {
     return DAO_PROB_SEVERE;
   }
   return DAO_PROB_NONE;
+}
+
+dao_prob_level_et dao_problem_effective_level(dm_in const dao_problem_report_st *pstRep,
+                                              dm_in bool_t bSevereFlag,
+                                              dm_in const dao_config_st *pstCfg,
+                                              dm_out bool_t *pbExplicit)
+{
+  bool_t bHas = DM_FALSE;
+  dao_prob_level_et eRes = DAO_PROB_SMALL;
+
+  if (NULL != pbExplicit)
+  {
+    *pbExplicit = DM_FALSE;
+  }
+  if (DM_TRUE == bSevereFlag)
+  {
+    if (NULL != pbExplicit)
+    {
+      *pbExplicit = DM_TRUE;
+    }
+    return DAO_PROB_SEVERE;
+  }
+  if (NULL != pstRep)
+  {
+    if (DM_TRUE == pstRep->bHasAnswers)
+    {
+      eRes = dao_prob_level_of(&pstRep->stAns, pstCfg);
+      bHas = DM_TRUE;
+    }
+    if ((NULL != pstRep->pcLevel) && ('\0' != pstRep->pcLevel[0]))
+    {
+      dao_prob_level_et eFld = dao_prob_level_parse(pstRep->pcLevel);
+      if (DAO_PROB_NONE != eFld)
+      {
+        if ((DM_FALSE == bHas) || (eFld > eRes))
+        {
+          eRes = eFld;
+        }
+        bHas = DM_TRUE;
+      }
+    }
+  }
+  if (DM_TRUE == bHas)
+  {
+    if (NULL != pbExplicit)
+    {
+      *pbExplicit = DM_TRUE;
+    }
+    return eRes;
+  }
+  return DAO_PROB_MEDIUM;
 }
 
 /* ==========================================================================
@@ -1075,6 +1130,11 @@ static void dao__collect_review_evidence(dm_in const dao__collect_ctx_st *pstCtx
     const dao_task_st *pstT = NULL;
     dao_score_src_et eSrc = DAO_SRC_NONE;
 
+    /* DAO-127: 显式容忍放行 0 正向加分且不占去重键 */
+    if ((DM_TRUE == pstR->bPass) && (DM_TRUE == pstR->bTolerated))
+    {
+      continue;
+    }
     dao_sb_clear(&stKey);
     if (DM_TRUE == pstR->bHasActor)
     {

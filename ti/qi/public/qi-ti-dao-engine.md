@@ -12,8 +12,8 @@ preconditions:
   - 已用 --root 或 DAO_ROOT 指定合法 dao 仓库根目录（含 ti/config.toml）
   - 具备终端命令行或支持 MCP stdio 的 AI 宿主环境
 lifecycle: 在用
-version: 23
-derived_from: dao 0.2.1 C11 引擎规范；v23(DAO-121)补 not_applicable 透出、A-5 质检起止哈希豁免与三层 Hub 隔离
+version: 24
+derived_from: dao 0.2.1 C11 引擎规范；v24(DAO-127)补 R3 分级裁决、结构化定级与 tolerance_ref 容忍债
 ---
 # qi-ti-dao-engine dao 0.2.1 跨平台 C11 核心引擎
 
@@ -24,9 +24,10 @@ derived_from: dao 0.2.1 C11 引擎规范；v23(DAO-121)补 not_applicable 透出
 3. **稳态全量 MCP 与单进程动态切流**：`dao mcp` 内置 `SIGPIPE`/`EINTR` 防护，按角色**全量开放 44 个治理工具**（含 `dao_resolve_gap`，不暴露自解锁），以 `target_flow`（非 `start_task` 兼容 `flow`）动态切 `code-flow`/`video-flow`/`novel-flow`/`ops-flow`/`theme-flow`/`ti`。**常驻 MCP 仅用于薄主控单身份**，并发子体走 CLI `--name "<岗·名>"`。
 4. **低摩擦用卡、门禁硬拦、自动轨迹与两块水位表**：
    - `search` 支持 `--anchor`/`--pack`/岗位过滤（`--all-roles` 全库）；`view --expand-must` 看配套卡；`select-chain` 一条过四层，`dao select` 可同层追加；
-   - `start-task` 守 `[gate].require_artifacts_stages`（体默认 `["U2", "做"]`，`scale="small"` 须 `design_artifacts` 或 `≥ 12` 字 `brief_design`，`rework_of` 可继承）、`require_design_review_stages`（`lane`/`design_review_ref`）、`[gate].max_rework_rounds`/`rework_overlap_threshold`（`2`/`0.50`）显隐双检防绕过与 `escalation_ref=S-*` 单轮放行，及 `[context_health].block_red_start=true`（`compact_count ≥ 5` 报 `RED_ZONE_HANDOFF_REQUIRED`，仅 `rework_of`/`handover=true` 放行）。
-   - **体量防降档门禁（`DAO-119`）**：`start-task` 按 `small(1)<medium(2)<large(3)` 校验 `expected_scale`/`parent_task`/`rework_of` 及门禁阶段同 `episode` 非废弃历史最高体量，省略 `scale` 向上自动继承，降档硬拦 `SCALE_DOWNGRADE_BLOCKED`；特例降档仅凭总监/用户按 5 重防伪绑定（存在+未撤回+严格 `scope=本期` 匹配 `episode` 禁全局通配+签发者为总监/用户+`content` 显式含 `scale_override`/`降档` 与目标锚点）签发的 `scale_override_ref=S-*` 放行，并在 `dao status`/`dao trace` 醒目标红 `scale_downgrade=true` 与 `scale_downgrade_alert`（非法/自签/未绑定分别报 `SCALE_OVERRIDE_REF_INVALID`/`FORBIDDEN`/`UNBOUND`）。
-   - `finish`/`status`/`trace` 验 `coverage`/`tier`/`doubles`、outputs 防绕过硬拦、透出 `not_applicable`（`--help`/MCP 同步，0 重门禁）、出 `delivery_receipt`/`deliverable`/`delivery_blockers`、`redline_footer` 双红线防忘尾注与降噪 `claim_vs_actual`（`checklist`/`select-chain`）；`review` 守 A-5 零自审隔离（仅豁免 git 仓/`--work-cwd` 且 `git_diff_probed=true` 的只读 `role=质检`：`git_diff_files` 空或起止同仓同 HEAD 且 `XY:SHA-256` 一致的继承脏输入，`<=128` 项/`<=32MB`，缺证 fail-closed）、兼容 `problems[]` 并在达上限吐 `rework_circuit_breaker`（详 `dao-c/README.md`）。
+   - `start-task` 守 `[gate].require_artifacts_stages`（体默认 `["U2", "做"]`，`scale="small"` 须 `design_artifacts` 或 `≥ 12` 字 `brief_design`，`rework_of` 可继承）、`require_design_review_stages`（`lane`/`design_review_ref`）、`[gate].max_rework_rounds`/`p0_max_rework_rounds`/`director_max_unlocks`/`rework_overlap_threshold`（`3`/`2`/`1`/`0.50`）显隐双检防绕过与 `escalation_ref=S-*` 单轮放行，及 `[context_health].block_red_start=true`（`compact_count ≥ 5` 报 `RED_ZONE_HANDOFF_REQUIRED`，仅 `rework_of`/`handover=true` 放行）。
+   - **体量防降档门禁（`DAO-119`）**：`start-task` 按 `small(1)<medium(2)<large(3)` 校验 `expected_scale`/`parent_task`/`rework_of` 及同 `episode` 历史最高体量，省略 `scale` 自动向上继承，降档拦 `SCALE_DOWNGRADE_BLOCKED`；特例凭总监/用户 5 重绑定（存在/未撤回/`scope=本期` 匹配 `episode`/签发者为总监或用户/`content` 含 `scale_override`/`降档` 与目标锚点）的 `scale_override_ref=S-*` 放行，并在 `dao status`/`dao trace` 标红 `scale_downgrade=true` 与 `scale_downgrade_alert`（非法/自签/未绑定报 `SCALE_OVERRIDE_REF_INVALID`/`FORBIDDEN`/`UNBOUND`）。
+   - `finish`/`status`/`trace` 验 `coverage`/`tier`/`doubles`、outputs 硬拦、透出 `not_applicable`（`--help`/MCP 同步，0 重门禁）、出 `delivery_receipt`/`deliverable`/`delivery_blockers`、`redline_footer` 双红线尾注与降噪 `claim_vs_actual`（`checklist`/`select-chain`）；`review` 守 A-5 零自审隔离（仅豁免 git 仓/`--work-cwd` 且 `git_diff_probed=true` 的只读 `role=质检`：`git_diff_files` 空或起止同仓同 HEAD 且 `XY:SHA-256` 一致的继承脏输入，`<=128` 项/`<=32MB`，缺证 fail-closed）、兼容 `problems[]` 并在达上限吐 `rework_circuit_breaker`（详 `dao-c/README.md`）。
+   - **分级裁决与显式容忍（`DAO-127`）**：`review` 启 `require_structured_problem_on_fail=true`/`block_p2_only_fail=true`（3 要素含 `P0/P1/P2` 或 `answers`，纯 P2 拦 `P2_SHOULD_PASS_AND_LOG`）；R2 吐 `rework_advisory`，R3 吐 `DIRECTOR_TRIAGE_REQUIRED`（`[director_r3_unlock]`/`[tolerate_and_proceed]`），R4/P0 吐 `BOSS_ESCALATION_REQUIRED`（`[boss_escalation_approved]`/`[boss_tolerate_and_proceed]`）；`tolerance_ref=S-*` 守 A-5/A-10/全链 P0 与中立评分，`trace`/`status`/`queue`/`report` 透出 `tolerated_debts[]`。
    - **两块水位表**：表 1 按 `pre_compact_warn_ratio`（`0.70`，兜底 `40 万`）亮 `PRE_COMPACT_SYNC_ADVISED` 不换人；表 2 累计 `compact_count`（永不清零）0–2 绿 / 3–4 黄 / `≥ 5` 红，刚压缩吐 `≤ 2 KB STATE.md` 胶囊并在前部固定嵌入双顶级红线防忘锚点；`dao model-stats` 仅记绿区，只报不自切模。
 5. **框架加锁、提案销账、批写分离与锚点注入**：
    - `lock` / `unlock`（仅 CLI）存 `ti/data/dao.lock` 不脏 Git，硬拦框架写入，放行查卡/交账与 `dao report-gap`；加锁期 `dao draft`/`dao batch-draft` 仅放行项目私有包（`yong/<flow>` `visibility=private`），改体/公/受保护一律返 `DAO_ERR_GATE` 走 `dao report-gap`（新增 `user_quotes` `≤1500` 字 + 防密钥硬拦 + 缺原话软 `warning`，`queue` 透出 `user_quotes`/`missing_user_quotes`）；
@@ -57,8 +58,8 @@ derived_from: dao 0.2.1 C11 引擎规范；v23(DAO-121)补 not_applicable 透出
 | --- | --- | --- |
 | **装检与注入** | `scripts/install.{sh,ps1}`、`doctor`、`sync`、`inject-agents` | 原子装系统盘（含 `dao_probe_opencode.py`/`cua_batch_runner.py`，CTest 三层清 Hub 变量并绑空 `DAO_LOCAL_DIR` 防 `hub.json` 泄漏）、一键体检（`#10 hub_connectivity`/`#11 local_unpushed_gaps`）、`--flow ti sync` 回流、`AGENTS.md` 注入（Guard 7b `<=18 KB`） |
 | **加锁与体检** | `lock`/`unlock`/`lock-status`、`check [--all-flows] [--prose-audit]`、`couple-check [--diff-fidelity]` | 加锁仅 CLI；`check --all-flows` 忽略 `DAO_FLOW` 扫全流（含校准后 6 层阈值、纯正文剔 Frontmatter、M1/M2/M3、级联 `≤ 48 KB`、`--prose-audit` 只读 `>900B` 长行遥测）；`couple-check` 查锚点与关联组 |
-| **用卡与交账** | `start-task`、`search`、`select-chain`、`finish`、`status --task` | 阳类锚点+过滤+置顶；阴类一步四层；`start-task` 守设计依据（体默认 `["U2","做"]`）、质检起点哈希基线、防降档（`parent_task`/`expected_scale`/`scale_override_ref` 与 `status`/`trace` 标红 `scale_downgrade_alert`）与红区；`finish`/`status`/`trace` 验 `coverage`/`tier`/`doubles`、透出 `not_applicable`/`inherited_dirty_unchanged` 并出 `delivery_receipt` |
-| **提案与进化** | `report-gap`、`resolve-gap`、`queue --all-flows`、`model-stats`、`batch-draft→approve→write` | 加锁期框架缺口 `report-gap`、`draft` 仅放行 `private` 私有包；`judge` 禁关带 `source_chat` 提案；U5 必 `resolve-gap`（硬验 `--u4b`/`--u4b-note`）；换模只报人拍板 |
+| **用卡与交账** | `start-task`、`search`、`select-chain`、`finish`、`status --task`、`review` | 阳类动态搜；阴类一步四层；`start-task` 守设计依据（体默认 `["U2","做"]`）、质检起点哈希、防降档（`parent_task`/`expected_scale`/`scale_override_ref` 与 `status`/`trace` 标红 `scale_downgrade_alert`）与红区；`finish`/`status`/`trace` 验 `coverage`/`tier`/`doubles`、透出 `not_applicable`/`inherited_dirty_unchanged`/`tolerated_debts[]` 并出 `delivery_receipt` |
+| **提案与进化** | `report-gap`、`resolve-gap`、`queue --all-flows`、`model-stats`、`batch-draft→approve→write` | 加锁期缺口 `report-gap`、`draft` 仅 `private` 包；`judge` 禁关带 `source_chat` 提案；U5 必 `resolve-gap`（验 `--u4b`/`--u4b-note`）；`queue`/`report` 透出 `tolerated_debts`；换模报人拍板 |
 | **服务与开源** | `mcp`、`serve`、`oss-check`/`oss-export`、`init-flow` | MCP 全量 44 工具动态切流+体层（支持 `DAO_HUB_URL` 转发提案 3 工具）；`serve` 默认 `127.0.0.1` 含 BotFlow 只读治理视图、跨流审批（硬拦 `dao_write`/`dao_user_edit`）、`dao-code`/`dao-video` 侧车按需自起与 0 孤儿回收（`--no-auto-sidecar`）及可选 `--bind`/`--hub-token-file` LAN Hub；`init-flow` 建三档新流 |
 
 ### 双层宿主探测与三宿主水位探针（共用两块仪表盘）
@@ -86,4 +87,4 @@ derived_from: dao 0.2.1 C11 引擎规范；v23(DAO-121)补 not_applicable 透出
 
 ## 来源与继承
 
-- 挂在 `shu-ti-handoff` 下，引用 `dao-ti-01`；v9–v21（DAO-065..115，`[LONG_LINE=]`）；v22（DAO-119）补防降档门禁、`status`/`trace` 标红、M3 新代 SKU 及宿主探针表去厂商前缀；v23（DAO-121）补 `not_applicable` 透出、A-5 质检起止哈希 fail-closed 豁免与三层 Hub 隔离。
+- 挂在 `shu-ti-handoff` 下，引用 `dao-ti-01`；v9–v21（DAO-065..115，`[LONG_LINE=]`）；v22（DAO-119）补防降档门禁、`status`/`trace` 标红、M3 新代 SKU 及宿主表去厂商前缀；v23（DAO-121）补 `not_applicable`、A-5 起止哈希豁免与三层 Hub 隔离；v24（DAO-127）补 R3 分级裁决与 `tolerance_ref` 容忍债。

@@ -9,19 +9,19 @@
 
 ## 核心工作法（大白话速览）
 
-1. **想阶段（S0–S3）：白板封版 + 架构四表 + 防 0 审计互斥设计审**
+1. **想阶段（S0–S3）：白板封版 + 架构四表 + 禁跳审互斥设计审**
    - 多轮探讨建项目专属白板去重归位，**经用户确认封版后**才派独立 `领域架构师` 出白底 `.html` 原型、S1–S2 架构四表与跨端对等表（`shu-code-four-tables-parity`）、`W0` 共享契约与《业务链路装配表》（禁薄主控自写浅表大纲代设计岗）。
-   - **禁草稿/半截乱审，更禁 0 审计裸奔**：大活在锁点①②③定稿交用户前各过 1 次互斥独立审；中型合①②审，**中/大活与全部 `S5b` 列车均须过 S3 独立 QA 锁点③ 4 项矩阵审（禁开测前跳过、禁事后追认）**；小活（`≤ 2` 文件）与轻通道（`2–8` 文件，禁引擎/顶层契约/跨端状态机）均须 10–30 行简设并过 S3 前置合审 + S5 收尾独立审（仅 3 类零行为变更免审，详 `shu-ti-blind-review`）。
-2. **做阶段（S4–S7）：流水线 × 批次 × 切片 × 发版列车（唯一正本 `fa-code-batch-train`）**
-   - **三层分支拓扑与 5 步测审双关**：`main`（`vX.Y.Z` 正式主线）← 短命 `release/vX.Y.Z`（打 `vX.Y.Z-rc.N` 联调）← 常绿 `trunk` ← 固定工作区默认逻辑批 `feat/b<N>-<单号>` / 极小单修 `fix/<单号>`（仅强耦合/`XL` 拉物理 `batch/b*`）；1 人 1 固定工作区定额 `≤ N`，导出不可变快照过 `origin/trunk` 实时祖先检验即刻接下个独立切片，须独立 QC+QA 双关全过方合推 `trunk`（详 `shu-code-worktree-merge`）；内网临时 RC 推删守 4 重机械锁与三层指纹增量打包，在途极小微修 `[tiny-hotfix]` 守 `shu-ti-boundary-whitelist` 6 条 Churn 边界（工头亲改零自审）。
-   - **封批防饥饿与单线多批错峰接力**：单批 `≤ 25` 文件（`1–3` P1 + `0–3` 小 P2 防饥饿），开工即冻结只出不进（仅 P0a/P0b/P0c `WIP ≤ 1` 可插队）；在途活跃执行批 `≤ 2` + 发版列车 RC `≤ 1`，每 `1–3` 批封箱切 `release/vX.Y.Z` 联调发车（期间 `trunk` 不冻结）。
-   - **三层治理与双条件分工**：薄主控守四锚点闭环禁纯路由；领域架构师（常态 `1–3` 位、重型多批经授权 `≤ 4` 位）高上下文保护、抓详设与送测前**产后设计一致性把关**（防契约漂移、跨切片重复造轮子与影子状态）；测试与质检全局各唯一 1 位负责人，下属 `≤ 3` 人时实行主干兼统筹（`30%–40%/50%–60%`），每二级直管建议 `≤ 7` 硬顶 `≤ 9`；有待办稳 `70%–80%` 负载并守三类合法 `< 40%` 豁免（详 `shi-ti-base-roles`、`shu-ti-wave-foreman`）。
-   - **引擎四道硬门禁与 S5 双核验收**：进 `做`/`S4` 验 `design_artifacts`（或真小活 `brief_design`）、纵横正交防降档（`expected_scale`/`parent_task`/`rework_of`/同 `episode` 门禁历史最高体量硬拦 `SCALE_DOWNGRADE_BLOCKED`，特例降档凭 5 重绑定 `scale_override_ref=S-*` 并在 `status`/`trace` 标红）、红区满 5 次拦新开 `start-task`、交付核 `deliverable=true` 并回显 `delivery_receipt`；`S5a`/`S5b` 终审增核测试交付**覆盖完整性（对齐 S3 矩阵 `done/total`）与多次运行稳定性（关键路径 `≥ 3` 次连续通过）**双核硬项。
+   - **禁草稿/半截乱审，更禁 跳审直交**：大型任务在锁点①②③定稿交用户前各过 1 次互斥独立审；中型合①②审，**中大型任务与全部 `S5b` 列车均须过 S3 独立 QA 锁点③ 4 项矩阵审（禁开测前跳过、禁事后追认）**；小型任务（`≤ 2` 文件）与轻通道（`2–8` 文件，禁引擎/顶层契约/跨端状态机）均须 10–30 行简设并过 S3 前置合审 + S5 收尾独立审（仅 3 类零行为变更免审，详 `shu-ti-blind-review`）。
+2. **做阶段（S4–S7）：出版本 × 第 X 车次 × A/B/C 车厢（唯一正本 `fa-code-batch-train`）**
+   - **三层正式分支与 5 步双关**：`main`（老板拍板封版 `trunk` 后合并并直接从 `main` 打 `vX.Y.Z` Tag）← `trunk`（接 `fix/<单号>` 日常小修直合 `origin/trunk` 与已验收项目开发分支反合）← `proj/<name>`（中大型项目独立主战场，项目内全部第 X 车次、A/B/C 车厢与项目内小修全在此合入出包，并发施工用底层临时 `git worktree` 隔离目录不算分支层）。1 人 1 固定工作区定额 `≤ N`，导出不可变快照过 `origin/<target>` 祖先校验即去领下一空闲车厢，过独立 QC+QA 双关按单写合流队列合入目标主干（详 `shu-code-worktree-merge`）；内网临时 RC 守 4 锁（禁触 `main`/`trunk`/`proj/*`/`release/*`），`[tiny-hotfix]` 守 `shu-ti-boundary-whitelist` 6 条 Churn 边界。
+   - **满 3/5 车次出版本与无耦合并发**：单车次改动 `≤ 25` 个文件（`1–3` 项核心 P1，待办有 P2 捎上 `0–3` 项、没有待办 P2 小问题时不要编造新任务），开工封车只出不进（仅 P0a/P0b/P0c `WIP ≤ 1` 可插队）；废除全局活跃车次 `≤ 2` 与 `RC ≤ 1` 写死限制——`proj/<name>` 常态满 `3` 车次封箱出 1 版（老板明批超长 8–9 小时任务放宽至满 `5` 车次，完结自动回落 3 车次），配额内无耦合车次直接并发，受 4 道物理资源上限限流；运行与验收期新问题按 `shu-code-rc-pipeline-verify` 3 问 10 秒分流与 2 道防坑硬锁处置。
+   - **三层治理与双条件分工**：薄主控守四锚点闭环禁纯路由；领域架构师（常态 `1–3` 位、重型多车次经授权 `≤ 4` 位）高上下文保护、抓详设与送测前**产后设计一致性把关**（防契约漂移、跨车厢重复造轮子与影子状态）；测试与质检全局各唯一 1 位负责人，下属 `≤ 3` 人时实行主干兼统筹（`30%–40%/50%–60%`），每二级直管建议 `≤ 7` 硬顶 `≤ 9`；有待办稳 `70%–80%` 负载并守三类合法 `< 40%` 豁免（详 `shi-ti-base-roles`、`shu-ti-wave-foreman`）。
+   - **引擎四道硬门禁与 S5 双核验收**：进 `做`/`S4` 验 `design_artifacts`（或独立小型任务 `brief_design`）、排期与规模独立防降档（`expected_scale`/`parent_task`/`rework_of`/同 `episode` 门禁历史最高体量硬拦 `SCALE_DOWNGRADE_BLOCKED`，特例降档凭 5 重绑定 `scale_override_ref=S-*` 并在 `status`/`trace` 标红）、红区满 5 次拦新开 `start-task`、交付核 `deliverable=true` 并回显 `delivery_receipt`；`S5a`/`S5b` 终审增核测试交付**覆盖完整性（对齐 S3 矩阵 `done/total`）与多次运行稳定性（关键路径 `≥ 3` 次连续通过）**双核硬项。
 3. **测试（QC）与审计/质检（QA）彻底分离**
-   - **测试岗（`shi-code-team-test`）**：S3 前置核心用例，S5 承接产后一致性整机，按 `S5a` 批内定向 L2b 集成与 `S5b` 列车全端 L3 验收（多步 GUI 批跑拼图审图、实景六必测、高观测故障注入、OS 冷启 4 项、基准端并排双图核销、空载 `< 1%`、`doubles=none` 封版，详 `fa-code-verify`、`shu-code-e2e-penetration`）推进，多物理机按设备并发分片、波完即释（`shu-code-cli-multidevice-qa`），合入 RC 前加挂 `<10–30s` 真机老坑门禁棘轮（`shu-code-floor-guard-ratchet`，绝不替代 `L3-live`），跨机单机受限即时隔离报阻，域内缺陷第 1 轮直通对应架构师。
-   - **审计/质检岗（`shi-code-team-qa`）**：首选常驻独立 QA 执行 `Clean Fresh Session`（留全局红线、同单 R2 禁二次 Clean；质总下场同守 Clean 与 A-5 零自审）；执行 `S5a` 单批代码审与 `S5b` 发版前整机终审（专查跨批胶水/死码/配置漂移/打包与开源泄密），均 `≤ 2` 轮封口、只拦真 P0/P1、P2 放行、禁评无基准口味。
-4. **4 类作业场景统一挂载**：总入口 `shi-code-workflow` 按场景分流——① 常规研发（`think-flow` → `exec-flow`）；② 紧急热修（`shi-code-hotfix`，唯一 P0 插队 `WIP ≤ 1`，保留 H5 独立核对）；③ 架构重构降熵（`shi-code-de-entropy`，独占 `XL` 写栅栏不冻无冲突测试）；④ 日常维护巡检（`shi-code-maint-loop`，活跃多批期产出回流 S0 池，稳态期自治清扫）。
-5. **表 A/B 透明进度与三节点播报**：常规研发开工与跨大阶段晒**表 A（严格 `S0..S7` 8 行禁合行，`S5` 格内标 `1. S5a / 2. S5b`，豁免行原位标「免：原因」）**与**表 B（批次与切片明细）**，配合薄主控三节点透明播报与汇报确认/单班自动双模式（满趟回落，不可逆红线必停手）。
+   - **测试岗（`shi-code-team-test`）**：S3 前置核心用例，S5 承接产后一致性整机，按 `S5a` 车次定向 L2b 集成与 `S5b` 列车全端 L3 验收（多步 GUI 批跑拼图审图、实景六必测、高观测故障注入、OS 冷启 4 项、基准端并排双图核销、空载 `< 1%`、`doubles=none` 封版，详 `fa-code-verify`、`shu-code-e2e-penetration`）推进，多物理机按设备并发分片、测完即释（`shu-code-cli-multidevice-qa`），合入 RC 前加挂 `<10–30s` 真机老坑门禁棘轮（`shu-code-floor-guard-ratchet`，绝不替代 `L3-live`），跨机单机受限即时隔离报阻，域内缺陷第 1 轮直通对应架构师。
+   - **审计/质检岗（`shi-code-team-qa`）**：首选常驻独立 QA 执行 `Clean Fresh Session`（留全局红线、同单 R2 禁二次 Clean；质总下场同守 Clean 与 A-5 零自审）；执行 `S5a` 车次代码审与 `S5b` 发版前整机终审（专查跨车次胶水/死码/配置漂移/打包与开源泄密），均按 `shu-ti-blind-review` 分级裁决、只拦真 P0/P1、P2 放行、禁评无基准口味。
+4. **4 类作业场景统一挂载**：总入口 `shi-code-workflow` 按场景分流——① 常规研发（`think-flow` → `exec-flow`）；② 紧急热修（`shi-code-hotfix`，唯一 P0 插队 `WIP ≤ 1`，保留 H5 独立核对）；③ 架构重构降熵（`shi-code-de-entropy`，独占 `XL` 写栅栏不冻无冲突测试）；④ 日常维护巡检（`shi-code-maint-loop`，活跃多车次期产出回流 S0 池，稳态期自治清扫）。
+5. **表 A/B 透明进度与三节点播报**：常规研发开工与跨大阶段晒**表 A（严格 `S0..S7` 8 行禁合行，`S5` 格内标 `1. S5a / 2. S5b`，豁免行原位标「免：原因」）**与**表 B（第 X 车次与 A/B/C 车厢明细）**，配合薄主控三节点播报与汇报确认/按上限自动推进双模式（达到约定上限或遇不可逆操作即停手请示）。
 6. **交付前主控亲验与双通道语言**：交付面向用户产物前，薄主控必按 **`shu-ti-acceptance-terms`** 亲验「用户视角可见、可打开、可交互、真能用」；对人中文大白话、AI 间电报体英文，阴阳两类选卡（固定写死 `select-chain`，创新带入口道卡 `search`）。
 
 ---
@@ -31,7 +31,7 @@
 | 目录 | 定位与核心卡片 |
 | --- | --- |
 | `dao/{public,protected,private}/` | 4 张研发根道：`dao-code-truth`、`dao-code-lifecycle`、`dao-code-hygiene`、`dao-code-arch` |
-| `fa/{public,protected,private}/` | 15 张阶段方法卡（含流水线与发版列车 `fa-code-batch-train`、深析、评审、降熵分诊 `fa-code-de-entropy-triage`、并发拆批、提单钩子、排障、验证、冷盲红队、宏观质检、洁净发布、开源发布 `fa-code-oss-release` 等） |
+| `fa/{public,protected,private}/` | 15 张阶段方法卡（含流水线与出版本流程 `fa-code-batch-train`、深析、评审、降熵分诊 `fa-code-de-entropy-triage`、并发拆车厢、提单钩子、排障、验证、冷盲红队、宏观质检、洁净发布、开源发布 `fa-code-oss-release` 等） |
 | `shu/{public,protected,private}/` | 26 张工程技法卡（含架构四表 `shu-code-four-tables-parity`、实景渗透 `shu-code-e2e-penetration`、固定工作区与 5 步双关 `shu-code-worktree-merge`、C11 底座、单真相源、防降标、协议契约、Electron、Flutter、签名打包等） |
 | `qi/{public,protected,private}/` | 4 张工具卡（`qi-code-build-gates`、`qi-code-doc-review`、`qi-code-testcases`、`qi-code-tracker`）与 `dao-code` 工程服务 |
 | `shi/public/workflow/` | 6 张标准流程卡（内嵌「时序图 → 流程图 → 文字」）：`shi-code-workflow`（4 类作业场景总路由）、`shi-code-think-flow`、`shi-code-exec-flow`、`shi-code-hotfix`、`shi-code-de-entropy`、`shi-code-maint-loop` |

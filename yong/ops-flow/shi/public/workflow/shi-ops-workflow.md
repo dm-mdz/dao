@@ -12,8 +12,8 @@ preconditions:
   - 已明确本次进入模式（引擎一常驻巡航或定向深挖 / 引擎二已有产品日常增长 / 全链串联）与生效偏好包（L0 或 L1/L2）
   - 已加载 yong/ops-flow/skill/ops-flow/SKILL.md 与体层通用规则
 lifecycle: 在用
-version: 3
-derived_from: dao 0.2.1 全域运营与情报流总流程势，承接 shi-ti-lead 与 shi-ti-base-roles；v3（DAO-083）落防 0 审计、O0–O6 开工双联进度表与无损瘦身
+version: 4
+derived_from: dao 0.2.1 全域运营与情报流总流程势，承接 shi-ti-lead 与 shi-ti-base-roles；v3（DAO-083）落禁止跳过独立审核、O0–O6 开工双联进度表与无损瘦身；v4（DAO-131）清零自造黑话、统一第X车次与A/B/C车厢命名、对齐三层分支与按分级裁决
 ---
 # shi-ops-workflow 全域运营与情报流双引擎总流程势（O0–O6）
 
@@ -46,13 +46,13 @@ sequenceDiagram
         L->>Growth: 发前 4 步复盘拟增长白板(O4)
         Growth->>DAO: fa-ops-data-feedback + fa-ops-channel-compliance
         Growth-->>L: 交白板草案（小优化出简白板）
-        L->>QA: O4 封版唯一 0 压缩自洽审（小活轻量核）
+        L->>QA: O4 封版唯一 0 压缩自洽审（小型任务轻量核）
         QA-->>L: 合规自洽结论
         L->>U: 拍板锁白板进入 O5
         L->>Growth: 附白板按战场选 5 术卡执行(O5)
         Growth->>DAO: dao-ops-01 + 5 术卡 + fa-ops-channel-compliance
         Growth-->>L: 交发布包、预览、五道锁与 draft_sha256/epoch
-        L->>QA: 上线前只读终审（≤2 轮）落 dao review
+        L->>QA: 上线前只读终审（按分级裁决：P0限2轮/P1第3轮交总监）落 dao review
         L->>U: 呈预览与底价单亲口双确认（G-external-double-confirm）
         U-->>L: 双确认放行上线
         L->>QA: 核脚本化同口径归因与 72h 回收(O6，禁喂反哺单)
@@ -71,12 +71,12 @@ flowchart TD
     O3 --> G1{"用户裁决？"}
     G1 -->|"观察/否决"| END1["入 rejected_verified 黑名单结案"]
     G1 -->|"立项"| PROD["移交生产流，成品后进 O4"]
-    M -->|"引擎二"| O4["O4 增长白板：发前4步+fa-ops-channel-compliance+自洽审(小活轻量核)【阴】"]
+    M -->|"引擎二"| O4["O4 增长白板：发前4步+fa-ops-channel-compliance+自洽审(小型任务轻量核)【阴】"]
     PROD --> O4
     O4 --> G2{"锁白板？"}
     G2 -->|"否"| O4
-    G2 -->|"是"| O5["O5 增长执行：dao-ops-01 + 5 术卡分波落地【阳】"]
-    O5 --> O5C["五道锁+预览+draft_sha256/epoch+0压缩只读终审(≤2轮)【阴】"]
+    G2 -->|"是"| O5["O5 增长执行：dao-ops-01 + 5 术卡分车厢落地【阳】"]
+    O5 --> O5C["五道锁+预览+draft_sha256/epoch+0压缩只读终审（按分级裁决：P0限2轮/P1第3轮交总监）【阴】"]
     O5C --> G3{"亲口双确认？"}
     G3 -->|"改"| O5
     G3 -->|"放行"| LIVE["对外发布/调价生效"]
@@ -87,8 +87,8 @@ flowchart TD
 
 ## 原则
 
-1. **双引擎独立进出 + O1 双态 + `O0–O6` 开工双联表**：引擎一（O1–O3）专攻扫雷立项，于 O3 独立结案；引擎二（O4–O6）专攻已有产品增长，直入 O4。O1 双态并行：① **常驻自动雷达巡航态**（独立运营环境 0-LLM 适配器 + 三层去重 + 跨周升温检测，异常源首行显报、新词人控点亮，按周出极简《待拍板机会简报》，候选 `≥ 4` 项同步纯白离线 Explainer HTML）；② **人工定向深挖态**（指定赛道即时宽进采原生痛点）。开工与跨大阶段晒**表 A（按 `O0–O6` 逐行 7 行严禁合行，格内 `1. 2. 3.` 编号写动作与固定审计位；引擎一 `O4–O6` 原位标「免（O3 结案）」、引擎二 `O1–O3` 原位标「免（直入引擎二）」禁删行）**，多赛道或多渠道战役紧随附**表 B（`O5` 按 5 术卡分波）**。
-2. **防 0 审计、封版自洽审与入场硬门禁**：严禁 0 审计裸奔——O3《立项机会单》与 O4 增长白板封版前各做唯一 1 次全新 0 压缩只读自洽审；**引擎二单渠道小优化/轻扫雷**不拉工头，但必过 **O4 简白板前置轻量核 + O5 上线前合规错价只读终审（`≤ 2` 轮）+ O6 独立复盘质检**；常规进 O2 必附 O1 线索白板、进 O5 必附锁定 O4 白板（小活按体层传 `scale="small" brief_design="..."` 放行）。
+1. **双引擎独立进出 + O1 双态 + `O0–O6` 开工双联表**：引擎一（O1–O3）专攻扫雷立项，于 O3 独立结案；引擎二（O4–O6）专攻已有产品增长，直入 O4。O1 双态并行：① **常驻自动雷达巡航态**（独立运营环境 0-LLM 适配器 + 三层去重 + 跨周升温检测，异常源首行显报、新词人控点亮，按周出极简《待拍板机会简报》，候选 `≥ 4` 项同步纯白离线 Explainer HTML）；② **人工定向深挖态**（指定赛道即时宽进采原生痛点）。开工与跨大阶段晒**表 A（按 `O0–O6` 逐行 7 行严禁合行，格内 `1. 2. 3.` 编号写动作与固定审计位；引擎一 `O4–O6` 原位标「免（O3 结案）」、引擎二 `O1–O3` 原位标「免（直入引擎二）」禁删行）**，多赛道或多渠道战役紧随附**表 B（`O5` 按 5 术卡分车厢）**。
+2. **禁止跳过独立审核、封版自洽审与入场硬门禁**：严禁跳过独立审核——O3《立项机会单》与 O4 增长白板封版前各做唯一 1 次全新 0 压缩只读自洽审；**引擎二单渠道小优化/轻扫雷**不启用车次统筹，但必过 **O4 简白板前置轻量核 + O5 上线前合规错价只读终审（按分级裁决：P0 限 2 轮/P1 第 3 轮交总监）+ O6 独立复盘质检**；常规进 O2 必附 O1 线索白板、进 O5 必附锁定 O4 白板（小型任务按体层传 `scale="small" brief_design="..."` 放行）。
 3. **两项不可豁免门禁 + 四项条件门禁唯一合法 `waive` 边界**：`G-source-verified` 与 `G-channel-compliance` 严禁 waive；条件门禁仅在唯一边界允许规范 waive（`G-empirical-proof` 仅 O1 纯扫雷移交 O2 与 O4 内部微工具纯草案移交 O5；`G-price-floor-lock` 仅非交易/无调价发券；`G-external-double-confirm` 仅 O4 内部白板/只读体检；`G-same-cohort-review` 仅冷启首期建基线）。
 4. **防漂移双确认、时效例外与冷盲隔离**：对外动作必过预览截存与 `draft_sha256 + epoch` 亲口双确认（改 1 字作废重审）；国内电商体验分/PXI 亮黄灯享立即停投时效例外；O6《反哺指令单》**严禁喂入任何独立 0 压缩冷盲终审**。
 
@@ -99,7 +99,7 @@ flowchart TD
 3. **O2 动态实机核验（引擎一）**：附 O1 白板开工，执行真机竞品快照 + 5 项免费隐藏信号与 6 周 Cluster/Lift 动态逆向拆解 + Wayback 验伪空白，按 L0–L3 阶梯证伪（过 `G-empirical-proof`）
 4. **O3 ROI 裁决（引擎一）**：按双轨商业模型算改良 RICE（微工具协同 `shu-ops-free-tool-loop` 过 40 分评分），过 0 压缩自洽审后出 1 页纸《立项机会单》交用户拍板，否决入 `rejected_verified` 黑名单
 5. **O4 增长白板与发前复盘（引擎二入口）**：已有产品直入；非首期先跑发前 4 步复盘，按勾选渠道核查合规底线拟白板，过封版前唯一 0 压缩自洽审请用户锁正本
-6. **O5 增长执行与防漂移双确认（引擎二）**：附锁点白板按目标战场选 5 术卡之一落地，核销 `fa-ops-channel-compliance` 红线、错价五道锁、预览截存与 `draft_sha256/epoch`，经只读终审（`≤ 2` 轮）与用户亲口双确认生效
+6. **O5 增长执行与防漂移双确认（引擎二）**：附锁点白板按目标战场选 5 术卡之一落地，核销 `fa-ops-channel-compliance` 红线、错价五道锁、预览截存与 `draft_sha256/epoch`，经只读终审（按分级裁决：P0 限 2 轮/P1 第 3 轮交总监）与用户亲口双确认生效
 7. **O6 独立复盘质检与跨流反哺（引擎二收口）**：核验脚本算同口径漏斗（CVR+RPV）与 72h 三类回收，出 1 页纸《反哺指令单》回流生产流并把新痛点回灌 O1，按伯乐原则审批毕业入 L2 包
 
 ## AI 做不到的
@@ -116,8 +116,8 @@ flowchart TD
 | **O1 双态扫雷** | 情报扫雷 | 阴 | `fa-ops-intel-roi`、`qi-ops-recon-tools` | `G-source-verified`（`G-empirical-proof` 移 O2） |
 | **O2 动态实机** | 实机研判 | 阴 | `fa-ops-intel-roi`、`qi-ops-recon-tools` | 附 O1 白板 + `G-source-verified` + `G-empirical-proof` |
 | **O3 ROI 裁决** | 实机研判 → 质检 | 阴 | `fa-ops-intel-roi`、`shu-ops-free-tool-loop` | 0 压缩自洽审 + 1 页《立项机会单》拍板 |
-| **O4 增长白板** | 搜索/渠道 → 质检 | 阴 | `fa-ops-data-feedback`、`fa-ops-channel-compliance` | 发前 4 步 + 自洽审（小活轻量核）+ 锁白板 |
-| **O5 增长执行** | 搜索/渠道 → 质检 | 阳+阴 | 入口 `dao-ops-01` + 5 术卡分波：`shu-ops-search-geo`、`shu-ops-launch-cro`、`shu-ops-free-tool-loop`、`shu-ops-copy-social`、`shu-ops-ecom-daily` | 附 O4 白板 + `G-channel-compliance` + `G-price-floor-lock` + `G-external-double-confirm`（`draft_sha256/epoch`） |
+| **O4 增长白板** | 搜索/渠道 → 质检 | 阴 | `fa-ops-data-feedback`、`fa-ops-channel-compliance` | 发前 4 步 + 自洽审（小型任务轻量核）+ 锁白板 |
+| **O5 增长执行** | 搜索/渠道 → 质检 | 阳+阴 | 入口 `dao-ops-01` + 5 术卡分车厢：`shu-ops-search-geo`、`shu-ops-launch-cro`、`shu-ops-free-tool-loop`、`shu-ops-copy-social`、`shu-ops-ecom-daily` | 附 O4 白板 + `G-channel-compliance` + `G-price-floor-lock` + `G-external-double-confirm`（`draft_sha256/epoch`） |
 | **O6 复盘反哺** | 渠道宣发 → 质检 | 阴 | `fa-ops-data-feedback` | `G-same-cohort-review` + 1 页《反哺指令单》 |
 
 ## 做到什么算好
@@ -126,11 +126,11 @@ flowchart TD
 
 ## 为什么成立
 
-双引擎解耦、O1 自动巡航+定向深挖、O5 5 张实战术卡分波与 `O0–O6` 双联表加防 0 审计，既消内耗又堵死违规与漏审。
+双引擎解耦、O1 自动巡航+定向深挖、O5 5 张实战术卡分车厢与 `O0–O6` 双联表加禁止跳过独立审核，既消内耗又堵死违规与漏审。
 
 ## 什么现象说明它可能错了
 
-- 已有产品优化被迫重走 O1–O3，或小优化跳过 O4 轻量核/O5 终审、表 A 合行：违背双引擎独立、防 0 审计与双联表契约。
+- 已有产品优化被迫重走 O1–O3，或小优化跳过 O4 轻量核/O5 终审、表 A 合行：违背双引擎独立、禁止跳过独立审核与双联表契约。
 - 双确认后微调未递增 `epoch` 重审就强发，或将《反哺指令单》塞进冷盲终审：立即停手回滚或重置质检会话。
 
 ## 来源与继承

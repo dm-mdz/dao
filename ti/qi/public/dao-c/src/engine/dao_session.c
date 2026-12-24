@@ -3573,36 +3573,44 @@ static dao_json_st *dao__status_brief_json(dm_io dao_call_ctx_st *pstC, dm_in bo
         "请把重要共识与进度整理落盘进白板/STATE.md，为自动压缩打底；不需换人\n",
         uPreCompactWarn);
   }
-  (void)dao_sb_appendf(&stMd, "提醒: open_problems=%zu, for_user=%zu, overweight=%zu\n", uOpenProbs,
-                       uForUser, uOverweight);
-  if (DM_TRUE == bHasRoster)
   {
-    (void)dao_sb_appendf(&stMd, "- 花名册: %s\n", pcRosterFile);
-  }
-  if (DM_TRUE == bHasState)
-  {
-    dao__append_state_file_brief(pstC, pcStateFile, &stMd);
-  }
-  if (stTasksMd.uLen > 0u)
-  {
-    (void)dao_sb_append_n(&stMd, stTasksMd.pcData, stTasksMd.uLen);
-  }
-  if (stSettledMd.uLen > 0u)
-  {
-    (void)dao_sb_append_n(&stMd, stSettledMd.pcData, stSettledMd.uLen);
-  }
-  dao__sb_cap_utf8(&stMd, 3072u);
+    dao_json_st *pstTolDebts =
+        dao_rework_collect_tolerated_debts_json(pstC->pstState, NULL, NULL);
+    size_t uTolDebts = (NULL != pstTolDebts) ? pstTolDebts->u.stArr.uLen : 0u;
+    (void)dao_sb_appendf(
+        &stMd, "提醒: open_problems=%zu, for_user=%zu, overweight=%zu, tolerated_debts=%zu\n",
+        uOpenProbs, uForUser, uOverweight, uTolDebts);
+    if (DM_TRUE == bHasRoster)
+    {
+      (void)dao_sb_appendf(&stMd, "- 花名册: %s\n", pcRosterFile);
+    }
+    if (DM_TRUE == bHasState)
+    {
+      dao__append_state_file_brief(pstC, pcStateFile, &stMd);
+    }
+    if (stTasksMd.uLen > 0u)
+    {
+      (void)dao_sb_append_n(&stMd, stTasksMd.pcData, stTasksMd.uLen);
+    }
+    if (stSettledMd.uLen > 0u)
+    {
+      (void)dao_sb_append_n(&stMd, stSettledMd.pcData, stSettledMd.uLen);
+    }
+    dao__sb_cap_utf8(&stMd, 3072u);
 
-  dao_jset_int(pstAlerts, "open_problems", (int64)uOpenProbs);
-  dao_jset_int(pstAlerts, "for_user", (int64)uForUser);
-  dao_jset_int(pstAlerts, "overweight", (int64)uOverweight);
-  dao_jset_int(pstAlerts, "red_zone", (int64)uRedZone);
-  dao_jset_int(pstAlerts, "pre_compact_warn", (int64)uPreCompactWarn);
-  dao_jset_bool(pstOut, "brief", DM_TRUE);
-  dao_jset_str(pstOut, "who", stLbl.pcData);
-  (void)dao_json_obj_set(pstOut, "open_tasks", pstOpen);
-  (void)dao_json_obj_set(pstOut, "settled", pstSettled);
-  (void)dao_json_obj_set(pstOut, "alerts", pstAlerts);
+    dao_jset_int(pstAlerts, "open_problems", (int64)uOpenProbs);
+    dao_jset_int(pstAlerts, "for_user", (int64)uForUser);
+    dao_jset_int(pstAlerts, "overweight", (int64)uOverweight);
+    dao_jset_int(pstAlerts, "red_zone", (int64)uRedZone);
+    dao_jset_int(pstAlerts, "pre_compact_warn", (int64)uPreCompactWarn);
+    dao_jset_int(pstAlerts, "tolerated_debts", (int64)uTolDebts);
+    dao_jset_bool(pstOut, "brief", DM_TRUE);
+    dao_jset_str(pstOut, "who", stLbl.pcData);
+    (void)dao_json_obj_set(pstOut, "open_tasks", pstOpen);
+    (void)dao_json_obj_set(pstOut, "settled", pstSettled);
+    (void)dao_json_obj_set(pstOut, "alerts", pstAlerts);
+    (void)dao_json_obj_set(pstOut, "tolerated_debts", pstTolDebts);
+  }
   if (DM_TRUE == bHasState)
   {
     dao_jset_str(pstOut, "state_file", pcStateFile);
@@ -3703,6 +3711,8 @@ dao_err_code_et dao_eng_status(dm_io dao_call_ctx_st *pstC, dm_in const dao_json
     (void)dao_json_obj_set(pstOut, "open_tasks", pstOpen);
     dao_jset_str(pstOut, "who", stLbl.pcData);
     dao_jset_sv(pstOut, "records_bad_lines", &pstC->pstState->stBadLines);
+    (void)dao_json_obj_set(pstOut, "tolerated_debts",
+                           dao_rework_collect_tolerated_debts_json(pstC->pstState, NULL, NULL));
     dao_sb_free(&stLbl);
     if (NULL != pstProbeTarget)
     {

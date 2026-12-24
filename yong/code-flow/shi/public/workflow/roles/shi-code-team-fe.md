@@ -12,8 +12,8 @@ preconditions:
   - 已读 shi-code-team-common、用户签收的白底 HTML 原型与已锁协议 Schema
   - 具备固定工作区、Node/pnpm、真实目标 Electron 运行时与浏览器截屏工具
 lifecycle: 在用
-version: 7
-derived_from: 继承自 shi-code-team-common（v7）
+version: 8
+derived_from: 继承自 shi-code-team-common（v7）；v8（DAO-131）清零自造黑话、统一第X车次与A/B/C车厢命名、对齐三层分支与按分级裁决
 ---
 # shi-code-team-fe 前端壳岗任务表
 
@@ -29,7 +29,7 @@ sequenceDiagram
     L->>FE: 下发白名单目录、签收原型与协议 Schema
     FE->>DAO: 阴类用 select-chain 选 shu-code-ui-render-gate 与 shu-code-electron-runtime
     FE->>DAO: 阳类交互/视觉细化带入口 dao-code-arch（目的: 界面渲染与交互体验）查库
-    FE->>FE: 跑协议生成对账 → 固定工作区切片分支编码 → 前端五件套全绿
+    FE->>FE: 跑协议生成对账 → 固定工作区车厢分支编码 → 前端五件套全绿
     FE->>FE: 真浏览器明暗双主题截屏肉眼核验 + 真实 Electron 握手验签
     FE->>DAO: 调一步 dao finish 提交不可变快照、实图路径与门禁证据
     DAO-->>FE: 确认言行对账无 MISMATCH 与水位正常
@@ -40,7 +40,7 @@ sequenceDiagram
 
 ```mermaid
 flowchart TD
-    F0["切固定工作区切片分支（feat/b<N>-<单号> 或 fix/<单号>），核对签收原型、Schema 与白名单【阴】"] --> F1["涉协议变更先跑协议生成与 fe:proto:check 对账【阴】"]
+    F0["切固定工作区车厢分支（feat/t<N>-<单号> 或 fix/<单号>），核对签收原型、Schema 与白名单【阴】"] --> F1["涉协议变更先跑协议生成与 fe:proto:check 对账【阴】"]
     F1 --> F2["编码实现：守 0 Emoji、纯 path SVG、严格 CSP、双主题、禁擅改既有主布局【阴+阳】"]
     F2 --> F3["插件与代理加固：目标 Node JSON 降级 + HMAC 握手 + 同源防 CSRF + path.relative【阴】"]
     F3 --> F4["跑 git diff 自查（0 越界、0 删弱旧测试）+ 前端五件套（typecheck/check/lint/test）【阴】"]
@@ -55,16 +55,16 @@ flowchart TD
 1. **严格按签收原型写码，守主界面克制**：照用户签收的白底 `.html` 原型实现，未经明确要求严禁擅自改版既有主布局，控件保持最小必要集；生产 UI 0 Emoji、纯 `<path>` SVG、严格 CSP（0 内联 `style=`/`<script>`）、明暗双主题联动。
 2. **协议生成驱动，零假控件与保留原入口**：改协议先跑生成与对账（`fe:proto:check`），已实现按钮 100% 逐字段核对后端真 Schema，string 主键绝不隐式转数字，安全锁与业务态正交解耦；**已确认但后端暂未实现的原 UI 入口严禁擅删或模拟成功，须保留并在原流程内如实说明未实现**（对齐 `dao-code-truth`、`dao-code-arch`）。
 3. **插件双模自包含 + 真实目标运行时实跑**：兼顾目标 Electron 内置 Node 版本的原子 JSON 降级、相对 `API_BASE`、`stdin` 初始化与 HMAC 验签；本地代理严守同源防 CSRF、`path.relative` 防穿越与子进程树 2 秒回收。
-4. **实图肉眼看完才算完工 + 守行数红线 + 不可变快照交接**：单测绿只是起点，UI 改动必用真浏览器截屏亲眼核对（0 Console Error、0 空白字段），插件必用真实目标 Electron 跑通握手；现代 Web/Electron 与原生桌面壳单文件/单函数行数红线与存量棘轮统一守 `qi-code-build-gates`（禁硬劈碎文件）；按 `shu-code-worktree-merge` 在固定工作区用 `feat/b<N>-<单号>` 或 `fix/<单号>` 导出不可变快照交测，返修抢占用单槽命名 `git stash push -u -m "wip/<branch>/<task>"`（禁裸 `wip:` 提交）；严禁私自删改/弱化既有单测与 lint 规则。
+4. **实图肉眼看完才算完工 + 守行数红线 + 不可变快照交接**：单测通过只是起点，UI 改动必用真浏览器截屏亲眼核对（0 Console Error、0 空白字段），插件必用真实目标 Electron 跑通握手；现代 Web/Electron 与原生桌面壳单文件/单函数行数红线与存量棘轮统一守 `qi-code-build-gates`（禁硬劈碎文件）；按 `shu-code-worktree-merge` 在固定工作区用 `feat/t<N>-<单号>` 或 `fix/<单号>` 导出不可变快照交测，返修抢占用单槽命名 `git stash push -u -m "wip/<branch>/<task>"`（禁裸 `wip:` 提交）；严禁私自删改/弱化既有单测与 lint 规则。
 
 ## 执行清单
 
-1. 在固定工作区基于 `origin/trunk` 切 `feat/b<N>-<单号>` 或 `fix/<单号>`，核对派活白名单、签收原型与协议 Schema
+1. 在固定工作区基于目标干线 `origin/$B` 切 `feat/t<N>-<单号>`（项目车次为 `origin/proj/<项目名>`）或 `fix/<单号>`（`trunk` 日常小修为 `origin/trunk`），核对派单白名单、签收原型与协议 Schema
 2. 涉协议改动先跑协议生成与对账检查，确保字段 100% 同步
 3. 完成桌面壳/Web UI/插件实现，守零 Emoji、严格 CSP、同源防 CSRF、目标 Node 降级与未实现原入口保留说明
 4. 核查 `git diff`（0 越界、0 删弱旧测试、守 `qi-code-build-gates` 行数红线且禁硬劈碎文件），跑齐前端全套门禁全部 `exit 0`
 5. 真浏览器双主题截屏肉眼核验；插件用真实 Electron 跑通握手与 HMAC 验签
-6. 按 `shu-code-worktree-merge` 过 `require-ancestor origin/trunk` 并导出不可变快照清单，用 `--name "前端壳·<名字>"` 一步 `dao finish` 交三栏 `≤ 20` 行回报
+6. 按 `shu-code-worktree-merge` 过 `require-ancestor origin/$B`（项目车次为 `origin/proj/<项目名>`，仅 `trunk` 日常小修为 `origin/trunk`） 并导出不可变快照清单，用 `--name "前端壳·<名字>"` 一步 `dao finish` 交三栏 `≤ 20` 行回报
 
 ## AI 做不到的
 

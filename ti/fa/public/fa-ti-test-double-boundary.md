@@ -14,7 +14,7 @@ preconditions:
   - 已接入 dao 引擎在 dao finish 提交门禁证据并接受独立视角复核
 lifecycle: 在用
 version: 5
-derived_from: 继承自 fa-ti-test-double-boundary v4（DAO-065）；v5（DAO-110 / S1221-222434）钉死测试阶段硬切刀与反一刀切残留兼容桩审查唯一正本 SSOT
+derived_from: 继承自 fa-ti-test-double-boundary v4（DAO-065）；v5（DAO-110）钉死测试阶段硬切刀与反一刀切残留兼容桩审查唯一正本 SSOT
 ---
 # fa-ti-test-double-boundary 替身、桩测试（Mock/Fake/Fixture）与假数据使用边界：替了什么，就证明不了什么
 
@@ -95,4 +95,4 @@ dao finish task=<T> achieved=达到 coverage=全量 tier=L3-live doubles=none ou
 
 - 挂 `dao-ti-01` 下，引用 `dao-ti-01` 与 `fa-ti-judge`，复用 `gates: [G-no-stub, G-core-path]`。
 - v4（DAO-065）：补齐现行引擎 `coverage`/`tier`/`doubles` 硬参约定并瘦身至 `<85%`。
-- v5（DAO-110 / S1221-222434）：钉死开发期 vs 独立测试期硬切刀，补充反一刀切兼容/简洁桩三硬门槛（QC/QA 全版本清查标记 + 独立定性禁开发自豁免 + 附理由透明报用户）与正反例。
+- v5（DAO-110）：钉死开发期 vs 独立测试期硬切刀，补充反一刀切兼容/简洁桩三硬门槛（QC/QA 全版本清查标记 + 独立定性禁开发自豁免 + 附理由透明报用户）与正反例。

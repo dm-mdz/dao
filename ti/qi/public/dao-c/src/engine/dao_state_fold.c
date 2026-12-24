@@ -254,6 +254,7 @@ static bool_t dao__parse_problem(dm_in const dao_json_st *pstP,
   pstOut->pcCard = dao_st_jdup_opt(pstP, "card");
   pstOut->pcStep = dao_st_jdup_opt(pstP, "step");
   pstOut->pcProblemType = dao_st_jdup_opt(pstP, "problem_type");
+  pstOut->pcLevel = dao_st_jdup_opt(pstP, "level");
   if (DM_TRUE == dao_st_jnum(pstP, "confidence", &dConf))
   {
     pstOut->dConfidence = dConf;
@@ -969,6 +970,9 @@ static void dao__apply_review_and_judg(dm_io dao_state_st *pstSt, dm_in const da
       pstR->bHasRating = DM_TRUE;
     }
     pstR->bSevere = dao_st_jbool(pstD, "severe", DM_FALSE);
+    pstR->bTolerated = dao_st_jbool(pstD, "tolerated", DM_FALSE);
+    pstR->pcToleranceRef = dao_st_jdup_opt(pstD, "tolerance_ref");
+    pstR->pcToleratedOrigReview = dao_st_jdup_opt(pstD, "tolerated_orig_review");
     if (DM_TRUE == dao__parse_problem(dao_json_obj_get(pstD, "problem"), &pstR->stProblem))
     {
       pstR->bHasProblem = DM_TRUE;

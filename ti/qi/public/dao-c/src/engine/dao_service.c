@@ -293,8 +293,12 @@ static const dao_tool_param_st s_astPReview[] = {
     {"rating", "integer", DM_FALSE, "1-5 rating"},
     {"severe", "boolean", DM_FALSE, "severe flag"},
     {"note", "string", DM_FALSE, "note"},
-    {"problem", "object", DM_FALSE, "problem report"},
-    {"problems", "array", DM_FALSE, "array of structured problem reports (DAO-080)"}};
+    {"tolerance_ref", "string", DM_FALSE,
+     "settled decision ID (S-*) for explicit non-P0 tolerance pass (DAO-127)"},
+    {"problem", "object", DM_FALSE,
+     "problem report ({phenomenon,reason,level:P0/P1/P2|answers,card})"},
+    {"problems", "array", DM_FALSE,
+     "array of structured problem reports with explicit level/answers (DAO-080/127)"}};
 
 static const dao_tool_param_st s_astPJudgments[] = {
     {"kind", "string", DM_FALSE, "judgment kind filter"},

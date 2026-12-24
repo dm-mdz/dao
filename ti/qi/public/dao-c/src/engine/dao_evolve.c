@@ -2920,6 +2920,31 @@ dao_err_code_et dao_eng_queue(dm_io dao_call_ctx_st *pstC, dm_in const dao_json_
     dao_sv_free(&stTopIds);
     dao_prob_list_free(&stProbs);
   }
+  /* DAO-127: 活跃显式容忍债计数 + 前 5 条摘要（不改动既有 8 栏） */
+  {
+    dao_json_st *pstTolDebts =
+        dao_rework_collect_tolerated_debts_json(pstC->pstState, NULL, NULL);
+    size_t uTolCnt = (NULL != pstTolDebts) ? pstTolDebts->u.stArr.uLen : 0u;
+    dao_sv_st stTolTop;
+    size_t uD = 0u;
+    dao_sv_init(&stTolTop);
+    for (uD = 0u; (uD < uTolCnt) && (stTolTop.uLen < 5u); uD++)
+    {
+      const dao_json_st *pstRow = pstTolDebts->u.stArr.ppstItems[uD];
+      const char *pcRef = dao_st_jstr(pstRow, "tolerance_ref");
+      const char *pcTask = dao_st_jstr(pstRow, "task");
+      dao_sb_st stItem;
+      dao_sb_init(&stItem);
+      (void)dao_sb_appendf(&stItem, "%s/%s", (NULL != pcRef) ? pcRef : "",
+                           (NULL != pcTask) ? pcTask : "");
+      (void)dao_sv_push(&stTolTop, stItem.pcData);
+      dao_sb_free(&stItem);
+    }
+    dao_jset_int(pstOut, "tolerated_debts_count", (int64)uTolCnt);
+    dao_jset_sv(pstOut, "tolerated_debts_top", &stTolTop);
+    dao_sv_free(&stTolTop);
+    dao_json_free(pstTolDebts);
+  }
   dao_jset_str(pstOut, "mode", "summary");
   (void)dao_json_obj_set(pstOut, "counts", pstCounts);
   (void)dao_json_obj_set(pstOut, "preview", pstPrev);

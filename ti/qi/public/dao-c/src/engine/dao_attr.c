@@ -939,18 +939,7 @@ void dao_attr_evaluate(dm_in const dao_attr_eval_req_st *pstReq,
       pstOut->pcStep = dao_strdup_tag(pstRep->pcStep, DAO_MEM_TAG_SERVICE);
     }
   }
-  if (DM_TRUE == pstReq->bSevereFlag)
-  {
-    pstOut->eLevel = DAO_PROB_SEVERE;
-  }
-  else if ((NULL != pstRep) && (DM_TRUE == pstRep->bHasAnswers))
-  {
-    pstOut->eLevel = dao_prob_level_of(&pstRep->stAns, pstReq->pstCfg);
-  }
-  else
-  {
-    pstOut->eLevel = DAO_PROB_MEDIUM;
-  }
+  pstOut->eLevel = dao_problem_effective_level(pstRep, pstReq->bSevereFlag, pstReq->pstCfg, NULL);
 
   /* 风格问题固定归到势卡 */
   if (DAO_REASON_STYLE == eGivenR)

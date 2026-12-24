@@ -2447,8 +2447,10 @@ static int dao__cmd_help(dm_in const char *pcSub)
        "evidence.G-no-stub='scan; exit=0' coverage=40/40 tier=L3 doubles=none"},
       {"review", "dao_review",
        "dao review task=<T> verdict=<通过|退回|好用|要补|不能用|肯定|问题> [rating=1..5] "
-       "[severe=true] [note=<评语>] [problem='{...}'] [problems='[...]']",
-       "dao --role 质检 --name 质检·q1 review task=T-01 verdict=通过 rating=5 note=画面稳定"},
+       "[severe=true] [tolerance_ref=S-*] [note=<评语>] [problem='{...}'] "
+       "[problems='[{\"phenomenon\":\"...\",\"reason\":\"...\",\"level\":\"P1\"}]']",
+       "dao --role 质检 --name 质检·q1 review task=T-01 verdict=退回 "
+       "problems='[{\"phenomenon\":\"空指针\",\"reason\":\"代码缺陷\",\"level\":\"P1\"}]'"},
       {"judge", "dao_judge", "dao judge judgment=<J> answer='{...}' [note=<说明>]",
        "dao --role 总监 judge judgment=J-01 answer='{\"allow\":true}' note=同意跳层"},
       {"draft", "dao_draft",

@@ -16,7 +16,7 @@ preconditions:
   - 圣经正本、双时间线、红线清单与前文锚点均可只读访问
 lifecycle: 在用
 version: 2
-derived_from: 继承自 dao-novel-01，复用 shu-ti-blind-review；吸收 oh-story 审查铁律/白话报告、Chinese-WebNovel-Skill 六维一致性与出版四阶审稿；v2（DAO-122，G1223-144853）uses 补齐参考卡并明示 2 卡 select-chain 与只读 dao view 用法
+derived_from: 继承自 dao-novel-01，复用 shu-ti-blind-review；吸收 oh-story 审查铁律/白话报告、Chinese-WebNovel-Skill 六维一致性与出版四阶审稿；v2（DAO-122）uses 补齐参考卡并明示 2 卡 select-chain 与只读 dao view 用法
 ---
 # fa-novel-blind-qc 六维独立冷盲审校与两轮闭环法
 

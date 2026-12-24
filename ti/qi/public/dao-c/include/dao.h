@@ -349,9 +349,12 @@ typedef struct dao_cfg_gate
   dao_sv_st stRequireArtifactsStages; /* 进阶段必带设计依据的阶段列表（体层默认空，DAO-059） */
   dao_sv_st stRequireReviewStages;   /* 交付前须经 review 通过的阶段列表（体层默认空，DAO-059） */
   dao_sv_st stRequireDesignReviewStages; /* 进阶段前须经设计过审的阶段列表（默认空，DAO-080） */
-  bool_t bRequireStructuredProblemOnFail; /* review pass=false 强检结构化问题（默认关闭，DAO-080） */
-  uint32 u32MaxReworkRounds;         /* 返工上限（默认 2） */
-  double dReworkOverlapThreshold;    /* 隐式返工路径重合阈值（默认 0.50，DAO-097） */
+  bool_t bRequireStructuredProblemOnFail; /* review pass=false 强检结构化问题（默认关闭，DAO-080/127） */
+  bool_t bBlockP2OnlyFail;                /* 禁止纯 P2 小问题退回卡停流水线（默认关闭，DAO-127） */
+  uint32 u32MaxReworkRounds;              /* P1 返工上限（C 默认 2，生产 3，DAO-097/127） */
+  uint32 u32P0MaxReworkRounds;            /* P0 返工直报用户上限（默认 2，DAO-127） */
+  uint32 u32DirectorMaxUnlocks;           /* 总监自主 R3 解锁最大次数（C 默认 0，生产 1，DAO-127） */
+  double dReworkOverlapThreshold;         /* 隐式返工路径重合阈值（默认 0.50，DAO-097） */
   dao_stage_cards_st *pstReqList;    /* 阶段必选卡映射表 */
   size_t uReqLen;                    /* 阶段必选卡条数 */
 } dao_cfg_gate_st;
@@ -1223,6 +1226,7 @@ typedef struct dao_problem_report
   char *pcCard;          /* 归因卡 ID */
   char *pcStep;          /* AI 做不到的步骤 */
   char *pcProblemType;   /* 问题类型 */
+  char *pcLevel;         /* 显式分级（小/中/严重，DAO-127） */
   double dConfidence;    /* 把握度 */
   bool_t bHasConfidence; /* 是否有把握度 */
   dao_answers_st stAns;  /* 等级四问 */
@@ -1398,6 +1402,9 @@ typedef struct dao_review
   uint8 u8Rating;                  /* 可选评分 1..5 */
   bool_t bHasRating;               /* 是否有评分 */
   bool_t bSevere;                  /* 是否严重 */
+  bool_t bTolerated;               /* 是否显式容忍下行放行（DAO-127） */
+  char *pcToleranceRef;            /* 容忍凭证 S-*（DAO-127） */
+  char *pcToleratedOrigReview;     /* 被容忍覆盖的原失败评价 R-*（DAO-127） */
   dao_problem_report_st stProblem;         /* 可选主问题 */
   bool_t bHasProblem;                      /* 是否含主问题 */
   dao_problem_report_st *pstExtraProblems; /* 额外结构化问题列表（problems[1..N]，DAO-080） */

@@ -209,6 +209,7 @@ static void dao__problem_free(dm_io dao_problem_report_st *pstP)
   dao_mem_free(pstP->pcCard);
   dao_mem_free(pstP->pcStep);
   dao_mem_free(pstP->pcProblemType);
+  dao_mem_free(pstP->pcLevel);
   dao_mem_free(pstP->stAns.pcVisible);
   dao_mem_free(pstP->stAns.pcScope);
   dao_mem_free(pstP->stAns.pcBottomLine);
@@ -1064,6 +1065,8 @@ void dao_state_free(dm_io dao_state_st *pstState)
       dao_mem_free(pstR->pstExtraProblems);
     }
     dao_mem_free(pstR->pcNote);
+    dao_mem_free(pstR->pcToleranceRef);
+    dao_mem_free(pstR->pcToleratedOrigReview);
   }
   dao_mem_free(pstState->pstReviews);
 

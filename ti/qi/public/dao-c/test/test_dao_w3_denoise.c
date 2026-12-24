@@ -1116,16 +1116,155 @@ static void test_tc05_design_review_and_problems(void)
            "TC-080-05(neg): error includes STRUCTURED_PROBLEM_REQUIRED");
   dao_json_free(pstOut);
 
-  /* 正向 3 (D80-R2)：传 problems[] 含 2 条结构化问题（分别归因 fa-demo-strict 与 shu-demo-card） */
+  /* 反向 3b (DAO-127)：有 phenomenon+reason 但缺 level/answers -> 硬拦 STRUCTURED_PROBLEM_REQUIRED */
+  dao_sb_clear(&stArgs);
+  (void)dao_sb_appendf(
+      &stArgs,
+      "{\"task\":\"%s\",\"verdict\":\"\xe9\x80\x80\xe5\x9b\x9e\",\"rating\":2,"
+      "\"note\":\"missing level\",\"problems\":["
+      "{\"phenomenon\":\"p1-fa\",\"reason\":\"\xe5\x8d\xa1\xe5\x86\x99\xe9\x94\x99\xe4\xba\x86\","
+      "\"card\":\"fa-demo-strict\",\"problem_type\":\"strict-prob\"}]}",
+      stTask1.pcData);
+  W3_CHECK(DAO_ERR_GATE == w3__call(stRepo.pcData, "demo-flow", DAO_ROLE_QC, "qa-tc05",
+                                    "dao_review", stArgs.pcData, &pstOut, &stErr),
+           "TC-080-05(neg-no-level): phenomenon+reason without level/answers rejected");
+  W3_CHECK(NULL != strstr(stErr.acMessage, "STRUCTURED_PROBLEM_REQUIRED"),
+           "TC-080-05(neg-no-level): error includes STRUCTURED_PROBLEM_REQUIRED");
+  dao_json_free(pstOut);
+
+  /* 反向 3c (DAO-127)：problems[] 部分缺 level -> 100% 全条目强检硬拦 */
+  dao_sb_clear(&stArgs);
+  (void)dao_sb_appendf(
+      &stArgs,
+      "{\"task\":\"%s\",\"verdict\":\"\xe9\x80\x80\xe5\x9b\x9e\",\"rating\":2,"
+      "\"note\":\"partial level\",\"problems\":["
+      "{\"phenomenon\":\"p1-fa\",\"reason\":\"\xe5\x8d\xa1\xe5\x86\x99\xe9\x94\x99\xe4\xba\x86\","
+      "\"level\":\"P1\",\"card\":\"fa-demo-strict\"},"
+      "{\"phenomenon\":\"p2-shu\",\"reason\":\"\xe5\x8d\xa1\xe5\x86\x99\xe9\x94\x99\xe4\xba\x86\","
+      "\"card\":\"shu-demo-card\"}]}",
+      stTask1.pcData);
+  W3_CHECK(DAO_ERR_GATE == w3__call(stRepo.pcData, "demo-flow", DAO_ROLE_QC, "qa-tc05",
+                                    "dao_review", stArgs.pcData, &pstOut, &stErr),
+           "TC-080-05(neg-partial-array): second item missing level rejected");
+  W3_CHECK(NULL != strstr(stErr.acMessage, "STRUCTURED_PROBLEM_REQUIRED"),
+           "TC-080-05(neg-partial-array): error includes STRUCTURED_PROBLEM_REQUIRED");
+  dao_json_free(pstOut);
+
+  /* 反向 3d (DAO-127)：非法 level 拼写（P3 / high）-> 硬拦 DAO_ERR_ARGS */
+  dao_sb_clear(&stArgs);
+  (void)dao_sb_appendf(
+      &stArgs,
+      "{\"task\":\"%s\",\"verdict\":\"\xe9\x80\x80\xe5\x9b\x9e\",\"rating\":2,"
+      "\"note\":\"bad level P3\",\"problems\":["
+      "{\"phenomenon\":\"p1-fa\",\"reason\":\"\xe5\x8d\xa1\xe5\x86\x99\xe9\x94\x99\xe4\xba\x86\","
+      "\"level\":\"P3\",\"card\":\"fa-demo-strict\"}]}",
+      stTask1.pcData);
+  W3_CHECK(DAO_ERR_ARGS == w3__call(stRepo.pcData, "demo-flow", DAO_ROLE_QC, "qa-tc05",
+                                    "dao_review", stArgs.pcData, &pstOut, &stErr),
+           "TC-080-05(neg-invalid-level): level=P3 rejected with DAO_ERR_ARGS");
+  dao_json_free(pstOut);
+
+  dao_sb_clear(&stArgs);
+  (void)dao_sb_appendf(
+      &stArgs,
+      "{\"task\":\"%s\",\"verdict\":\"\xe9\x80\x80\xe5\x9b\x9e\",\"rating\":2,"
+      "\"note\":\"bad level high\",\"problems\":["
+      "{\"phenomenon\":\"p1-fa\",\"reason\":\"\xe5\x8d\xa1\xe5\x86\x99\xe9\x94\x99\xe4\xba\x86\","
+      "\"level\":\"high\",\"card\":\"fa-demo-strict\"}]}",
+      stTask1.pcData);
+  W3_CHECK(DAO_ERR_ARGS == w3__call(stRepo.pcData, "demo-flow", DAO_ROLE_QC, "qa-tc05",
+                                    "dao_review", stArgs.pcData, &pstOut, &stErr),
+           "TC-080-05(neg-invalid-level): ambiguous level=high rejected with DAO_ERR_ARGS");
+  dao_json_free(pstOut);
+
+  /* 反向 3e (DAO-127)：block_p2_only_fail=true 时纯 P2 退回硬拦 P2_SHOULD_PASS_AND_LOG，通过+P2 放行 */
+  {
+    dao_sb_st stP2Repo;
+    dao_sb_st stP2OutFile;
+    dao_sb_st stP2Task;
+    dao_sb_init(&stP2Repo);
+    dao_sb_init(&stP2OutFile);
+    dao_sb_init(&stP2Task);
+    w3__make_tmp_dir("tc05_p2", &stP2Repo);
+    w3__setup_v5_repo(stP2Repo.pcData,
+                      "require_structured_problem_on_fail = true\n"
+                      "block_p2_only_fail = true\n");
+    w3__write_file(stP2Repo.pcData, "out.txt", "ok\n");
+    (void)dao_plat_path_join(&stP2OutFile, stP2Repo.pcData, "out.txt");
+    W3_CHECK(DAO_ERR_OK == w3__call(stP2Repo.pcData, "demo-flow", DAO_ROLE_POST, "dev-p2",
+                                    "dao_start_task",
+                                    "{\"episode\":\"EP2\",\"subtask\":\"S1\",\"goal\":\"g1\","
+                                    "\"kind\":\"\xe5\x9b\xba\xe5\xae\x9a\",\"stage\":\"S2\"}",
+                                    &pstOut, &stErr),
+             "TC-080-05(neg-p2-only): start task ok");
+    (void)dao_sb_append(&stP2Task, dao_st_jstr(pstOut, "task"));
+    dao_json_free(pstOut);
+    dao_sb_clear(&stArgs);
+    (void)dao_sb_appendf(&stArgs,
+                         "{\"task\":\"%s\",\"cards\":[\"dao-demo-open\",\"fa-demo-strict\","
+                         "\"shu-demo-card\"],\"reason\":\"test\"}",
+                         stP2Task.pcData);
+    (void)w3__call(stP2Repo.pcData, "demo-flow", DAO_ROLE_POST, "dev-p2", "dao_select_chain",
+                   stArgs.pcData, &pstOut, &stErr);
+    dao_json_free(pstOut);
+    dao_sb_clear(&stArgs);
+    (void)dao_sb_appendf(
+        &stArgs,
+        "{\"task\":\"%s\",\"achieved\":\"\xe8\xbe\xbe\xe5\x88\xb0\",\"result\":\"ok\","
+        "\"effect\":5,\"outputs\":[\"%s\"],"
+        "\"checklist\":{\"dao-demo-open\":\"1-3\",\"fa-demo-strict\":\"1-3\","
+        "\"shu-demo-card\":\"1-2\"},"
+        "\"gate_evidence\":{\"G-strict-demo\":\"ok exit=0\"},\"coverage\":\"1/1\","
+        "\"tier\":\"L3\",\"doubles\":\"none\"}",
+        stP2Task.pcData, stP2OutFile.pcData);
+    W3_CHECK(DAO_ERR_OK == w3__call(stP2Repo.pcData, "demo-flow", DAO_ROLE_POST, "dev-p2",
+                                    "dao_finish", stArgs.pcData, &pstOut, &stErr),
+             "TC-080-05(neg-p2-only): finish task ok");
+    dao_json_free(pstOut);
+
+    dao_sb_clear(&stArgs);
+    (void)dao_sb_appendf(
+        &stArgs,
+        "{\"task\":\"%s\",\"verdict\":\"\xe9\x80\x80\xe5\x9b\x9e\",\"rating\":4,"
+        "\"note\":\"only p2\",\"problems\":["
+        "{\"phenomenon\":\"minor nit\",\"reason\":\"\xe6\xb2\xa1\xe7\x85\xa7\xe5\x8d\xa1\xe5\x81\x9a\","
+        "\"level\":\"P2\",\"card\":\"shu-demo-card\"}]}",
+        stP2Task.pcData);
+    W3_CHECK(DAO_ERR_GATE == w3__call(stP2Repo.pcData, "demo-flow", DAO_ROLE_QC, "qa-p2",
+                                      "dao_review", stArgs.pcData, &pstOut, &stErr),
+             "TC-080-05(neg-p2-only): pure P2 fail blocked when block_p2_only_fail=true");
+    W3_CHECK(NULL != strstr(stErr.acMessage, "P2_SHOULD_PASS_AND_LOG"),
+             "TC-080-05(neg-p2-only): error includes P2_SHOULD_PASS_AND_LOG");
+    dao_json_free(pstOut);
+
+    dao_sb_clear(&stArgs);
+    (void)dao_sb_appendf(
+        &stArgs,
+        "{\"task\":\"%s\",\"verdict\":\"\xe9\x80\x9a\xe8\xbf\x87\",\"rating\":4,"
+        "\"note\":\"pass with p2\",\"problems\":["
+        "{\"phenomenon\":\"minor nit\",\"reason\":\"\xe6\xb2\xa1\xe7\x85\xa7\xe5\x8d\xa1\xe5\x81\x9a\","
+        "\"level\":\"P2\",\"card\":\"shu-demo-card\"}]}",
+        stP2Task.pcData);
+    W3_CHECK(DAO_ERR_OK == w3__call(stP2Repo.pcData, "demo-flow", DAO_ROLE_QC, "qa-p2",
+                                    "dao_review", stArgs.pcData, &pstOut, &stErr),
+             "TC-080-05(neg-p2-only): pass=true with P2 problem succeeds and logs");
+    dao_json_free(pstOut);
+    (void)dm_fs_rm_rf(stP2Repo.pcData);
+    dao_sb_free(&stP2Task);
+    dao_sb_free(&stP2OutFile);
+    dao_sb_free(&stP2Repo);
+  }
+
+  /* 正向 3 (D80-R2)：传 problems[] 含 2 条结构化问题（分别归因 fa-demo-strict 与 shu-demo-card，均带 level=P1） */
   dao_sb_clear(&stArgs);
   (void)dao_sb_appendf(
       &stArgs,
       "{\"task\":\"%s\",\"verdict\":\"\xe9\x80\x80\xe5\x9b\x9e\",\"rating\":2,"
       "\"note\":\"two issues\",\"problems\":["
       "{\"phenomenon\":\"p1-fa\",\"reason\":\"\xe5\x8d\xa1\xe5\x86\x99\xe9\x94\x99\xe4\xba\x86\","
-      "\"card\":\"fa-demo-strict\",\"problem_type\":\"strict-prob\"},"
+      "\"level\":\"P1\",\"card\":\"fa-demo-strict\",\"problem_type\":\"strict-prob\"},"
       "{\"phenomenon\":\"p2-shu\",\"reason\":\"\xe5\x8d\xa1\xe5\x86\x99\xe9\x94\x99\xe4\xba\x86\","
-      "\"card\":\"shu-demo-card\",\"problem_type\":\"shu-prob\"}"
+      "\"level\":\"P1\",\"card\":\"shu-demo-card\",\"problem_type\":\"shu-prob\"}"
       "]}",
       stTask1.pcData);
   W3_CHECK(DAO_ERR_OK == w3__call(stRepo.pcData, "demo-flow", DAO_ROLE_QC, "qa-tc05", "dao_review",

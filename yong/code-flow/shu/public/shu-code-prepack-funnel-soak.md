@@ -15,7 +15,7 @@ preconditions:
   - 具体设备台数、时间预算与短列车单数上限放业务仓私有包（禁入通用卡）
 lifecycle: 在用
 version: 1
-derived_from: 继承 fa-code-batch-train（协同 fa-code-verify）；承接 DAO-125（G1223-214731 老板核心意图转述：测试须分情况规划、首轮高效发现不必动辄全量重压，统筹提升测试效率与质量）
+derived_from: 继承 fa-code-batch-train（协同 fa-code-verify）；承接 DAO-125（核心意图：测试须分情况规划、首轮高效发现不必动辄全量重压，统筹提升测试效率与质量）
 ---
 # shu-code-prepack-funnel-soak 打包前发现漏斗、净生产布局预检与定时器感知压测术
 
@@ -82,4 +82,4 @@ derived_from: 继承 fa-code-batch-train（协同 fa-code-verify）；承接 DAO
 
 ## 来源与继承
 
-- 挂 `fa-code-batch-train`，协同 `fa-code-verify`、`shu-code-rc-pipeline-verify` 及 `uses` 各卡；v1（DAO-125，承接 `G1223-214731`）。
+- 挂 `fa-code-batch-train`，协同 `fa-code-verify`、`shu-code-rc-pipeline-verify` 及 `uses` 各卡；v1（DAO-125）。

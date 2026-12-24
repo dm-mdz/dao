@@ -107,7 +107,7 @@ dao --root "$PWD" doctor
      ```
    - 128K 窗口模型达到约 70%（~90K token）时即自动亮 `PRE_COMPACT_SYNC_ADVISED` 提醒落盘白板与 `STATE.md`，与长窗口模型共用同一套红/黄/绿换班机制。
    - **双层 Harness 适配底座**：通过 `ti/config.toml` `[harness.<id>]` 注册外层编排器（`orchestrator`，如 `botflow`）与内层执行器（`runtime`，如 `antigravity_cli`/`codex`/`opencode`）；`dao start-task`、`status`、`doctor`、`usage-probe` 自动探测并输出 `active_harness`（激活适配卡列表与事件唤醒/延迟热切/角色切片能力开关），无外层编排时零报错回落 `ti/shi/public/harness/shi-ti-harness-default.md`。
-   - **W3 降噪对账、锁稿门禁与跨机账本回流**：支持 `[gate].require_design_review_stages`（`lane="light"`/`design_review_ref`）与 `dao review` 结构化 `problems[]` 复发聚类/扣分；`finish` 对账确定性过滤 `.dao/`、账本与纯 CRLF 噪声并保持全部防造假硬拦；`dao --flow ti sync` 与 `dao doctor` `cross_host_records` 只读提醒支撑多机账本无损回流（详 `ti/qi/public/dao-c/README.md`）。
+   - **W3 降噪对账、锁稿门禁、R3 分级裁决与跨机账本回流**：支持 `[gate].require_design_review_stages`（`lane="light"`/`design_review_ref`）与 `dao review` 结构化 `problems[]` 复发聚类/扣分；生产 `[gate]` 启 R3 总监分级裁决（`max_rework_rounds=3`/`p0_max_rework_rounds=2`/`director_max_unlocks=1`）、`require_structured_problem_on_fail=true` 与 `block_p2_only_fail=true`（纯 P2 退回拦 `P2_SHOULD_PASS_AND_LOG`；R3 吐 `DIRECTOR_TRIAGE_REQUIRED`，R4/P0 吐 `BOSS_ESCALATION_REQUIRED`），支持 `tolerance_ref=S-*` 显式容忍下行并在 `trace`/`status`/`queue`/`report` 透出活跃 `tolerated_debts`；`finish` 对账确定性过滤 `.dao/`、账本与纯 CRLF 噪声并保持全部防造假硬拦；`dao --flow ti sync` 与 `dao doctor` `cross_host_records` 只读提醒支撑多机账本无损回流（详 `ti/qi/public/dao-c/README.md`）。
 
 ### 可选：可信局域网中心提案服（`dao serve --bind` + `DAO_HUB_URL` / `hub.json`）
 
@@ -197,7 +197,7 @@ dao --root "$PWD" doctor
 
 | 工具 | 源码位置 | 职责简述 |
 | --- | --- | --- |
-| **`dao`（体层核心引擎）** | `ti/qi/public/dao-c/` | 卡库与 Mermaid 卡号体检（校准 6 层体积阈值：`dao 9/11 KB`、`fa 11/13 KB`、`shu 12/14 KB`、`qi 14/16 KB`、`shi_flow 15/18 KB` 纯正文不含 Frontmatter 与 Mermaid `<= 10 KB`、`shi_pack 10/12 KB`、4 层级联 `<= 48 KB` 硬顶、`size_exempt = 0` 常态基线）、`40+` 全量治理工具、CLI / 稳态多流 MCP / 本地离线网页（`dao serve`）与可选可信局域网中心提案服（`--bind` + `DAO_HUB_URL`）、设计依据入场门禁（`require_artifacts_stages`）、红区新开批次硬拦（`block_red_start`）、交付回执与就绪校验（`delivery_receipt` / `deliverable`）、一步选卡链（`select-chain`）、多卡打包同步（`batch-draft` → `approve` → `write`）、框架加锁与托管 `AGENTS.md` 注入（`lock` / `inject-agents`）、自动水位双指标预警与折后胶囊、真实轨迹与言行自动对账、「模型 × 岗位」打分表、三档开源白名单导出（`oss-check` / `oss-export`）、一键环境体检（`doctor`）与开新流脚手架（`init-flow`） |
+| **`dao`（体层核心引擎）** | `ti/qi/public/dao-c/` | 卡库与 Mermaid 卡号体检（校准 6 层体积阈值：`dao 9/11 KB`、`fa 11/13 KB`、`shu 12/14 KB`、`qi 14/16 KB`、`shi_flow 15/18 KB` 纯正文不含 Frontmatter 与 Mermaid `<= 10 KB`、`shi_pack 10/12 KB`、4 层级联 `<= 48 KB` 硬顶、`size_exempt = 0` 常态基线）、`40+` 全量治理工具、CLI / 稳态多流 MCP / 本地离线网页（`dao serve`）与可选可信局域网中心提案服（`--bind` + `DAO_HUB_URL`）、设计依据入场门禁（`require_artifacts_stages`）、红区新开批次硬拦（`block_red_start`）、R3 总监分级裁决与 `tolerance_ref` 显式容忍债汇总（`tolerated_debts`）、交付回执与就绪校验（`delivery_receipt` / `deliverable`）、一步选卡链（`select-chain`）、多卡打包同步（`batch-draft` → `approve` → `write`）、框架加锁与托管 `AGENTS.md` 注入（`lock` / `inject-agents`）、自动水位双指标预警与折后胶囊、真实轨迹与言行自动对账、「模型 × 岗位」打分表、三档开源白名单导出（`oss-check` / `oss-export`）、一键环境体检（`doctor`）与开新流脚手架（`init-flow`） |
 | **`dao-code`（软件研发器）** | `yong/code-flow/qi/public/dao-code/` | 可选研发增强服务：文档审阅归档、用例与问题单全生命周期管理、外部门禁调度（纯净本机模式下无需启动即可完整跑通 `code-flow`） |
 | **`dao-video`（视听制作器）** | `yong/video-flow/qi/public/dao-video/` | 视听确定性检查工具：画面规则、素材黑名单、字幕字级核对、交接核验、费用对账与成片总门禁 |
 

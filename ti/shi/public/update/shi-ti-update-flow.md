@@ -13,8 +13,8 @@ preconditions:
   - 默认必装基准研发流 yong/code-flow 已就绪，通用工程规矩直接复用
   - 全部体层维护操作显式带 --flow ti 独立体账本
 lifecycle: 在用
-version: 17
-derived_from: dao 0.2.1 体层自升级流程正本；v17（DAO-120）补 P0 槽位反膨胀护栏与 U1/U4 交 QA 1 号槽两段式冷盲指针
+version: 19
+derived_from: dao 0.2.1 框架自升级总流程（v24–v25 DAO-122/128；v26 DAO-130 零黑话净中性置换）
 ---
 # shi-ti-update-flow 体层自我升级总流程（U0–U5）
 
@@ -36,9 +36,9 @@ sequenceDiagram
     U->>L: 发起框架升级（独立工作树 + --flow ti）
     L->>Des: U1 复用 code-flow 想阶段出设计（fa-ti-revise）
     Des-->>L: 交详设定稿与验收矩阵
-    alt 实质框架升级 U1 定稿前（防 0 审计，合一不重审）
+    alt 实质框架升级 U1 定稿前（禁跳审，合一不重审）
         L->>Q: 大型/封版白板走完整只读审；中小实质升级走前置三合一轻量审
-        Q-->>L: 出具 U1 结论（≤2 轮，禁翻盘已拍板方向与审美）
+        Q-->>L: 出具 U1 结论（P0槽位①填表，按等级分轨裁决，禁翻盘方向与审美）
     end
     L->>U: 呈 A/B/C 拍板并请 dao unlock
     L->>Dev: U2 复用 code-flow 改码/卡（守增一删一）并起草 draft/batch-draft
@@ -46,7 +46,7 @@ sequenceDiagram
     L->>T: U3 跑 0 泄漏单测+同步守卫、全流 check、导出树复检、双盘装机
     T-->>L: 实测 100% 全绿
     L->>Q: U4 全绿后唯一 1 次 0 压缩技术冷盲审（shu-ti-blind-review）
-    Q->>DAO: 落 dao review（≤2 轮）输出 review_ref
+    Q->>DAO: 按 P0 槽位① 填表落 dao review（按等级分轨）输出 review_ref
     opt 源自业务提案
         L->>Biz: U4b 发变更回执做 ≤1 轮 3 问业务回审（跨机/受阻出10行回执交用户禁静默跳过）
         Biz-->>L: 核痛点/防一刀切/顺手（分歧直呈用户 A/B/C）
@@ -70,7 +70,7 @@ flowchart TD
     U2 --> U3["U3 体·测试：单测0泄漏+同步守卫+全流check+导出树复检+双盘装机"]
     U3 --> U3G{"全绿？"}
     U3G -->|"有缺陷"| U2
-    U3G -->|"全绿"| U4["U4 体·质检：0 压缩技术冷盲审（≤2 轮）落 dao review"]
+    U3G -->|"全绿"| U4["U4 体·质检：0 压缩冷盲审（P0槽位①/按等级分轨）落 dao review"]
     U4 --> U4G{"PASS？"}
     U4G -->|"打回修"| U2
     U4G -->|"PASS"| U4B{"源自业务提案？"}
@@ -90,10 +90,10 @@ flowchart TD
    - **③ 导出树复检**：涉公开目录结构/多卡或发版前跑 `dao oss-check` 0 发现并 `dao oss-export` 至仓外临时目录复跑 `check`；纯单卡小改仅需 `oss-check` 0 发现；
    - **④ 原子装机与重读**：仅改 C 引擎/脚本时经 `scripts/install.{sh,ps1}` 装 `~/.local/bin/`，纯改卡免重编装机；更新后提醒老会话接班或 `read_file` 重读新版 `SKILL.md`/`AGENTS.md`；
    - **⑤ 批写分离与 `resolve-gap` 销账**：显式 `--flow ti`，严守 `batch-draft → approve(含 review_ref 与 quote) → 体·开发 write`，U5 必跑 **`dao resolve-gap`** 销账（带 `source_chat` 已落地硬验 `--u4b <PASS|SKIP_CLOSED|SKIP_USER>` 与 `--u4b-note <≥2字>`）。
-3. **反浅表独立 `体·设计`、U0/U1 审位对齐、纯单卡轻量通道与防 0 审计**：
-   - 动引擎/配置/顶层道法/跨层多卡（`> 2` 文件）必派独立只读 `体·设计` 落盘详设（`ti/config.toml` `require_artifacts_stages=["U2","做"]` 硬拦，详 `shi-ti-update-design`），禁主控代写浅表大纲；**U0 白板拆前提/补盲区归独立只读 `体·设计`（`fa-ti-adversarial-doubt`），U1 三件套（封版白板+详设+验收矩阵）齐备后再一次性交 `体·质检` 做唯一 U1 合一冷盲审（草稿禁审）；《明确放行令》（`shu-ti-handoff`）绝不可越权豁免草稿期禁审与加锁禁写框架红线**。
-   - **纯 `≤ 2` 卡文档改语义（0 引擎/0 配置）走轻量通道**：写 1 页核心改动与边界、禁检出重 worktree 或 5 轮冷启、定向校验后过 1 次 0 压缩只读质检即落盘重锁（仍守防 0 审计）。纯注释/格式/单行错别字附 3 行改点走 `--scale small --brief-design` 免审。**禁迎合质疑砍真验与终审底线。**
-4. **隔离施工、开工双联表与 S2 防僵死**：动引擎/配置/多卡用独立工作树，纯 `≤ 2` 卡轻量通道禁检出重 worktree；开工与跨大阶段按 `shi-ti-lead` 晒 `U0–U5` 表 A（U2 多批配表 B）；可机检项按 `fa-ti-revise` 下沉门禁/单测/`ti/coupled.toml`；S2 防僵死按 **`shi-ti-harness-default`** 执行（硬超时、事件优先唤醒、遇阻显式反醒与单项目兜底巡检，禁 `< 3m` 轮询）；实测明标证据类型。
+3. **反浅表独立 `体·设计`、U0/U1 审位对齐、轻量通道与禁跳审**：
+   - 动引擎/配置/顶层道法/跨层多卡（`> 2` 文件）必派独立只读 `体·设计` 落盘详设（`ti/config.toml` `require_artifacts_stages=["U2","做"]` 硬拦，详 `shi-ti-update-design`），禁主控代写浅表大纲；**U0 白板写清前提边界归独立只读 `体·设计`（`fa-ti-adversarial-doubt`），U1 三件套（封版白板+详设+验收矩阵）齐备后再一次性交 `体·质检` 做唯一 U1 合一冷盲审（草稿禁审）；《明确放行令》（`shu-ti-handoff`）绝不可越权豁免草稿期禁审与加锁禁写框架红线**。
+   - **纯 `≤ 2` 卡文档改语义（0 引擎/0 配置）走轻量通道**：写 1 页核心改动与边界、禁检出重 worktree 或 5 轮冷启、定向校验后过 1 次 0 压缩只读质检即落盘重锁（仍守禁跳审）。纯注释/格式/单行错别字附 3 行改点走 `--scale small --brief-design` 免审。**禁迎合质疑砍真验与终审底线。**
+4. **隔离施工、开工双联表与 S2 防僵死**：动引擎/配置/多卡用独立工作树，纯 `≤ 2` 卡轻量通道禁检出重 worktree；开工与跨大阶段按 `shi-ti-lead` 晒 `U0–U5` 表 A（U2 多车次配表 B）；可机检项按 `fa-ti-revise` 下沉门禁/单测/`ti/coupled.toml`；S2 防僵死按 **`shi-ti-harness-default`** 执行（硬超时、事件优先唤醒、遇阻显式反醒与单项目兜底巡检，禁 `< 3m` 轮询）；实测明标证据类型。
 5. **MPSC 单写者与技术加业务两道审核**：
    - **提案收口与源头保真（U0，`DAO-114`）**：业务对话只读禁自改，加锁期 `dao report-gap` 交四要素提案（`evidence`/`goal`/`layer`/`boundary` + `source_chat`；仅私有包走 `dao draft`）并必传 **`user_quotes`**（逐字原话 `<= 1500` 字、口令/Token 必脱敏 `[REDACTED]`；纯单测/巡检自发现填 `N/A（纯技术实测自发现，无人类对话）`）；专职「道维护」用 `dao queue --all-flows` 收敛攒批解锁施工，遇 `missing_user_quotes=true` 或无原话提案，**必先只读查源对话核对用户原话再起白板**。
      - **正例**：`user_quotes` 分栏附用户原话 + `source_chat=conv_id:seq` + 凭证替换 `[REDACTED]`；
@@ -102,11 +102,11 @@ flowchart TD
 
 ## 执行清单
 
-1. **U0 收敛**：业务 `report-gap`（附 `user_quotes`）；维护 `queue --all-flows` 收敛并核 `user_quotes`（缺原话先只读查源），拉独立工作树，核 `lock-status`，锁 `--flow ti`，晒 `U0–U5` 表 A（多批配表 B）；U0 白板拆前提/补盲区交独立只读 `体·设计`（禁拉 `体·质检` 沾手草稿）
+1. **U0 收敛**：业务 `report-gap`（附 `user_quotes`）；维护 `queue --all-flows` 收敛并核 `user_quotes`（缺原话先只读查源），拉独立工作树，核 `lock-status`，锁 `--flow ti`，晒 `U0–U5` 表 A（多车次配表 B）；U0 白板写清前提边界交独立只读 `体·设计`（禁拉 `体·质检` 沾手草稿）
 2. **U1 设计**：中大提案先溯源 `source_chat`（目的重构声明取代点）；实质升级派独立只读 `体·设计` 过 `fa-ti-adversarial-doubt` 并落盘详设与验收矩阵（仅零行为小改折叠走 `--scale small --brief-design`）；U1 三件套齐备后一次性交 `体·质检` 过 U1 合一审或前置三合一轻量审（禁 0 审计）；报用户拍板并 `dao unlock`
 3. **U2 开发**：按 `shi-code-exec-flow` 互斥施工，守「增一删一」与 `qi-ti-dao-engine` 体积门禁、6 类硬核 0 蒸发与 U2 四选一处置码，跑 `couple-check --diff-fidelity`，起草 `draft`/`batch-draft`
-4. **U3 实测**：按改动域定向实跑（动引擎/配置全跑 4 铁项 CTest+同步守卫+全流 `check`+`oss-export`+装机；纯改卡秒跑受影响流 `check`+`couple-check`+`oss-check` 禁盲跑无关 CTest）并标证据类型
-5. **U4 技术终审**：U3 全绿后全新 0 压缩体·质检按 `shi-code-team-qa` 与 `shu-ti-blind-review` 唯一两段式冷盲审+反浅表倒查（`≤ 2` 轮，U1/U4 交 QA 必附薄主控核验的 1 号槽 `boss_context_and_intent`）落 `dao review`
+4. **U3 实测**：按改动域定向实跑（动引擎/配置全跑 4 铁项 CTest+同步守卫+全流 `check`+`oss-export`+装机；纯改卡秒跑受影响流 `check`+`couple-check`+`oss-check` 禁无关全跑 CTest）并标证据类型
+5. **U4 技术终审**：U3 全绿后全新 0 压缩体·质检按 `shi-code-team-qa` 与 `shu-ti-blind-review`（P0槽位①/R3分轨，旧 `≤ 2` 轮由体层正本覆盖）冷盲审+反浅表倒查（U1/U4 附 1 号槽 `boss_context_and_intent`）落 `dao review`
 6. **U4b 业务回审**：仅业务提单触发，U4 `PASS` 后 `≤ 1` 轮 3 问回审（受阻出 10 行回执交用户禁静默跳过，分歧交 `A/B/C`）
 7. **U5 收口**：两道过 → 附 `review_ref` 落 `approve` → 体·开发 `write` → `dao resolve-gap`（带 `source_chat` 必附 `--u4b`/`--u4b-note`）销账 → 装机必重锁 `dao lock` → 通知重读
 

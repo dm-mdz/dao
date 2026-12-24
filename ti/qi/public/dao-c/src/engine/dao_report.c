@@ -379,6 +379,14 @@ static dao_json_st *dao__report_ledger(dm_io dao_call_ctx_st *pstC, dm_in const 
     dao_jset_int(pstOut, "open_problems_count", (int64)uOpenProbs);
     dao_prob_list_free(&stProbs);
   }
+  {
+    dao_json_st *pstTolDebts =
+        dao_rework_collect_tolerated_debts_json(pstC->pstState, pcEp, NULL);
+    size_t uTolCnt = (NULL != pstTolDebts) ? pstTolDebts->u.stArr.uLen : 0u;
+    dao_jset_int(pstData, "tolerated_debts_count", (int64)uTolCnt);
+    dao_jset_int(pstOut, "tolerated_debts_count", (int64)uTolCnt);
+    (void)dao_json_obj_set(pstOut, "tolerated_debts", pstTolDebts);
+  }
   (void)dao_json_obj_set(pstOut, "data", pstData);
   (void)dao_json_obj_set(pstOut, "overweight", pstOver);
   dao_jset_str(pstOut, "markdown", stConc.pcData);
