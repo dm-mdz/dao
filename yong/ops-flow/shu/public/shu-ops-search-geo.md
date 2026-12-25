@@ -14,8 +14,8 @@ preconditions:
   - 已完成目标站点/小程序/商店页的只读技术基线体检（索引状态、渲染一致性或收录开关）
   - 明确遵循 fa-ops-channel-compliance 各平台反垃圾与防导流底线
 lifecycle: 在用
-version: 2
-derived_from: 继承自 fa-ops-channel-compliance 并复用 dao-ops-01；融合 Google Search Central 官方基准、Information-Gain Gate、pSEO 6 打法、2026 GEO 索引映射、出海目录 3 铁律、微信搜一搜与 ASO 实战
+version: 3
+derived_from: shu-ops-search-geo v2；v3（DAO-133）区分后台登录物理边界与用户本轮明令的线上配置单次修改
 ---
 # shu-ops-search-geo 全域搜索与自然流量增长术
 
@@ -38,7 +38,7 @@ derived_from: 继承自 fa-ops-channel-compliance 并复用 dao-ops-01；融合 
 
 ## AI 做不到的
 
-登录用户私有 Search Console、Bing Webmaster、微信小程序或应用商店后台修改线上配置、签署第三方外链合作，以及在关键词方向冲突时拍板商业优先级，必须由用户本人操作或拍板。
+完成私有后台登录/明文口令/人机验证码/系统安全弹窗、签署第三方外链合作及拍板关键词商业优先级，须由用户本人决定或完成；未获用户当轮直连明令一律严禁擅改线上站点/小程序/商店配置，已登录态下获用户当轮直连明令且目标明确时直接受控单次执行并读回留证。
 
 ## 做法
 

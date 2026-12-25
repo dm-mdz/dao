@@ -1877,7 +1877,7 @@ dao_json_st *dao_rework_collect_tolerated_debts_json(dm_in const dao_state_st *p
   dao_json_st *pstArr = dao_json_new_arr();
   size_t uIdx = 0u;
 
-  if (NULL == pstState)
+  if ((NULL == pstArr) || (NULL == pstState))
   {
     return pstArr;
   }
@@ -1945,26 +1945,36 @@ dao_json_st *dao_rework_collect_tolerated_debts_json(dm_in const dao_state_st *p
     }
     dao_plat_format_local_time(pstR->i64At, acRt, sizeof(acRt));
     pstItem = dao_json_new_obj();
-    dao_jset_str(pstItem, "task", (NULL != pstR->pcTask) ? pstR->pcTask : "");
-    dao_jset_str(pstItem, "episode", (NULL != pcEp) ? pcEp : "");
-    dao_jset_str(pstItem, "stage",
-                 ((NULL != pstT) && (NULL != pstT->pcStage)) ? pstT->pcStage : "");
-    dao_jset_str(pstItem, "review", (NULL != pstR->pcId) ? pstR->pcId : "");
-    dao_jset_str(pstItem, "orig_review",
-                 (NULL != pstR->pcToleratedOrigReview) ? pstR->pcToleratedOrigReview : "");
-    dao_jset_str(pstItem, "tolerance_ref",
-                 (NULL != pstR->pcToleranceRef) ? pstR->pcToleranceRef : "");
-    dao_jset_str(pstItem, "defect",
-                 ((NULL != pstS->pcContent) && ('\0' != pstS->pcContent[0]))
-                     ? pstS->pcContent
-                     : ((NULL != pstR->pcNote) ? pstR->pcNote : ""));
-    dao_jset_str(pstItem, "by",
-                 ((DM_TRUE == pstR->bHasActor) && (NULL != pstR->stActor.pcName) &&
-                  ('\0' != pstR->stActor.pcName[0]))
-                     ? pstR->stActor.pcName
-                     : ((NULL != pstR->pcSrc) ? pstR->pcSrc : ""));
-    dao_jset_str(pstItem, "time", acRt);
-    (void)dao_json_arr_push(pstArr, pstItem);
+    if ((NULL == pstItem) ||
+        (DAO_ERR_OK != dao_brief_set_str(pstItem, "task", (NULL != pstR->pcTask) ? pstR->pcTask : "")) ||
+        (DAO_ERR_OK != dao_brief_set_str(pstItem, "episode", (NULL != pcEp) ? pcEp : "")) ||
+        (DAO_ERR_OK != dao_brief_set_str(pstItem, "stage",
+                                         ((NULL != pstT) && (NULL != pstT->pcStage)) ? pstT->pcStage : "")) ||
+        (DAO_ERR_OK != dao_brief_set_str(pstItem, "review", (NULL != pstR->pcId) ? pstR->pcId : "")) ||
+        (DAO_ERR_OK != dao_brief_set_str(pstItem, "orig_review",
+                                         (NULL != pstR->pcToleratedOrigReview) ? pstR->pcToleratedOrigReview : "")) ||
+        (DAO_ERR_OK != dao_brief_set_str(pstItem, "tolerance_ref",
+                                         (NULL != pstR->pcToleranceRef) ? pstR->pcToleranceRef : "")) ||
+        (DAO_ERR_OK != dao_brief_set_str(pstItem, "defect",
+                                         ((NULL != pstS->pcContent) && ('\0' != pstS->pcContent[0]))
+                                             ? pstS->pcContent
+                                             : ((NULL != pstR->pcNote) ? pstR->pcNote : ""))) ||
+        (DAO_ERR_OK != dao_brief_set_str(pstItem, "by",
+                                         ((DM_TRUE == pstR->bHasActor) && (NULL != pstR->stActor.pcName) &&
+                                          ('\0' != pstR->stActor.pcName[0]))
+                                             ? pstR->stActor.pcName
+                                             : ((NULL != pstR->pcSrc) ? pstR->pcSrc : ""))) ||
+        (DAO_ERR_OK != dao_brief_set_str(pstItem, "time", acRt)))
+    {
+      dao_json_free(pstItem);
+      dao_json_free(pstArr);
+      return NULL;
+    }
+    if (DAO_ERR_OK != dao_brief_attach_arr(pstArr, pstItem))
+    {
+      dao_json_free(pstArr);
+      return NULL;
+    }
   }
   return pstArr;
 }

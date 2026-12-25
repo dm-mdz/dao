@@ -87,7 +87,9 @@ dao --root "$DAO_ROOT" --flow code-flow --role 岗位 --name "核心·sub" finis
 2. **冷盲 Clean 优先、双侧护栏与唯一质总主干兼统筹**：
    - 首选复用常驻独立 QA 执行 `Clean Fresh Session`（留全局红线、同单 R2 禁二次 Clean；仅忙时零交集纵线/独立小修弹性派生分身，模型中立动态定档）；
    - 按 `shu-ti-blind-review` 抽验 QC 签名包（SHA 一致禁重跑整套 CTest），核 `dao trace`、`require-ancestor origin/<integration_branch>`（`proj/<name>` 或 `trunk`）、`git diff` 与增量 `S5b` 4 列对照表（握一票退回全量否决权，详 **`shu-code-rc-pipeline-verify`**）；必拦主路真 P0/P1、安全/内存/并发、DFX 黑盒刷屏（P1）、反浅表缺设计（P1/P0）及相对基准端/定稿原型的客观视觉/配置缩水（P1）；单轮 `≤ 5` 条、P2 必放行记账、禁评无基准口味，退回必走 `shu-ti-blind-review` **P0槽位①** 填 `problems[]` 并按等级分轨裁决（P0 守 `≤ 2` 轮报人禁容忍、P1 R3 交总监裁决解锁或容忍、R4 报人）落 `dao review`；Stage 2 对齐 1 号槽 `boss_context_and_intent`（`<=30L`，0 辩解，`shu-ti-handoff`）。
-   - 全局唯一质总下属 `≤ 3` 人时实行主干兼统筹，每次下场必守 `Clean Fresh Session` 与 A-5 零自审。
+   - 全局唯一质总下属 `≤ 3` 人且低详设占比时实行主干兼统筹，每次下场必守 `Clean Fresh Session` 与 A-5 零自审。
+   - **`code-flow` 薄主控治理 Flow Hook 绑定（`shu-ti-director-audit`）**：① 关口与防拆单 = 满 3/5 车次 `S5b` 封箱、独立中大里程碑、合 `trunk/main` 或累计 `≥ 3` 车厢/关闭 `settled` 里程碑（治理审单仅挂独立已完工主控任务，禁碰产线任务防误清容忍债，发版锚真实 `git ref/cutoff_ts`）；② 真验与替身 = `L3-live` 真机截图与 `doubles!=none`（枚举 `none/loopback/mock/partial`）；
+   - **节点 3 四账分母与红灯直通**：账 1 清偿率分母 = 期初未结容忍债 ∪ 周期新签发容忍债（按 `review_id` 去重，撤回单列排除收窄）；账 2 `L3-live`/替身分母 = 时间窗内已交回非放弃任务总数（`unspecified` 单列缺失率）；账 3 复发率分母 = 时间窗内总缺陷数（`backfilled`/`reviewed` `problem`+`problems[]` 首项去重）；账 4 = `code-flow` `dao model-stats` 弱项，全 3 类红灯由顶层授权 QA 主动原文直呈，缺/未确认回执标 `DELIVERY_UNCONFIRMED` 走独立升级（超时拒传标 `SUPPRESSION_SUSPECTED`）。
 
 ---
 
@@ -98,4 +100,4 @@ dao --root "$DAO_ROOT" --flow code-flow --role 岗位 --name "核心·sub" finis
 2. **四锚点闭环、流水线调度与水位换班**：
    - 守薄主控四锚点闭环（盯二级防僵死、开头无损交接、关键节点把关、终局预期核对与亲验）与四禁止；派单强制双标调度与规模（`expected_scale`/`parent_task` 禁降档；特例降档签 5 重绑定 `scope=本期` `S-*` 传 `scale_override_ref`），对高严谨型测试/QA 下发 4 字段《明确放行令》（`shu-ti-handoff`），派 QA 提审前必核验并随附 1 号槽 `boss_context_and_intent`（`<=30L`，0 开发辩解，`shu-ti-handoff`）；车厢白名单微扩、`[tiny-hotfix]` 与单轮解锁（互斥不叠加+同血缘 `escalation_ref`）守 `shu-ti-boundary-whitelist`。
    - 双池编制（连 `≥ 2` 车次晋升）、组织弹性（常态 `1–3`、重型 `≤ 4` 域架构师，唯一测/质总，直管建议 `≤ 7` 硬顶 `≤ 9`）、甜点双模式（Mode A `5/7`、明批 `≤ 9` 回落）与 `70%–80%` 负载及三类合法 `< 40%` 豁免详 `shi-ti-base-roles`、`fa-ti-orchestrate`、`shu-ti-wave-foreman` 与 `fa-code-batch-train`；两块水位表与 1M `≥ 40–45 万` 边界换新（`200K–300K`/返修禁切、仅连换 `≥ 2` 次熔断或换模报人、模型中立禁私切）详 `shu-ti-wave-foreman`。
-3. **交付前主控亲验可见可用与先审后批**：测审通过后交付任何面向用户的产物前，薄主控必先核对原商定预期并按 **`shu-ti-acceptance-terms`** 亲自核验「用户视角可见、可打开、可交互、真能用」；改卡先审后批交开发凭批 `dao write`；收官核 `dao check`、`dao oss-check` 与 `dao model-stats`（模型弱只汇报数据请用户拍板）。
+3. **交付前主控亲验、报忧前置、受审回执与先审后批**：交付前必核原预期并按 **`shu-ti-acceptance-terms`** 亲验「可见、可开、可交互、真能用」；`code-flow` 满 3/5 车次 `S5b` 封箱、合 `trunk/main` 或累计 `≥ 3` 车厢/关闭 `settled` 里程碑交付前，必前置「未解决项 / 已知风险 / 未验盲区 / 容忍债务」（逐项写证据/影响/处置，四类全空写“无”）、附 `dao report kind=交付体征` 机打块（含 `L3-live` 与 `doubles!=none`）并完结独立主控报告任务交单张「交付受审回执」过 QA 阶段 A 预批与阶段 B 外部 `R-*` 信封发后验真（`shu-ti-director-audit`）；改卡先审后批交开发 `dao write`；收官核 `dao check`/`oss-check`/`model-stats`（模型弱只汇报数据请用户拍板）。

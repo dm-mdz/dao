@@ -829,6 +829,22 @@ void dao_probe_reconcile_finish(dm_io dao_call_ctx_st *pstC, dm_in const dao_tas
                                 dm_in const dao_json_st *pstArgs,
                                 dm_in const dao_finish_gates_st *pstGates,
                                 dm_io dao_json_st *pstOutObj);
+dao_err_code_et dao_brief_attach_obj(dm_io dao_json_st *pstObj, dm_in const char *pcKey,
+                                     dm_in dao_json_st *pstVal);
+dao_err_code_et dao_brief_attach_arr(dm_io dao_json_st *pstArr, dm_in dao_json_st *pstItem);
+dao_err_code_et dao_brief_set_str(dm_io dao_json_st *pstObj, dm_in const char *pcKey,
+                                  dm_in const char *pcVal);
+dao_err_code_et dao_brief_set_opt_str(dm_io dao_json_st *pstObj, dm_in const char *pcKey,
+                                      dm_in const char *pcVal);
+dao_err_code_et dao_brief_set_int(dm_io dao_json_st *pstObj, dm_in const char *pcKey,
+                                  dm_in int64 i64Val);
+dao_err_code_et dao_brief_set_num(dm_io dao_json_st *pstObj, dm_in const char *pcKey,
+                                  dm_in double dVal);
+dao_err_code_et dao_model_stats_build_json(dm_io dao_call_ctx_st *pstC,
+                                           dm_in const char *pcFilterModel,
+                                           dm_in const char *pcFilterRole,
+                                           dm_out dao_json_st **ppstOut,
+                                           dm_out dao_error_st *pstErr);
 dao_err_code_et dao_eng_model_stats(dm_io dao_call_ctx_st *pstC, dm_in const dao_json_st *pstArgs,
                                     dm_out dao_json_st **ppstOut, dm_out dao_error_st *pstErr);
 

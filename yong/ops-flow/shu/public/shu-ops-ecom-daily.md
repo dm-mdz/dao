@@ -14,8 +14,8 @@ preconditions:
   - 已在 L2 私有偏好包落清商品成本底线、毛利红线、发货承诺时效与活动互斥规则
   - 凡涉及改价、发券、大促报名或公开回评，须严格串接 fa-ops-channel-compliance 错价五道锁与用户双确认
 lifecycle: 在用
-version: 1
-derived_from: 继承自 fa-ops-channel-compliance 并复用 dao-ops-01、fa-ops-data-feedback；沉淀淘宝/拼多多/抖店日周月高频 SOP、体验分与 PXI 首次品退率三级熔断及社群私域团购高复购打法，100% 品牌中性
+version: 2
+derived_from: shu-ops-ecom-daily v1（100% 品牌中性）；v2（DAO-133）对齐四轨边界与 OR 拒绝：过五道锁且获本轮明令方可单次执行留证
 ---
 # shu-ops-ecom-daily 国内中小电商与社群私域团购日周月高频运营术
 
@@ -38,7 +38,7 @@ derived_from: 继承自 fa-ops-channel-compliance 并复用 dao-ops-01、fa-ops-
 
 ## AI 做不到的
 
-在官方后台真实调价/暂停付费计划、催网点揽收、与供货商签坏单包赔协议、向买家操作退款补发及最终点击提交改价与大促报名，必须由用户本人核对并操作。
+催网点揽收、签供货商坏单包赔协议及完成登录/支付明文口令、真实资金扣款确认、人机验证码与系统强制安全弹窗，须由用户本人完成；未获用户当轮直连明令，或未过 `fa-ops-channel-compliance` 错价五道锁与 `draft_sha256 + epoch` 核对，一律严禁擅自调价、发券、暂停计划、退款补发或提交大促报名；须过门禁且获用户当轮直连明令（参数锁定一致）方可受控单次执行并读回留证。
 
 ## 做法
 

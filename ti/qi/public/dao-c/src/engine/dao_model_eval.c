@@ -312,11 +312,12 @@ static bool_t dao__role_filter_match(dm_in const char *pcRole, dm_in const char 
   return DM_FALSE;
 }
 
-dao_err_code_et dao_eng_model_stats(dm_io dao_call_ctx_st *pstC, dm_in const dao_json_st *pstArgs,
-                                    dm_out dao_json_st **ppstOut, dm_out dao_error_st *pstErr)
+dao_err_code_et dao_model_stats_build_json(dm_io dao_call_ctx_st *pstC,
+                                           dm_in const char *pcFilterModel,
+                                           dm_in const char *pcFilterRole,
+                                           dm_out dao_json_st **ppstOut,
+                                           dm_out dao_error_st *pstErr)
 {
-  const char *pcFilterModel = dao_arg_opt_str(pstArgs, "model");
-  const char *pcFilterRole = dao_arg_opt_str(pstArgs, "role");
   char acFilterModel[64];
   bool_t bHasFilterModel = ((NULL != pcFilterModel) && ('\0' != pcFilterModel[0])) ? DM_TRUE
                                                                                    : DM_FALSE;
@@ -334,7 +335,13 @@ dao_err_code_et dao_eng_model_stats(dm_io dao_call_ctx_st *pstC, dm_in const dao
   double dWeakMis = (pstMe->dWeakMismatchRate > 0.0) ? pstMe->dWeakMismatchRate : 0.35;
   double dWeakScore = (pstMe->dWeakScore > 0.0) ? pstMe->dWeakScore : 55.0;
 
-  (void)pstErr;
+  *ppstOut = NULL;
+  if ((NULL == pstOut) || (NULL == pstItems))
+  {
+    dao_json_free(pstOut);
+    dao_json_free(pstItems);
+    return dao_err_set(pstErr, DAO_ERR_IO, "out of memory building model_stats");
+  }
   acFilterModel[0] = '\0';
   if (DM_TRUE == bHasFilterModel)
   {
@@ -388,7 +395,10 @@ dao_err_code_et dao_eng_model_stats(dm_io dao_call_ctx_st *pstC, dm_in const dao
     pstRow = dao__find_or_add_row(&pstRows, &uRowsLen, &uRowsCap, acNormModel, acRoleClass);
     if (NULL == pstRow)
     {
-      continue;
+      dao_mem_free(pstRows);
+      dao_json_free(pstItems);
+      dao_json_free(pstOut);
+      return dao_err_set(pstErr, DAO_ERR_IO, "out of memory growing model_stats rows");
     }
     pstRow->uTotalTasks++;
     if (DM_FALSE == pstT->bHasFinish)
@@ -460,6 +470,13 @@ dao_err_code_et dao_eng_model_stats(dm_io dao_call_ctx_st *pstC, dm_in const dao
     const char *pcFlag = NULL;
     const char *pcAction = "observe";
     dao_json_st *pstItem = dao_json_new_obj();
+    if (NULL == pstItem)
+    {
+      dao_mem_free(pstRows);
+      dao_json_free(pstItems);
+      dao_json_free(pstOut);
+      return dao_err_set(pstErr, DAO_ERR_IO, "out of memory building model_stats item");
+    }
 
     if (pstR->uGreenTasks > 0u)
     {
@@ -485,26 +502,56 @@ dao_err_code_et dao_eng_model_stats(dm_io dao_call_ctx_st *pstC, dm_in const dao
         pcAction = "keep";
       }
     }
-    dao_jset_str(pstItem, "model", pstR->acModel);
-    dao_jset_str(pstItem, "role", pstR->acRole);
-    dao_jset_int(pstItem, "total_tasks", (int64)pstR->uTotalTasks);
-    dao_jset_int(pstItem, "finished_tasks", (int64)pstR->uFinishedTasks);
-    dao_jset_int(pstItem, "green_zone_tasks", (int64)pstR->uGreenTasks);
-    dao_jset_num(pstItem, "green_pass_rate", dGreenPass);
-    dao_jset_num(pstItem, "mismatch_rate", dMisRate);
-    dao_jset_num(pstItem, "avg_rework_rounds", dAvgRew);
-    dao_jset_num(pstItem, "score", dScore);
-    dao_jset_str(pstItem, "status", pcStatus);
-    dao_jset_opt_str(pstItem, "flag", pcFlag);
-    dao_jset_str(pstItem, "action", pcAction);
-    (void)dao_json_arr_push(pstItems, pstItem);
+    if ((DAO_ERR_OK != dao_brief_set_str(pstItem, "model", pstR->acModel)) ||
+        (DAO_ERR_OK != dao_brief_set_str(pstItem, "role", pstR->acRole)) ||
+        (DAO_ERR_OK != dao_brief_set_int(pstItem, "total_tasks", (int64)pstR->uTotalTasks)) ||
+        (DAO_ERR_OK != dao_brief_set_int(pstItem, "finished_tasks", (int64)pstR->uFinishedTasks)) ||
+        (DAO_ERR_OK != dao_brief_set_int(pstItem, "green_zone_tasks", (int64)pstR->uGreenTasks)) ||
+        (DAO_ERR_OK != dao_brief_set_num(pstItem, "green_pass_rate", dGreenPass)) ||
+        (DAO_ERR_OK != dao_brief_set_num(pstItem, "mismatch_rate", dMisRate)) ||
+        (DAO_ERR_OK != dao_brief_set_num(pstItem, "avg_rework_rounds", dAvgRew)) ||
+        (DAO_ERR_OK != dao_brief_set_num(pstItem, "score", dScore)) ||
+        (DAO_ERR_OK != dao_brief_set_str(pstItem, "status", pcStatus)) ||
+        (DAO_ERR_OK != dao_brief_set_opt_str(pstItem, "flag", pcFlag)) ||
+        (DAO_ERR_OK != dao_brief_set_str(pstItem, "action", pcAction)))
+    {
+      dao_json_free(pstItem);
+      dao_mem_free(pstRows);
+      dao_json_free(pstItems);
+      dao_json_free(pstOut);
+      return dao_err_set(pstErr, DAO_ERR_IO, "failed populating model_stats item");
+    }
+    if (DAO_ERR_OK != dao_brief_attach_arr(pstItems, pstItem))
+    {
+      dao_mem_free(pstRows);
+      dao_json_free(pstItems);
+      dao_json_free(pstOut);
+      return dao_err_set(pstErr, DAO_ERR_IO, "failed appending model_stats item");
+    }
   }
   dao_mem_free(pstRows);
 
-  dao_jset_str(pstOut, "policy", "report_to_user_only_never_auto_switch");
-  dao_jset_int(pstOut, "total_pairs", (int64)uRowsLen);
-  dao_jset_int(pstOut, "weak_alerts", (int64)uWeakAlerts);
-  (void)dao_json_obj_set(pstOut, "items", pstItems);
+  if ((DAO_ERR_OK != dao_brief_set_str(pstOut, "policy", "report_to_user_only_never_auto_switch")) ||
+      (DAO_ERR_OK != dao_brief_set_int(pstOut, "total_pairs", (int64)uRowsLen)) ||
+      (DAO_ERR_OK != dao_brief_set_int(pstOut, "weak_alerts", (int64)uWeakAlerts)))
+  {
+    dao_json_free(pstItems);
+    dao_json_free(pstOut);
+    return dao_err_set(pstErr, DAO_ERR_IO, "failed populating model_stats root fields");
+  }
+  if (DAO_ERR_OK != dao_brief_attach_obj(pstOut, "items", pstItems))
+  {
+    dao_json_free(pstOut);
+    return dao_err_set(pstErr, DAO_ERR_IO, "failed attaching model_stats items");
+  }
   *ppstOut = pstOut;
   return DAO_ERR_OK;
+}
+
+dao_err_code_et dao_eng_model_stats(dm_io dao_call_ctx_st *pstC, dm_in const dao_json_st *pstArgs,
+                                    dm_out dao_json_st **ppstOut, dm_out dao_error_st *pstErr)
+{
+  const char *pcFilterModel = dao_arg_opt_str(pstArgs, "model");
+  const char *pcFilterRole = dao_arg_opt_str(pstArgs, "role");
+  return dao_model_stats_build_json(pstC, pcFilterModel, pcFilterRole, ppstOut, pstErr);
 }

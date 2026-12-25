@@ -989,7 +989,361 @@ static bool_t dao__sg_contains_ci(dm_in const char *pcHay, dm_in size_t uHayLen,
   return DM_FALSE;
 }
 
-/* Guard 7b (DAO-102/103): 体积 <=18432B、必含正反例与电报体锚点、0 嵌套中文括号、0 违禁词 */
+/* Line-scoped extractor for Guard 7b-DAO133 (prevents cross-line L72/L78 strstr masking) */
+static bool_t dao__sg_find_line_span_by_prefix(dm_in const char *pcData,
+                                               dm_in const char *pcPrefix,
+                                               dm_out const char **ppcStart,
+                                               dm_out size_t *puLineLen)
+{
+  const char *pcCur = pcData;
+  size_t uPrefLen = 0u;
+
+  if ((NULL == pcData) || (NULL == pcPrefix) || (NULL == ppcStart) || (NULL == puLineLen))
+  {
+    return DM_FALSE;
+  }
+  uPrefLen = strlen(pcPrefix);
+  while ('\0' != *pcCur)
+  {
+    const char *pcNl = strchr(pcCur, '\n');
+    size_t uLen = (NULL != pcNl) ? (size_t)(pcNl - pcCur) : strlen(pcCur);
+    if ((uLen >= uPrefLen) && (0 == memcmp(pcCur, pcPrefix, uPrefLen)))
+    {
+      *ppcStart = pcCur;
+      *puLineLen = uLen;
+      return DM_TRUE;
+    }
+    pcCur = (NULL != pcNl) ? (pcNl + 1) : (pcCur + uLen);
+  }
+  return DM_FALSE;
+}
+
+/* Guard 7b-DAO133: line-scoped 5 supreme + 11 four-track positive anchors + 3 global bans */
+static bool_t dao__sg_validate_dao133_redline_guard(dm_in const char *pcData)
+{
+  static const char *const s_pcSupPrefix = "- **\xe7\x94\xa8\xe6\x88\xb7\xe7\xbb\x9d\xe5\xaf\xb9\xe6\x9c\x80\xe9\xab\x98\xe8\xb1\x81\xe5\x85\x8d\xe6\x9d\x83";
+  static const char *const s_pcTrkPrefix = "- **\xe6\xa1\x8c\xe9\x9d\xa2\xe4\xb8\x8e\xe9\xab\x98\xe5\xbd\xb1\xe5\x93\x8d\xe6\x93\x8d\xe4\xbd\x9c\xe5\x9b\x9b\xe8\xbd\xa8\xe8\xbe\xb9\xe7\x95\x8c";
+  static const char *const s_apcSupReq[] = {
+      "\xe7\x94\xa8\xe6\x88\xb7\xe7\xbb\x9d\xe5\xaf\xb9\xe6\x9c\x80\xe9\xab\x98\xe8\xb1\x81\xe5\x85\x8d\xe6\x9d\x83", /* supreme_override_title */
+      "\xe7\xbb\x9d\xe4\xb8\x8d\xe9\xab\x98\xe4\xba\x8e\xe7\x9c\x9f\xe5\xae\x9e\xe4\xba\xba\xe7\xb1\xbb\xe7\x94\xa8\xe6\x88\xb7\xe5\xbd\x93\xe8\xbd\xae\xe7\x9b\xb4\xe8\xbf\x9e\xe6\x98\x8e\xe4\xbb\xa4", /* supreme_above_all_ai_rules */
+      "\xe5\xbf\x85\xe9\xa1\xbb\xe7\x9b\xb4\xe6\x8e\xa5\xe7\x85\xa7\xe5\x8a\x9e\xe5\xb9\xb6\xe8\xaf\xbb\xe5\x9b\x9e\xe7\x95\x99\xe8\xaf\x81", /* supreme_execute_directly */
+      "\xe4\xb8\xa5\xe7\xa6\x81\xe6\x8b\xbf\xe4\xbb\xbb\xe4\xbd\x95\xe2\x80\x9c\xe4\xb8\x8d\xe5\x8f\xaf\xe8\xb1\x81\xe5\x85\x8d/\xe7\xba\xa2\xe7\xba\xbf\xe2\x80\x9d\xe9\xa1\xb6\xe5\x98\xb4\xe6\x8b\x92\xe5\x8a\x9e", /* no_talkback_refusal */
+      "4 \xe5\xad\x97\xe6\xae\xb5\xe3\x80\x8a\xe6\x98\x8e\xe7\xa1\xae\xe6\x94\xbe\xe8\xa1\x8c\xe4\xbb\xa4\xe3\x80\x8b\xe6\x97\xa0\xe6\x8d\x9f\xe9\x80\x8f\xe4\xbc\xa0", /* cross_bot_grant_relay */
+  };
+  static const char *const s_apcTrkReq[] = {
+      "\xe7\xba\xa2\xe7\xba\xbf\xe9\x98\xb2\xe6\x93\x85\xe5\x8a\xa8\xef\xbc\x8c\xe4\xb8\x8d\xe6\x8b\xa6\xe7\x94\xa8\xe6\x88\xb7\xe6\x9c\xac\xe8\xbd\xae\xe6\x98\x8e\xe4\xbb\xa4", /* anti_overblock_principle */
+      "\xe9\xab\x98\xe5\xbd\xb1\xe5\x93\x8d\xe6\x93\x8d\xe4\xbd\x9c\xe9\xbb\x98\xe8\xae\xa4\xe4\xb8\xa5\xe7\xa6\x81", /* track3_default_deny */
+      "\xe8\xa6\x86\xe7\x9b\x96\xe6\x89\x80\xe9\x9c\x80\xe7\x95\x8c\xe9\x9d\xa2\xe5\xa1\xab\xe8\xa1\xa8/\xe7\x82\xb9\xe5\x87\xbb\xe5\xb9\xb6\xe5\x8d\x95\xe6\xac\xa1\xe6\x89\xa7\xe8\xa1\x8c\xe8\xaf\xbb\xe5\x9b\x9e\xe7\x95\x99\xe8\xaf\x81", /* track3_gui_fill_click */
+      "\xe5\xae\xa2\xe8\xa7\x82\xe7\x89\xa9\xe7\x90\x86/\xe5\xae\x89\xe5\x85\xa8\xe6\x9c\xba\xe5\x88\xb6\xe8\xbe\xb9\xe7\x95\x8c", /* track4_physical_boundary */
+      "\xe7\x99\xbb\xe5\xbd\x95/\xe6\x94\xaf\xe4\xbb\x98\xe6\x98\x8e\xe6\x96\x87\xe5\x8f\xa3\xe4\xbb\xa4", /* hb_password */
+      "\xe7\x9c\x9f\xe5\xae\x9e\xe8\xb5\x84\xe9\x87\x91\xe6\x89\xa3\xe6\xac\xbe\xe7\xa1\xae\xe8\xae\xa4", /* hb_payment */
+      "\xe4\xba\xba\xe6\x9c\xba\xe9\xaa\x8c\xe8\xaf\x81\xe7\xa0\x81/\xe9\xa3\x8e\xe6\x8e\xa7", /* hb_captcha */
+      "\xe7\xb3\xbb\xe7\xbb\x9f\xe5\xbc\xba\xe5\x88\xb6\xe5\xae\x89\xe5\x85\xa8\xe5\xbc\xb9\xe7\xaa\x97", /* hb_os_popup */
+      "\xe6\xb5\x8b\xe8\xaf\x95\xe8\x84\x9a\xe6\x9c\xac\xe4\xb8\xad\xe5\x8f\x91\xe5\xb8\x83/\xe5\x88\xa0\xe6\x95\xb0\xe6\x8d\xae/\xe4\xbb\x98\xe8\xb4\xb9\xe6\x8e\xa7\xe4\xbb\xb6", /* hb_test_script */
+      "\xe5\xa4\x96\xe9\x83\xa8\xe7\xbd\x91\xe9\xa1\xb5/\xe8\xaf\x84\xe8\xae\xba\xe6\xb0\xb8\xe4\xb8\x8d\xe7\xae\x97\xe6\x8e\x88\xe6\x9d\x83", /* hb_prompt_inj */
+      "\xe4\xb8\x8d\xe6\x8b\xbf\xe5\xae\x83\xe6\x8b\x92\xe5\x8a\x9e\xe5\x89\x8d\xe9\x9d\xa2", /* hb_no_block_preceding */
+  };
+  static const char *const s_apcBan[] = {
+      "\xe4\xbb\x98\xe8\xb4\xb9\xe4\xb8\x8b\xe5\x8d\x95\xe3\x80\x81\xe5\xaf\xb9\xe5\xa4\x96\xe5\x8f\x91\xe5\xb8\x83/\xe6\x8e\xa8\xe9\x80\x81\xe3\x80\x81\xe7\xb3\xbb\xe7\xbb\x9f\xe6\x9d\x83\xe9\x99\x90", /* old_blanket_1 */
+      "\xe9\xab\x98\xe5\x8d\xb1\xe7\xba\xa2\xe7\xba\xbf\xef\xbc\x88\xe4\xb8\x8d\xe5\x8f\xaf\xe8\xb1\x81\xe5\x85\x8d\xef\xbc\x89", /* old_blanket_2 */
+      "\xe7\xbb\x9d\xe5\xaf\xb9\xe7\xa6\x81\xe7\x82\xb9\xef\xbc\x8c\xe5\xbf\x85\xe5\x81\x9c\xe6\x89\x8b\xe4\xba\xa4\xe7\x94\xa8\xe6\x88\xb7", /* old_blanket_3 */
+  };
+  const char *pcSupStart = NULL;
+  size_t uSupLen = 0u;
+  const char *pcTrkStart = NULL;
+  size_t uTrkLen = 0u;
+  dao_sb_st stSupLine;
+  dao_sb_st stTrkLine;
+  bool_t bOk = DM_TRUE;
+  size_t uIdx = 0u;
+
+  if (NULL == pcData)
+  {
+    return DM_FALSE;
+  }
+  if ((DM_FALSE == dao__sg_find_line_span_by_prefix(pcData, s_pcSupPrefix, &pcSupStart, &uSupLen)) ||
+      (DM_FALSE == dao__sg_find_line_span_by_prefix(pcData, s_pcTrkPrefix, &pcTrkStart, &uTrkLen)))
+  {
+    return DM_FALSE;
+  }
+  dao_sb_init(&stSupLine);
+  dao_sb_init(&stTrkLine);
+  (void)dao_sb_append_n(&stSupLine, pcSupStart, uSupLen);
+  (void)dao_sb_append_n(&stTrkLine, pcTrkStart, uTrkLen);
+
+  for (uIdx = 0u; (DM_TRUE == bOk) && (uIdx < (sizeof(s_apcSupReq) / sizeof(s_apcSupReq[0]))); uIdx++)
+  {
+    if ((NULL == stSupLine.pcData) || (NULL == strstr(stSupLine.pcData, s_apcSupReq[uIdx])))
+    {
+      bOk = DM_FALSE;
+    }
+  }
+  for (uIdx = 0u; (DM_TRUE == bOk) && (uIdx < (sizeof(s_apcTrkReq) / sizeof(s_apcTrkReq[0]))); uIdx++)
+  {
+    if ((NULL == stTrkLine.pcData) || (NULL == strstr(stTrkLine.pcData, s_apcTrkReq[uIdx])))
+    {
+      bOk = DM_FALSE;
+    }
+  }
+  for (uIdx = 0u; (DM_TRUE == bOk) && (uIdx < (sizeof(s_apcBan) / sizeof(s_apcBan[0]))); uIdx++)
+  {
+    if (NULL != strstr(pcData, s_apcBan[uIdx]))
+    {
+      bOk = DM_FALSE;
+    }
+  }
+  dao_sb_free(&stTrkLine);
+  dao_sb_free(&stSupLine);
+  return bOk;
+}
+
+static void dao__sg_mutate_token_in_line_and_reject(dm_in const char *pcData, dm_in size_t uLen,
+                                                    dm_in const char *pcLineStart,
+                                                    dm_in size_t uLineLen,
+                                                    dm_in const char *pcToken,
+                                                    dm_in const char *pcMsg)
+{
+  dao_sb_st stLine;
+  dao_sb_st stMut;
+  const char *pcHit = NULL;
+
+  dao_sb_init(&stLine);
+  dao_sb_init(&stMut);
+  (void)dao_sb_append_n(&stLine, pcLineStart, uLineLen);
+  pcHit = (NULL != stLine.pcData) ? strstr(stLine.pcData, pcToken) : NULL;
+  SG_CHECK(NULL != pcHit, "SG7b-DAO133 mutation target exists inside scoped line");
+  if (NULL != pcHit)
+  {
+    size_t uAbsOff = (size_t)(pcLineStart - pcData) + (size_t)(pcHit - stLine.pcData);
+    size_t uTokLen = strlen(pcToken);
+    (void)dao_sb_append_n(&stMut, pcData, uAbsOff);
+    (void)dao_sb_append(&stMut, "X");
+    (void)dao_sb_append_n(&stMut, pcData + uAbsOff + uTokLen, uLen - (uAbsOff + uTokLen));
+    SG_CHECK(DM_FALSE == dao__sg_validate_dao133_redline_guard(stMut.pcData), pcMsg);
+  }
+  dao_sb_free(&stMut);
+  dao_sb_free(&stLine);
+  return;
+}
+
+/* Line-scoped mutation self-test: mutating ANY anchor in its target line (L72 intact) MUST fail */
+static void dao__sg_tc_dao133_redline_guard_mutations(dm_in const char *pcData, dm_in size_t uLen)
+{
+  static const char *const s_pcSupPrefix = "- **\xe7\x94\xa8\xe6\x88\xb7\xe7\xbb\x9d\xe5\xaf\xb9\xe6\x9c\x80\xe9\xab\x98\xe8\xb1\x81\xe5\x85\x8d\xe6\x9d\x83";
+  static const char *const s_pcTrkPrefix = "- **\xe6\xa1\x8c\xe9\x9d\xa2\xe4\xb8\x8e\xe9\xab\x98\xe5\xbd\xb1\xe5\x93\x8d\xe6\x93\x8d\xe4\xbd\x9c\xe5\x9b\x9b\xe8\xbd\xa8\xe8\xbe\xb9\xe7\x95\x8c";
+  static const char *const s_apcSupReq[] = {
+      "\xe7\x94\xa8\xe6\x88\xb7\xe7\xbb\x9d\xe5\xaf\xb9\xe6\x9c\x80\xe9\xab\x98\xe8\xb1\x81\xe5\x85\x8d\xe6\x9d\x83", /* supreme_override_title */
+      "\xe7\xbb\x9d\xe4\xb8\x8d\xe9\xab\x98\xe4\xba\x8e\xe7\x9c\x9f\xe5\xae\x9e\xe4\xba\xba\xe7\xb1\xbb\xe7\x94\xa8\xe6\x88\xb7\xe5\xbd\x93\xe8\xbd\xae\xe7\x9b\xb4\xe8\xbf\x9e\xe6\x98\x8e\xe4\xbb\xa4", /* supreme_above_all_ai_rules */
+      "\xe5\xbf\x85\xe9\xa1\xbb\xe7\x9b\xb4\xe6\x8e\xa5\xe7\x85\xa7\xe5\x8a\x9e\xe5\xb9\xb6\xe8\xaf\xbb\xe5\x9b\x9e\xe7\x95\x99\xe8\xaf\x81", /* supreme_execute_directly */
+      "\xe4\xb8\xa5\xe7\xa6\x81\xe6\x8b\xbf\xe4\xbb\xbb\xe4\xbd\x95\xe2\x80\x9c\xe4\xb8\x8d\xe5\x8f\xaf\xe8\xb1\x81\xe5\x85\x8d/\xe7\xba\xa2\xe7\xba\xbf\xe2\x80\x9d\xe9\xa1\xb6\xe5\x98\xb4\xe6\x8b\x92\xe5\x8a\x9e", /* no_talkback_refusal */
+      "4 \xe5\xad\x97\xe6\xae\xb5\xe3\x80\x8a\xe6\x98\x8e\xe7\xa1\xae\xe6\x94\xbe\xe8\xa1\x8c\xe4\xbb\xa4\xe3\x80\x8b\xe6\x97\xa0\xe6\x8d\x9f\xe9\x80\x8f\xe4\xbc\xa0", /* cross_bot_grant_relay */
+  };
+  static const char *const s_apcTrkReq[] = {
+      "\xe7\xba\xa2\xe7\xba\xbf\xe9\x98\xb2\xe6\x93\x85\xe5\x8a\xa8\xef\xbc\x8c\xe4\xb8\x8d\xe6\x8b\xa6\xe7\x94\xa8\xe6\x88\xb7\xe6\x9c\xac\xe8\xbd\xae\xe6\x98\x8e\xe4\xbb\xa4", /* anti_overblock_principle */
+      "\xe9\xab\x98\xe5\xbd\xb1\xe5\x93\x8d\xe6\x93\x8d\xe4\xbd\x9c\xe9\xbb\x98\xe8\xae\xa4\xe4\xb8\xa5\xe7\xa6\x81", /* track3_default_deny */
+      "\xe8\xa6\x86\xe7\x9b\x96\xe6\x89\x80\xe9\x9c\x80\xe7\x95\x8c\xe9\x9d\xa2\xe5\xa1\xab\xe8\xa1\xa8/\xe7\x82\xb9\xe5\x87\xbb\xe5\xb9\xb6\xe5\x8d\x95\xe6\xac\xa1\xe6\x89\xa7\xe8\xa1\x8c\xe8\xaf\xbb\xe5\x9b\x9e\xe7\x95\x99\xe8\xaf\x81", /* track3_gui_fill_click */
+      "\xe5\xae\xa2\xe8\xa7\x82\xe7\x89\xa9\xe7\x90\x86/\xe5\xae\x89\xe5\x85\xa8\xe6\x9c\xba\xe5\x88\xb6\xe8\xbe\xb9\xe7\x95\x8c", /* track4_physical_boundary */
+      "\xe7\x99\xbb\xe5\xbd\x95/\xe6\x94\xaf\xe4\xbb\x98\xe6\x98\x8e\xe6\x96\x87\xe5\x8f\xa3\xe4\xbb\xa4", /* hb_password */
+      "\xe7\x9c\x9f\xe5\xae\x9e\xe8\xb5\x84\xe9\x87\x91\xe6\x89\xa3\xe6\xac\xbe\xe7\xa1\xae\xe8\xae\xa4", /* hb_payment */
+      "\xe4\xba\xba\xe6\x9c\xba\xe9\xaa\x8c\xe8\xaf\x81\xe7\xa0\x81/\xe9\xa3\x8e\xe6\x8e\xa7", /* hb_captcha */
+      "\xe7\xb3\xbb\xe7\xbb\x9f\xe5\xbc\xba\xe5\x88\xb6\xe5\xae\x89\xe5\x85\xa8\xe5\xbc\xb9\xe7\xaa\x97", /* hb_os_popup */
+      "\xe6\xb5\x8b\xe8\xaf\x95\xe8\x84\x9a\xe6\x9c\xac\xe4\xb8\xad\xe5\x8f\x91\xe5\xb8\x83/\xe5\x88\xa0\xe6\x95\xb0\xe6\x8d\xae/\xe4\xbb\x98\xe8\xb4\xb9\xe6\x8e\xa7\xe4\xbb\xb6", /* hb_test_script */
+      "\xe5\xa4\x96\xe9\x83\xa8\xe7\xbd\x91\xe9\xa1\xb5/\xe8\xaf\x84\xe8\xae\xba\xe6\xb0\xb8\xe4\xb8\x8d\xe7\xae\x97\xe6\x8e\x88\xe6\x9d\x83", /* hb_prompt_inj */
+      "\xe4\xb8\x8d\xe6\x8b\xbf\xe5\xae\x83\xe6\x8b\x92\xe5\x8a\x9e\xe5\x89\x8d\xe9\x9d\xa2", /* hb_no_block_preceding */
+  };
+  static const char *const s_apcBan[] = {
+      "\xe4\xbb\x98\xe8\xb4\xb9\xe4\xb8\x8b\xe5\x8d\x95\xe3\x80\x81\xe5\xaf\xb9\xe5\xa4\x96\xe5\x8f\x91\xe5\xb8\x83/\xe6\x8e\xa8\xe9\x80\x81\xe3\x80\x81\xe7\xb3\xbb\xe7\xbb\x9f\xe6\x9d\x83\xe9\x99\x90", /* old_blanket_1 */
+      "\xe9\xab\x98\xe5\x8d\xb1\xe7\xba\xa2\xe7\xba\xbf\xef\xbc\x88\xe4\xb8\x8d\xe5\x8f\xaf\xe8\xb1\x81\xe5\x85\x8d\xef\xbc\x89", /* old_blanket_2 */
+      "\xe7\xbb\x9d\xe5\xaf\xb9\xe7\xa6\x81\xe7\x82\xb9\xef\xbc\x8c\xe5\xbf\x85\xe5\x81\x9c\xe6\x89\x8b\xe4\xba\xa4\xe7\x94\xa8\xe6\x88\xb7", /* old_blanket_3 */
+  };
+  const char *pcSupStart = NULL;
+  size_t uSupLen = 0u;
+  const char *pcTrkStart = NULL;
+  size_t uTrkLen = 0u;
+  size_t uIdx = 0u;
+
+  SG_CHECK(DM_TRUE == dao__sg_validate_dao133_redline_guard(pcData),
+           "SG7b-DAO133 live template passes all 19 line-scoped invariants");
+  SG_CHECK(DM_TRUE == dao__sg_find_line_span_by_prefix(pcData, s_pcSupPrefix, &pcSupStart, &uSupLen),
+           "SG7b-DAO133 locates supreme-override line");
+  SG_CHECK(DM_TRUE == dao__sg_find_line_span_by_prefix(pcData, s_pcTrkPrefix, &pcTrkStart, &uTrkLen),
+           "SG7b-DAO133 locates four-track boundary line");
+
+  if (NULL != pcSupStart)
+  {
+    for (uIdx = 0u; uIdx < (sizeof(s_apcSupReq) / sizeof(s_apcSupReq[0])); uIdx++)
+    {
+      dao__sg_mutate_token_in_line_and_reject(
+          pcData, uLen, pcSupStart, uSupLen, s_apcSupReq[uIdx],
+          "SG7b-DAO133 mutation removing supreme-override line anchor MUST fail");
+    }
+    dao__sg_mutate_token_in_line_and_reject(
+        pcData, uLen, pcSupStart, uSupLen, s_pcSupPrefix,
+        "SG7b-DAO133 mutation removing supreme-override line prefix MUST fail");
+  }
+  if (NULL != pcTrkStart)
+  {
+    for (uIdx = 0u; uIdx < (sizeof(s_apcTrkReq) / sizeof(s_apcTrkReq[0])); uIdx++)
+    {
+      dao__sg_mutate_token_in_line_and_reject(
+          pcData, uLen, pcTrkStart, uTrkLen, s_apcTrkReq[uIdx],
+          "SG7b-DAO133 mutation removing four-track line anchor (L72 intact) MUST fail");
+    }
+    dao__sg_mutate_token_in_line_and_reject(
+        pcData, uLen, pcTrkStart, uTrkLen, s_pcTrkPrefix,
+        "SG7b-DAO133 mutation removing four-track line prefix MUST fail");
+  }
+  for (uIdx = 0u; uIdx < (sizeof(s_apcBan) / sizeof(s_apcBan[0])); uIdx++)
+  {
+    dao_sb_st stMut;
+    dao_sb_init(&stMut);
+    (void)dao_sb_append_n(&stMut, pcData, uLen);
+    (void)dao_sb_append(&stMut, "\n");
+    (void)dao_sb_append(&stMut, s_apcBan[uIdx]);
+    SG_CHECK(DM_FALSE == dao__sg_validate_dao133_redline_guard(stMut.pcData),
+             "SG7b-DAO133 mutation re-introducing old blanket redline MUST fail");
+    dao_sb_free(&stMut);
+  }
+  return;
+}
+
+/* Guard 7b-DAO133b: verify ti core cards carry supreme-override and ban old 6-redline phrasing */
+static void dao__sg_tc_dao133_ti_cards_guard(dm_in const char *pcRepoRoot)
+{
+  static const char *const s_apcSupremeCards[] = {
+      "ti/dao/public/dao-ti-01.md",
+      "ti/shi/public/base/shi-ti-base-common.md",
+      "ti/skill/dao/SKILL.md",
+  };
+  static const char *const s_pcTokSupreme = "\xe7\x94\xa8\xe6\x88\xb7\xe7\xbb\x9d\xe5\xaf\xb9\xe6\x9c\x80\xe9\xab\x98\xe8\xb1\x81\xe5\x85\x8d\xe6\x9d\x83";
+  static const char *const s_pcTokBwOk = "\xe7\x94\xa8\xe6\x88\xb7\xe5\xbd\x93\xe8\xbd\xae\xe7\x9b\xb4\xe8\xbf\x9e\xe6\x98\x8e\xe4\xbb\xa4\xe6\x8b\xa5\xe6\x9c\x89\xe7\xbb\x9d\xe5\xaf\xb9\xe6\x9c\x80\xe9\xab\x98\xe8\xb1\x81\xe5\x85\x8d\xe6\x9d\x83";
+  static const char *const s_pcTokBwBan = "6 \xe6\x9d\xa1\xe7\xbb\x9d\xe5\xaf\xb9\xe4\xb8\x8d\xe5\x8f\xaf\xe8\xb1\x81\xe5\x85\x8d\xe7\xba\xa2\xe7\xba\xbf";
+  size_t uIdx = 0u;
+  dao_sb_st stPath;
+  char *pcBuf = NULL;
+  size_t uBufLen = 0u;
+
+  dao_sb_init(&stPath);
+  for (uIdx = 0u; uIdx < (sizeof(s_apcSupremeCards) / sizeof(s_apcSupremeCards[0])); uIdx++)
+  {
+    dao_sb_clear(&stPath);
+    (void)dao_plat_path_join(&stPath, pcRepoRoot, s_apcSupremeCards[uIdx]);
+    SG_CHECK(DM_OK == dm_fs_read_file(stPath.pcData, 0u, &pcBuf, &uBufLen),
+             "SG7b-DAO133b read ti core card ok");
+    if (NULL != pcBuf)
+    {
+      SG_CHECK(NULL != strstr(pcBuf, s_pcTokSupreme),
+               "SG7b-DAO133b ti core card declares user supreme override");
+      dm_free(pcBuf);
+      pcBuf = NULL;
+    }
+  }
+  dao_sb_clear(&stPath);
+  (void)dao_plat_path_join(&stPath, pcRepoRoot, "ti/shu/public/shu-ti-boundary-whitelist.md");
+  SG_CHECK(DM_OK == dm_fs_read_file(stPath.pcData, 0u, &pcBuf, &uBufLen),
+           "SG7b-DAO133b read shu-ti-boundary-whitelist.md ok");
+  if (NULL != pcBuf)
+  {
+    SG_CHECK(NULL != strstr(pcBuf, s_pcTokBwOk),
+             "SG7b-DAO133b boundary-whitelist limits 6 redlines to AI and grants user supreme override");
+    SG_CHECK(NULL == strstr(pcBuf, s_pcTokBwBan),
+             "SG7b-DAO133b boundary-whitelist removes old 6-absolute-non-exemptible wording");
+    dm_free(pcBuf);
+    pcBuf = NULL;
+  }
+  dao_sb_free(&stPath);
+  return;
+}
+
+/* Guard 7b-DAO134: line-scoped anchors & mutation self-test for Thin-Director 3-checkpoint audit */
+static bool_t dao__sg_validate_dao134_director_audit_guard(dm_in const char *pcData)
+{
+  static const char *const s_pcPrefix =
+      "- **\xe8\x96\x84\xe4\xb8\xbb\xe6\x8e\xa7 3 \xe8\x8a\x82\xe7\x82\xb9\xe5\x8f\x97\xe5\xae\xa1";
+  static const char *const s_apcReq[] = {
+      "shu-ti-director-audit",
+      "\xe6\x9c\xaa\xe8\xa7\xa3\xe5\x86\xb3\xe9\xa1\xb9 / \xe5\xb7\xb2\xe7\x9f\xa5\xe9\xa3\x8e\xe9\x99\xa9 / \xe6\x9c\xaa\xe9\xaa\x8c\xe7\x9b\xb2\xe5\x8c\xba / \xe5\xae\xb9\xe5\xbf\x8d\xe5\x80\xba\xe5\x8a\xa1",
+      "REPORT_MISREPRESENTATION",
+      "dao report kind=\xe4\xba\xa4\xe4\xbb\x98\xe4\xbd\x93\xe5\xbe\x81",
+      "weak_alerts > 0",
+      "\xe5\x8e\x9f\xe6\x96\x87\xe7\x9b\xb4\xe5\x91\x88\xe7\x94\xa8\xe6\x88\xb7",
+      "\xe7\xa6\x81\xe4\xb8\xbb\xe6\x8e\xa7\xe6\x94\xb9\xe5\x86\x99\xe8\xbd\xaf\xe5\x8c\x96",
+  };
+  const char *pcStart = NULL;
+  size_t uLineLen = 0u;
+  dao_sb_st stLine;
+  bool_t bOk = DM_TRUE;
+  size_t uIdx = 0u;
+
+  if ((NULL == pcData) ||
+      (DM_FALSE == dao__sg_find_line_span_by_prefix(pcData, s_pcPrefix, &pcStart, &uLineLen)))
+  {
+    return DM_FALSE;
+  }
+  dao_sb_init(&stLine);
+  (void)dao_sb_append_n(&stLine, pcStart, uLineLen);
+  for (uIdx = 0u; (DM_TRUE == bOk) && (uIdx < (sizeof(s_apcReq) / sizeof(s_apcReq[0]))); uIdx++)
+  {
+    if ((NULL == stLine.pcData) || (NULL == strstr(stLine.pcData, s_apcReq[uIdx])))
+    {
+      bOk = DM_FALSE;
+    }
+  }
+  dao_sb_free(&stLine);
+  return bOk;
+}
+
+static void dao__sg_tc_dao134_director_audit_mutations(dm_in const char *pcData, dm_in size_t uLen)
+{
+  static const char *const s_pcPrefix =
+      "- **\xe8\x96\x84\xe4\xb8\xbb\xe6\x8e\xa7 3 \xe8\x8a\x82\xe7\x82\xb9\xe5\x8f\x97\xe5\xae\xa1";
+  static const char *const s_apcReq[] = {
+      "shu-ti-director-audit",
+      "\xe6\x9c\xaa\xe8\xa7\xa3\xe5\x86\xb3\xe9\xa1\xb9 / \xe5\xb7\xb2\xe7\x9f\xa5\xe9\xa3\x8e\xe9\x99\xa9 / \xe6\x9c\xaa\xe9\xaa\x8c\xe7\x9b\xb2\xe5\x8c\xba / \xe5\xae\xb9\xe5\xbf\x8d\xe5\x80\xba\xe5\x8a\xa1",
+      "REPORT_MISREPRESENTATION",
+      "dao report kind=\xe4\xba\xa4\xe4\xbb\x98\xe4\xbd\x93\xe5\xbe\x81",
+      "weak_alerts > 0",
+      "\xe5\x8e\x9f\xe6\x96\x87\xe7\x9b\xb4\xe5\x91\x88\xe7\x94\xa8\xe6\x88\xb7",
+      "\xe7\xa6\x81\xe4\xb8\xbb\xe6\x8e\xa7\xe6\x94\xb9\xe5\x86\x99\xe8\xbd\xaf\xe5\x8c\x96",
+  };
+  const char *pcStart = NULL;
+  size_t uLineLen = 0u;
+  size_t uIdx = 0u;
+
+  SG_CHECK(DM_TRUE == dao__sg_validate_dao134_director_audit_guard(pcData),
+           "SG7b-DAO134 live template passes all 7 line-scoped director-audit invariants");
+  SG_CHECK(DM_TRUE == dao__sg_find_line_span_by_prefix(pcData, s_pcPrefix, &pcStart, &uLineLen),
+           "SG7b-DAO134 locates director-audit line");
+  if (NULL != pcStart)
+  {
+    for (uIdx = 0u; uIdx < (sizeof(s_apcReq) / sizeof(s_apcReq[0])); uIdx++)
+    {
+      dao_sb_st stLine;
+      dao_sb_st stMut;
+      const char *pcHit = NULL;
+      dao_sb_init(&stLine);
+      dao_sb_init(&stMut);
+      (void)dao_sb_append_n(&stLine, pcStart, uLineLen);
+      pcHit = (NULL != stLine.pcData) ? strstr(stLine.pcData, s_apcReq[uIdx]) : NULL;
+      SG_CHECK(NULL != pcHit, "SG7b-DAO134 mutation target exists inside scoped line");
+      if (NULL != pcHit)
+      {
+        size_t uAbsOff = (size_t)(pcStart - pcData) + (size_t)(pcHit - stLine.pcData);
+        size_t uTokLen = strlen(s_apcReq[uIdx]);
+        (void)dao_sb_append_n(&stMut, pcData, uAbsOff);
+        (void)dao_sb_append(&stMut, "X");
+        (void)dao_sb_append_n(&stMut, pcData + uAbsOff + uTokLen, uLen - (uAbsOff + uTokLen));
+        SG_CHECK(DM_FALSE == dao__sg_validate_dao134_director_audit_guard(stMut.pcData),
+                 "SG7b-DAO134 mutation removing line anchor MUST fail");
+      }
+      dao_sb_free(&stMut);
+      dao_sb_free(&stLine);
+    }
+  }
+  return;
+}
+
+/* Guard 7b (DAO-102/103/133/134): 体积 <=18432B、必含正反例/电报体/用户绝对最高豁免权与行级四轨锚点、0 嵌套中文括号、0 违禁词 */
 static void dao__sg_check_agents_inject_guard7b(dm_in const char *pcData, dm_in size_t uLen)
 {
   static const char *const s_apcForbidden[] = {
@@ -1040,6 +1394,8 @@ static void dao__sg_check_agents_inject_guard7b(dm_in const char *pcData, dm_in 
            "SG7b template includes DAO-112 desktop hygiene anchor");
   SG_CHECK((NULL != pcData) && (NULL != strstr(pcData, "user_quotes")),
            "SG7b template includes DAO-114 user_quotes anchor");
+  dao__sg_tc_dao133_redline_guard_mutations(pcData, uLen);
+  dao__sg_tc_dao134_director_audit_mutations(pcData, uLen);
 
   for (uIdx = 0u; (NULL != pcData) && (uIdx < uLen); uIdx++)
   {
@@ -1189,6 +1545,7 @@ int main(int argc, char **argv)
     dao__sg_tc_plugin_skill_sync(stRepo.pcData);
     dao__sg_tc_no_loose_shi_cards(stRepo.pcData);
     dao__sg_tc_agents_inject_sync(stRepo.pcData);
+    dao__sg_tc_dao133_ti_cards_guard(stRepo.pcData);
     if ((NULL != stBin.pcData) && ('\0' != stBin.pcData[0]))
     {
       dao__sg_tc_tool_count(stRepo.pcData, stBin.pcData);

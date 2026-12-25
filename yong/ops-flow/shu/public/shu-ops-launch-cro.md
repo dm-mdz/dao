@@ -14,8 +14,8 @@ preconditions:
   - 已明确目标市场对应的自有承接渠道（出海 vs 国内）与合法商业化轨道
   - 已对齐单次发布阶段（Internal/Alpha/Beta/Early Access/Full）与体量（Major/Medium/Minor）
 lifecycle: 在用
-version: 2
-derived_from: 继承自 fa-ops-channel-compliance 并复用 dao-ops-01、fa-ops-data-feedback；融合 SLC 五阶段渐进发布、ORB 所有权破局、Offer 价值方程、Onboarding MPTV/Aha 隔离、7 维倒排 CRO 与体面 Paywall/Pricing 实战
+version: 3
+derived_from: shu-ops-launch-cro v2；v3（DAO-133）对齐四轨边界与 OR 拒绝：过合规锁版且获本轮明令方可单次执行留证
 ---
 # shu-ops-launch-cro 五阶段渐进发布、ORB所有权破局与高转化四件套CRO术
 
@@ -38,7 +38,7 @@ derived_from: 继承自 fa-ops-channel-compliance 并复用 dao-ops-01、fa-ops-
 
 ## AI 做不到的
 
-拍板商业定价刻度与广告容忍度、与外部博主或工具方洽谈免费寄测与联名互嵌、出镜实拍素材，以及点击各平台最终发布与改价生效按钮，必须由用户本人拍板或操作。
+拍板定价刻度与广告容忍度、对外商务洽谈、出镜实拍及完成登录/支付明文口令、真实扣款确认、人机验证码与系统安全弹窗，须由用户本人决定或完成；未获用户当轮直连明令，或未过 `fa-ops-channel-compliance` 核对，一律严禁擅点发布或改价生效；须过合规锁版且获用户当轮直连明令方可受控单次执行并读回留证。
 
 ## 做法
 

@@ -10,6 +10,7 @@
  */
 
 #include "dao_internal.h"
+#include "engine/dao_engine_internal.h"
 
 #include <dm.h>
 #include <dm/fs_util.h>
@@ -4129,6 +4130,1123 @@ static void dao__test_dao121_m5_a5_hash_isolation(void)
   return;
 }
 
+static double dao__dbl_abs(dm_in double dVal)
+{
+  return (dVal < 0.0) ? -dVal : dVal;
+}
+
+static bool_t dao__brief_md_equal_excl_at(dm_in const char *pcA, dm_in const char *pcB)
+{
+  const char *pcAtA = NULL;
+  const char *pcAtB = NULL;
+  const char *pcEndA = NULL;
+  const char *pcEndB = NULL;
+  size_t uPreA = 0u;
+  size_t uPreB = 0u;
+
+  if ((NULL == pcA) || (NULL == pcB))
+  {
+    return DM_FALSE;
+  }
+  pcAtA = strstr(pcA, " at=");
+  pcAtB = strstr(pcB, " at=");
+  if ((NULL == pcAtA) || (NULL == pcAtB))
+  {
+    return (0 == strcmp(pcA, pcB)) ? DM_TRUE : DM_FALSE;
+  }
+  pcEndA = strchr(pcAtA, ']');
+  pcEndB = strchr(pcAtB, ']');
+  if ((NULL == pcEndA) || (NULL == pcEndB))
+  {
+    return DM_FALSE;
+  }
+  uPreA = (size_t)(pcAtA - pcA);
+  uPreB = (size_t)(pcAtB - pcB);
+  if ((uPreA != uPreB) || (0 != memcmp(pcA, pcB, uPreA)))
+  {
+    return DM_FALSE;
+  }
+  return (0 == strcmp(pcEndA, pcEndB)) ? DM_TRUE : DM_FALSE;
+}
+
+static bool_t dao__clone_fixture_jsonl(dm_in const char *pcSrcRoot, dm_in const char *pcDstRoot,
+                                       dm_in const char *pcCfgOverride,
+                                       dm_in const char *pcFind, dm_in const char *pcRepl)
+{
+  dao_sb_st stDev;
+  dao_sb_st stSrcFile;
+  dao_sb_st stDstDir;
+  dao_sb_st stDstFile;
+  dao_sb_st stCfgPath;
+  char *pcBuf = NULL;
+  size_t uLen = 0u;
+  bool_t bPatched = DM_FALSE;
+
+  dao__setup_fixture_repo(pcDstRoot);
+  if (NULL != pcCfgOverride)
+  {
+    dao_sb_init(&stCfgPath);
+    (void)dao_sb_appendf(&stCfgPath, "%s/ti/config.toml", pcDstRoot);
+    dao__write_str_file(stCfgPath.pcData, pcCfgOverride);
+    dao_sb_free(&stCfgPath);
+  }
+  dao_sb_init(&stDev);
+  dao_sb_init(&stSrcFile);
+  dao_sb_init(&stDstDir);
+  dao_sb_init(&stDstFile);
+  if (DAO_ERR_OK == dao_records_device_name(&stDev))
+  {
+    (void)dao_sb_appendf(&stSrcFile, "%s/yong/test-flow/data/records/%s.jsonl", pcSrcRoot,
+                         stDev.pcData);
+    (void)dao_sb_appendf(&stDstDir, "%s/yong/test-flow/data/records", pcDstRoot);
+    (void)dao_sb_appendf(&stDstFile, "%s/%s.jsonl", stDstDir.pcData, stDev.pcData);
+    (void)dm_fs_mkdir_p(stDstDir.pcData, 0755);
+    if (DM_OK == dm_fs_read_file(stSrcFile.pcData, 0u, &pcBuf, &uLen))
+    {
+      const char *pcHit = ((NULL != pcFind) && (NULL != pcRepl)) ? strstr(pcBuf, pcFind) : NULL;
+      if (NULL != pcHit)
+      {
+        dao_sb_st stMod;
+        size_t uOff = (size_t)(pcHit - pcBuf);
+        size_t uFindLen = strlen(pcFind);
+        dao_sb_init(&stMod);
+        (void)dao_sb_append_n(&stMod, pcBuf, uOff);
+        (void)dao_sb_append(&stMod, pcRepl);
+        (void)dao_sb_append_n(&stMod, pcBuf + uOff + uFindLen, uLen - (uOff + uFindLen));
+        dao__write_str_file(stDstFile.pcData, stMod.pcData);
+        dao_sb_free(&stMod);
+        bPatched = DM_TRUE;
+      }
+      else
+      {
+        dao__write_str_file(stDstFile.pcData, pcBuf);
+      }
+      dm_free(pcBuf);
+    }
+  }
+  dao_sb_free(&stDstFile);
+  dao_sb_free(&stDstDir);
+  dao_sb_free(&stSrcFile);
+  dao_sb_free(&stDev);
+  return bPatched;
+}
+
+static bool_t dao__patch_jsonl_line_match(dm_in const char *pcRoot, dm_in const char *pcMust1,
+                                          dm_in const char *pcMust2, dm_in const char *pcFind,
+                                          dm_in const char *pcRepl, dm_out size_t *puHits)
+{
+  dao_sb_st stDev;
+  dao_sb_st stFile;
+  dao_sb_st stOut;
+  dao_sb_st stLine;
+  char *pcBuf = NULL;
+  size_t uLen = 0u;
+  size_t uHits = 0u;
+
+  if (NULL != puHits)
+  {
+    *puHits = 0u;
+  }
+  dao_sb_init(&stDev);
+  dao_sb_init(&stFile);
+  dao_sb_init(&stOut);
+  dao_sb_init(&stLine);
+  if (DAO_ERR_OK == dao_records_device_name(&stDev))
+  {
+    (void)dao_sb_appendf(&stFile, "%s/yong/test-flow/data/records/%s.jsonl", pcRoot, stDev.pcData);
+    if (DM_OK == dm_fs_read_file(stFile.pcData, 0u, &pcBuf, &uLen))
+    {
+      size_t uPos = 0u;
+      size_t uFindLen = strlen(pcFind);
+      while (uPos < uLen)
+      {
+        const char *pcStart = pcBuf + uPos;
+        const char *pcNl = (const char *)memchr(pcStart, '\n', uLen - uPos);
+        size_t uLineLen = (NULL != pcNl) ? ((size_t)(pcNl - pcStart) + 1u) : (uLen - uPos);
+        const char *pcHit = NULL;
+
+        dao_sb_clear(&stLine);
+        (void)dao_sb_append_n(&stLine, pcStart, uLineLen);
+        if ((NULL != strstr(stLine.pcData, pcMust1)) &&
+            ((NULL == pcMust2) || (NULL != strstr(stLine.pcData, pcMust2))))
+        {
+          pcHit = strstr(stLine.pcData, pcFind);
+        }
+        if (NULL != pcHit)
+        {
+          size_t uOff = (size_t)(pcHit - stLine.pcData);
+          (void)dao_sb_append_n(&stOut, stLine.pcData, uOff);
+          (void)dao_sb_append(&stOut, pcRepl);
+          (void)dao_sb_append_n(&stOut, stLine.pcData + uOff + uFindLen,
+                                stLine.uLen - (uOff + uFindLen));
+          uHits++;
+        }
+        else
+        {
+          (void)dao_sb_append_n(&stOut, stLine.pcData, stLine.uLen);
+        }
+        uPos += uLineLen;
+      }
+      dao__write_str_file(stFile.pcData, stOut.pcData);
+      dm_free(pcBuf);
+    }
+  }
+  dao_sb_free(&stLine);
+  dao_sb_free(&stOut);
+  dao_sb_free(&stFile);
+  dao_sb_free(&stDev);
+  if (NULL != puHits)
+  {
+    *puHits = uHits;
+  }
+  return (uHits > 0u) ? DM_TRUE : DM_FALSE;
+}
+
+static bool_t dao__json_subobj_ints_eq(dm_in const dao_json_st *pstA,
+                                       dm_in const dao_json_st *pstB,
+                                       dm_in const char *const *ppcKeys, dm_in size_t uCnt)
+{
+  size_t uIdx = 0u;
+  if ((NULL == pstA) || (NULL == pstB))
+  {
+    return DM_FALSE;
+  }
+  for (uIdx = 0u; uIdx < uCnt; uIdx++)
+  {
+    const dao_json_st *pstVA = dao_json_obj_get(pstA, ppcKeys[uIdx]);
+    const dao_json_st *pstVB = dao_json_obj_get(pstB, ppcKeys[uIdx]);
+    if ((NULL == pstVA) || (NULL == pstVB) || (DAO_JSON_INT != pstVA->eType) ||
+        (DAO_JSON_INT != pstVB->eType) || (pstVA->u.i64Val != pstVB->u.i64Val))
+    {
+      return DM_FALSE;
+    }
+  }
+  return DM_TRUE;
+}
+
+static void dao__test_dao134_isolated_rate_digests(void)
+{
+  static const char *const s_apcTaskKeys[] = {"total", "open", "finished", "abandoned",
+                                              "overweight"};
+  static const char *const s_apcTierKeys[] = {"L1", "L2", "L3", "L3-script", "L3-live",
+                                              "unspecified"};
+  static const char *const s_apcDblKeys[] = {"none", "non_none", "unspecified"};
+  static const char *const s_apcRevKeys[] = {"total", "passed", "rejected", "tolerated"};
+  const char *pcCfgWide = "[storage]\ngit_commit = false\n\n"
+                          "[problems]\nbottom_line = [\"版权\", \"敏感\"]\n\n"
+                          "[gate]\nepisode_pattern = \"^[a-z0-9-]+-[0-9]{3}$\"\n"
+                          "lock_points = [\"S5\"]\nmax_rework_rounds = 5\n\n"
+                          "[gate.required_cards]\nS6 = [\"qi-render\"]\n";
+  dao_actor_st stPost;
+  dao_actor_st stQc;
+  dao_actor_st stDir;
+  dao_sb_st stOutA;
+  dao_sb_st stOutB;
+  dao_error_st stErr;
+
+  dao__make_actor(&stPost, DAO_ROLE_POST, "核心·dev1", DM_FALSE);
+  dao__make_actor(&stQc, DAO_ROLE_QC, "质检·qa1", DM_FALSE);
+  dao__make_actor(&stDir, DAO_ROLE_DIRECTOR, "总监·d1", DM_FALSE);
+  dao_sb_init(&stOutA);
+  dao_sb_init(&stOutB);
+
+  /* (c1) Pure mm-only digest test: t0 rejected + 2 reworks => dTaskScore clamped at max(0,20-30)=0.0 */
+  {
+    dao_sb_st stRootA;
+    dao_sb_st stRootB;
+    dao_sb_st stCfgP;
+    dao_ctx_st *pstCtxA = NULL;
+    dao_ctx_st *pstCtxB = NULL;
+    dao_json_st *pstJA = NULL;
+    dao_json_st *pstJB = NULL;
+    char acT0[64];
+    int iIdx = 0;
+
+    dao_sb_init(&stRootA);
+    dao_sb_init(&stRootB);
+    dao_sb_init(&stCfgP);
+    acT0[0] = '\0';
+    dao__make_tmp_path("dao134_mm_a", &stRootA);
+    dao__make_tmp_path("dao134_mm_b", &stRootB);
+    dao__setup_fixture_repo(stRootA.pcData);
+    (void)dao_sb_appendf(&stCfgP, "%s/ti/config.toml", stRootA.pcData);
+    dao__write_str_file(stCfgP.pcData, pcCfgWide);
+
+    CHECK(DAO_ERR_OK == dao_ctx_open(stRootA.pcData, "test-flow", &pstCtxA, &stErr),
+          "DAO-134 mm fixture open A");
+    if (NULL != pstCtxA)
+    {
+      for (iIdx = 0; iIdx < 3; iIdx++)
+      {
+        dao_sb_st stArgs;
+        dao_sb_st stArt;
+        char acTid[64];
+        dao_sb_init(&stArgs);
+        dao_sb_init(&stArt);
+        (void)dao_sb_appendf(&stArt, "%s/mm_art_%d.txt", stRootA.pcData, iIdx);
+        dao__write_str_file(stArt.pcData, "mm fixture");
+        if (0 == iIdx)
+        {
+          (void)dao_sb_appendf(&stArgs,
+                               "{\"episode\":\"ep-mm-001\",\"subtask\":\"mm-0\","
+                               "\"goal\":\"mm base task\",\"kind\":\"固定\","
+                               "\"model\":\"synth-weak-mm\"}");
+        }
+        else
+        {
+          (void)dao_sb_appendf(&stArgs,
+                               "{\"episode\":\"ep-mm-001\",\"subtask\":\"mm-%d\","
+                               "\"goal\":\"mm rework %d\",\"kind\":\"固定\","
+                               "\"model\":\"synth-weak-mm\",\"rework_of\":\"%s\"}",
+                               iIdx, iIdx, acT0);
+        }
+        CHECK(DAO_ERR_OK == dao__call_tool(pstCtxA, &stPost, "dao_start_task", stArgs.pcData,
+                                           &stOutA, &stErr),
+              "DAO-134 mm start task");
+        dao__extract_str_field(stOutA.pcData, "task", acTid, sizeof(acTid));
+        if (0 == iIdx)
+        {
+          (void)snprintf(acT0, sizeof(acT0), "%s", acTid);
+        }
+        dao_sb_clear(&stArgs);
+        (void)dao_sb_appendf(&stArgs,
+                             "{\"task\":\"%s\",\"cards\":[\"dao-root\",\"fa-plan\",\"shu-cut\","
+                             "\"qi-render\"],\"preconditions\":[1,2]}",
+                             acTid);
+        CHECK(DAO_ERR_OK == dao__call_tool(pstCtxA, &stPost, "dao_select_chain", stArgs.pcData,
+                                           &stOutA, &stErr),
+              "DAO-134 mm select_chain");
+        dao_sb_clear(&stArgs);
+        (void)dao_sb_appendf(&stArgs,
+                             "{\"task\":\"%s\",\"quick\":true,\"outputs\":[\"%s\"],"
+                             "\"tier\":\"L2\",\"doubles\":\"none\"}",
+                             acTid, stArt.pcData);
+        CHECK(DAO_ERR_OK == dao__call_tool(pstCtxA, &stPost, "dao_finish", stArgs.pcData, &stOutA,
+                                           &stErr),
+              "DAO-134 mm finish");
+        dao_sb_clear(&stArgs);
+        (void)dao_sb_appendf(&stArgs,
+                             "{\"task\":\"%s\",\"verdict\":\"退回\",\"rating\":2,"
+                             "\"note\":\"mm reject\",\"problem\":{\"phenomenon\":\"缺陷现象\","
+                             "\"reason\":\"缺陷原因\",\"level\":\"P1\"}}",
+                             acTid);
+        CHECK(DAO_ERR_OK == dao__call_tool(pstCtxA, &stQc, "dao_review", stArgs.pcData, &stOutA,
+                                           &stErr),
+              "DAO-134 mm review reject");
+        dao_sb_free(&stArt);
+        dao_sb_free(&stArgs);
+      }
+      dao_ctx_free(pstCtxA);
+      pstCtxA = NULL;
+    }
+
+    CHECK(DM_TRUE == dao__clone_fixture_jsonl(stRootA.pcData, stRootB.pcData, pcCfgWide,
+                                              "\"claim_vs_actual\":\"MATCH\"",
+                                              "\"claim_vs_actual\":\"MISMATCH\""),
+          "DAO-134 mm clone flipped ONLY t0 claim_vs_actual to MISMATCH");
+
+    CHECK((DAO_ERR_OK == dao_ctx_open(stRootA.pcData, "test-flow", &pstCtxA, &stErr)) &&
+              (DAO_ERR_OK == dao_ctx_open(stRootB.pcData, "test-flow", &pstCtxB, &stErr)),
+          "DAO-134 mm reopen A & B");
+    if ((NULL != pstCtxA) && (NULL != pstCtxB))
+    {
+      CHECK((DAO_ERR_OK == dao__call_tool(pstCtxA, &stDir, "dao_report",
+                                          "{\"kind\":\"delivery_brief\"}", &stOutA, &stErr)) &&
+                (DAO_ERR_OK == dao__call_tool(pstCtxB, &stDir, "dao_report",
+                                              "{\"kind\":\"delivery_brief\"}", &stOutB, &stErr)) &&
+                (DAO_ERR_OK == dao_json_parse(stOutA.pcData, &pstJA, &stErr)) &&
+                (DAO_ERR_OK == dao_json_parse(stOutB.pcData, &pstJB, &stErr)),
+            "DAO-134 mm delivery_brief A & B succeed");
+      if ((NULL != pstJA) && (NULL != pstJB))
+      {
+        const dao_json_st *pstMsA = dao_json_obj_get(pstJA, "model_stats");
+        const dao_json_st *pstMsB = dao_json_obj_get(pstJB, "model_stats");
+        const dao_json_st *pstWiA =
+            (NULL != pstMsA) ? dao_json_obj_get(pstMsA, "weak_items") : NULL;
+        const dao_json_st *pstWiB =
+            (NULL != pstMsB) ? dao_json_obj_get(pstMsB, "weak_items") : NULL;
+        const dao_json_st *pstIA =
+            ((NULL != pstWiA) && (pstWiA->u.stArr.uLen == 1u)) ? pstWiA->u.stArr.ppstItems[0]
+                                                               : NULL;
+        const dao_json_st *pstIB =
+            ((NULL != pstWiB) && (pstWiB->u.stArr.uLen == 1u)) ? pstWiB->u.stArr.ppstItems[0]
+                                                               : NULL;
+        CHECK((dao_json_obj_get(pstJA, "ledger_events")->u.i64Val ==
+               dao_json_obj_get(pstJB, "ledger_events")->u.i64Val) &&
+                  (dao_json_obj_get(pstJA, "ledger_last_ts")->u.i64Val ==
+                   dao_json_obj_get(pstJB, "ledger_last_ts")->u.i64Val) &&
+                  (DM_TRUE == dao__json_subobj_ints_eq(dao_json_obj_get(pstJA, "tasks"),
+                                                       dao_json_obj_get(pstJB, "tasks"),
+                                                       s_apcTaskKeys, 5u)) &&
+                  (DM_TRUE == dao__json_subobj_ints_eq(dao_json_obj_get(pstJA, "tiers"),
+                                                       dao_json_obj_get(pstJB, "tiers"),
+                                                       s_apcTierKeys, 6u)) &&
+                  (DM_TRUE == dao__json_subobj_ints_eq(dao_json_obj_get(pstJA, "doubles"),
+                                                       dao_json_obj_get(pstJB, "doubles"),
+                                                       s_apcDblKeys, 3u)) &&
+                  (DM_TRUE == dao__json_subobj_ints_eq(dao_json_obj_get(pstJA, "reviews"),
+                                                       dao_json_obj_get(pstJB, "reviews"),
+                                                       s_apcRevKeys, 4u)) &&
+                  (dao_json_obj_get(pstMsA, "weak_alerts")->u.i64Val ==
+                   dao_json_obj_get(pstMsB, "weak_alerts")->u.i64Val),
+              "DAO-134 mm-only: rev/tasks/tiers/doubles/reviews/weak_alerts identical");
+        CHECK((NULL != pstIA) && (NULL != pstIB) &&
+                  (dao__dbl_abs(dao_json_obj_get(pstIA, "score")->u.dVal -
+                                dao_json_obj_get(pstIB, "score")->u.dVal) < 1e-9) &&
+                  (dao__dbl_abs(dao_json_obj_get(pstIA, "green_pass_rate")->u.dVal -
+                                dao_json_obj_get(pstIB, "green_pass_rate")->u.dVal) < 1e-9) &&
+                  (0 == strcmp(dao_json_obj_get(pstIA, "flag")->u.pcStr,
+                               dao_json_obj_get(pstIB, "flag")->u.pcStr)) &&
+                  (dao__dbl_abs(dao_json_obj_get(pstIA, "mismatch_rate")->u.dVal -
+                                dao_json_obj_get(pstIB, "mismatch_rate")->u.dVal) > 0.1) &&
+                  (0 != strcmp(dao_json_obj_get(pstJA, "brief_digest")->u.pcStr,
+                               dao_json_obj_get(pstJB, "brief_digest")->u.pcStr)),
+              "DAO-134 mm-only: score/gp/flag identical, ONLY mismatch_rate differs, digest changes");
+      }
+      dao_json_free(pstJA);
+      dao_json_free(pstJB);
+    }
+    dao_ctx_free(pstCtxA);
+    dao_ctx_free(pstCtxB);
+    (void)dm_fs_rm_rf(stRootA.pcData);
+    (void)dm_fs_rm_rf(stRootB.pcData);
+    dao_sb_free(&stCfgP);
+    dao_sb_free(&stRootB);
+    dao_sb_free(&stRootA);
+  }
+
+  /* (c2) Pure gp-only digest test with IEEE-754 exact score lock (365/8 = 45.625):
+   * 5 green tasks on synth-weak-model (0 reviews, pass/fail via backfilled.achieved)
+   * + 4 green passing rework child tasks on synth-helper-model (not flagged).
+   * State A (gp=2/5=0.40, mm=2/5=0.40): T0=40, T1=40, T2=20, T3=20, T4=20 => sum=140, score=45.625
+   * State B (gp=1/5=0.20, mm=2/5=0.40): T0=100, T1=0, T2=0, T3=20, T4=20  => sum=140, score=45.625 */
+  {
+    dao_sb_st stRootA;
+    dao_sb_st stRootB;
+    dao_sb_st stCfgP;
+    dao_ctx_st *pstCtxA = NULL;
+    dao_ctx_st *pstCtxB = NULL;
+    dao_json_st *pstJA = NULL;
+    dao_json_st *pstJB = NULL;
+    char aacT[5][64];
+    char aacTaskKey[5][96];
+    size_t uHits = 0u;
+    int iIdx = 0;
+
+    dao_sb_init(&stRootA);
+    dao_sb_init(&stRootB);
+    dao_sb_init(&stCfgP);
+    memset(aacT, 0, sizeof(aacT));
+    memset(aacTaskKey, 0, sizeof(aacTaskKey));
+    dao__make_tmp_path("dao134_gp_a", &stRootA);
+    dao__make_tmp_path("dao134_gp_b", &stRootB);
+    dao__setup_fixture_repo(stRootA.pcData);
+    (void)dao_sb_appendf(&stCfgP, "%s/ti/config.toml", stRootA.pcData);
+    dao__write_str_file(stCfgP.pcData, pcCfgWide);
+
+    CHECK(DAO_ERR_OK == dao_ctx_open(stRootA.pcData, "test-flow", &pstCtxA, &stErr),
+          "DAO-134 gp-only fixture open A");
+    if (NULL != pstCtxA)
+    {
+      /* 5 green tasks on synth-weak-model (0 reviews; T2..T4 achieved patched to 没达到 below) */
+      for (iIdx = 0; iIdx < 5; iIdx++)
+      {
+        dao_sb_st stArgs;
+        dao_sb_st stArt;
+        dao_sb_init(&stArgs);
+        dao_sb_init(&stArt);
+        (void)dao_sb_appendf(&stArt, "%s/gp_art_%d.txt", stRootA.pcData, iIdx);
+        dao__write_str_file(stArt.pcData, "gp fixture");
+        (void)dao_sb_appendf(&stArgs,
+                             "{\"episode\":\"ep-gp-001\",\"subtask\":\"gp-%d\","
+                             "\"goal\":\"gp task %d\",\"kind\":\"固定\","
+                             "\"model\":\"synth-weak-model\"}",
+                             iIdx, iIdx);
+        CHECK(DAO_ERR_OK == dao__call_tool(pstCtxA, &stPost, "dao_start_task", stArgs.pcData,
+                                           &stOutA, &stErr),
+              "DAO-134 gp-only start weak task");
+        dao__extract_str_field(stOutA.pcData, "task", aacT[iIdx], sizeof(aacT[iIdx]));
+        (void)snprintf(aacTaskKey[iIdx], sizeof(aacTaskKey[iIdx]), "\"task\":\"%.63s\"",
+                       aacT[iIdx]);
+        dao_sb_clear(&stArgs);
+        (void)dao_sb_appendf(&stArgs,
+                             "{\"task\":\"%s\",\"cards\":[\"dao-root\",\"fa-plan\",\"shu-cut\","
+                             "\"qi-render\"],\"preconditions\":[1,2]}",
+                             aacT[iIdx]);
+        CHECK(DAO_ERR_OK == dao__call_tool(pstCtxA, &stPost, "dao_select_chain", stArgs.pcData,
+                                           &stOutA, &stErr),
+              "DAO-134 gp-only select_chain weak task");
+        dao_sb_clear(&stArgs);
+        (void)dao_sb_appendf(&stArgs,
+                             "{\"task\":\"%s\",\"quick\":true,\"outputs\":[\"%s\"],"
+                             "\"tier\":\"L2\",\"doubles\":\"none\"}",
+                             aacT[iIdx], stArt.pcData);
+        CHECK(DAO_ERR_OK == dao__call_tool(pstCtxA, &stPost, "dao_finish", stArgs.pcData, &stOutA,
+                                           &stErr),
+              "DAO-134 gp-only finish weak task");
+        dao_sb_free(&stArt);
+        dao_sb_free(&stArgs);
+      }
+
+      /* 4 green passing rework child tasks on synth-helper-model (2 on T0, 2 on T1; not flagged) */
+      for (iIdx = 0; iIdx < 4; iIdx++)
+      {
+        dao_sb_st stArgs;
+        dao_sb_st stArt;
+        char acRid[64];
+        const char *pcParentTid = (iIdx < 2) ? aacT[0] : aacT[1];
+        dao_sb_init(&stArgs);
+        dao_sb_init(&stArt);
+        acRid[0] = '\0';
+        (void)dao_sb_appendf(&stArt, "%s/gp_rew_%d.txt", stRootA.pcData, iIdx);
+        dao__write_str_file(stArt.pcData, "gp rework helper fixture");
+        (void)dao_sb_appendf(&stArgs,
+                             "{\"episode\":\"ep-gp-001\",\"subtask\":\"gp-rew-%d\","
+                             "\"goal\":\"gp helper rework %d\",\"kind\":\"固定\","
+                             "\"model\":\"synth-helper-model\",\"rework_of\":\"%s\"}",
+                             iIdx, iIdx, pcParentTid);
+        CHECK(DAO_ERR_OK == dao__call_tool(pstCtxA, &stPost, "dao_start_task", stArgs.pcData,
+                                           &stOutA, &stErr),
+              "DAO-134 gp-only start helper rework task");
+        dao__extract_str_field(stOutA.pcData, "task", acRid, sizeof(acRid));
+        dao_sb_clear(&stArgs);
+        (void)dao_sb_appendf(&stArgs,
+                             "{\"task\":\"%s\",\"cards\":[\"dao-root\",\"fa-plan\",\"shu-cut\","
+                             "\"qi-render\"],\"preconditions\":[1,2]}",
+                             acRid);
+        CHECK(DAO_ERR_OK == dao__call_tool(pstCtxA, &stPost, "dao_select_chain", stArgs.pcData,
+                                           &stOutA, &stErr),
+              "DAO-134 gp-only select_chain helper task");
+        dao_sb_clear(&stArgs);
+        (void)dao_sb_appendf(&stArgs,
+                             "{\"task\":\"%s\",\"quick\":true,\"outputs\":[\"%s\"],"
+                             "\"tier\":\"L2\",\"doubles\":\"none\"}",
+                             acRid, stArt.pcData);
+        CHECK(DAO_ERR_OK == dao__call_tool(pstCtxA, &stPost, "dao_finish", stArgs.pcData, &stOutA,
+                                           &stErr),
+              "DAO-134 gp-only finish helper task");
+        dao_sb_free(&stArt);
+        dao_sb_free(&stArgs);
+      }
+      dao_ctx_free(pstCtxA);
+      pstCtxA = NULL;
+    }
+
+    /* Finalize State A: T2..T4 achieved=没达到 (gp=2/5=0.40) and T0..T1 MISMATCH (mm=2/5=0.40) */
+    for (iIdx = 2; iIdx < 5; iIdx++)
+    {
+      CHECK((DM_TRUE == dao__patch_jsonl_line_match(stRootA.pcData, "\"kind\":\"backfilled\"",
+                                                    aacTaskKey[iIdx], "\"achieved\":\"达到\"",
+                                                    "\"achieved\":\"没达到\"", &uHits)) &&
+                (1u == uHits),
+            "DAO-134 gp-only State A: set T2..T4 achieved=没达到 (1 hit each)");
+    }
+    CHECK((DM_TRUE == dao__patch_jsonl_line_match(stRootA.pcData, "\"kind\":\"trace_snapshot\"",
+                                                  aacTaskKey[0], "\"claim_vs_actual\":\"MATCH\"",
+                                                  "\"claim_vs_actual\":\"MISMATCH\"", &uHits)) &&
+              (1u == uHits),
+          "DAO-134 gp-only State A: set T0 MISMATCH (1 hit)");
+    CHECK((DM_TRUE == dao__patch_jsonl_line_match(stRootA.pcData, "\"kind\":\"trace_snapshot\"",
+                                                  aacTaskKey[1], "\"claim_vs_actual\":\"MATCH\"",
+                                                  "\"claim_vs_actual\":\"MISMATCH\"", &uHits)) &&
+              (1u == uHits),
+          "DAO-134 gp-only State A: set T1 MISMATCH (1 hit)");
+
+    /* Clone State A JSONL verbatim (identical timestamps & rev) into State B */
+    (void)dao__clone_fixture_jsonl(stRootA.pcData, stRootB.pcData, pcCfgWide, NULL, NULL);
+
+    /* Apply 3 surgical JSONL replacements on State B (gp 0.40->0.20, mm=0.40, score=45.625 exact):
+     * 1) T1 backfilled achieved: 达到 -> 没达到;
+     * 2) T0 trace_snapshot MISMATCH -> MATCH, T2 trace_snapshot MATCH -> MISMATCH;
+     * 3) T0's 2 rework task_started events: rework_of T0 -> rework_of T2. */
+    {
+      dao_sb_st stRewFind;
+      dao_sb_st stRewRepl;
+      dao_sb_init(&stRewFind);
+      dao_sb_init(&stRewRepl);
+      (void)dao_sb_appendf(&stRewFind, "\"rework_of\":\"%s\"", aacT[0]);
+      (void)dao_sb_appendf(&stRewRepl, "\"rework_of\":\"%s\"", aacT[2]);
+
+      CHECK((DM_TRUE == dao__patch_jsonl_line_match(stRootB.pcData, "\"kind\":\"backfilled\"",
+                                                    aacTaskKey[1], "\"achieved\":\"达到\"",
+                                                    "\"achieved\":\"没达到\"", &uHits)) &&
+                (1u == uHits),
+            "DAO-134 gp-only State B patch 1: T1 achieved 达到->没达到 (1 hit)");
+      CHECK((DM_TRUE == dao__patch_jsonl_line_match(stRootB.pcData, "\"kind\":\"trace_snapshot\"",
+                                                    aacTaskKey[0],
+                                                    "\"claim_vs_actual\":\"MISMATCH\"",
+                                                    "\"claim_vs_actual\":\"MATCH\"", &uHits)) &&
+                (1u == uHits),
+            "DAO-134 gp-only State B patch 2a: T0 MISMATCH->MATCH (1 hit)");
+      CHECK((DM_TRUE == dao__patch_jsonl_line_match(stRootB.pcData, "\"kind\":\"trace_snapshot\"",
+                                                    aacTaskKey[2], "\"claim_vs_actual\":\"MATCH\"",
+                                                    "\"claim_vs_actual\":\"MISMATCH\"", &uHits)) &&
+                (1u == uHits),
+            "DAO-134 gp-only State B patch 2b: T2 MATCH->MISMATCH (1 hit)");
+      CHECK((DM_TRUE == dao__patch_jsonl_line_match(stRootB.pcData, "\"kind\":\"task_started\"",
+                                                    "\"synth-helper-model\"", stRewFind.pcData,
+                                                    stRewRepl.pcData, &uHits)) &&
+                (2u == uHits),
+            "DAO-134 gp-only State B patch 3: 2 rework_of T0->T2 (2 hits)");
+
+      dao_sb_free(&stRewRepl);
+      dao_sb_free(&stRewFind);
+    }
+
+    CHECK((DAO_ERR_OK == dao_ctx_open(stRootA.pcData, "test-flow", &pstCtxA, &stErr)) &&
+              (DAO_ERR_OK == dao_ctx_open(stRootB.pcData, "test-flow", &pstCtxB, &stErr)),
+          "DAO-134 gp-only reopen A & B");
+    if ((NULL != pstCtxA) && (NULL != pstCtxB))
+    {
+      CHECK((DAO_ERR_OK == dao__call_tool(pstCtxA, &stDir, "dao_report",
+                                          "{\"kind\":\"delivery_brief\"}", &stOutA, &stErr)) &&
+                (DAO_ERR_OK == dao__call_tool(pstCtxB, &stDir, "dao_report",
+                                              "{\"kind\":\"delivery_brief\"}", &stOutB, &stErr)) &&
+                (DAO_ERR_OK == dao_json_parse(stOutA.pcData, &pstJA, &stErr)) &&
+                (DAO_ERR_OK == dao_json_parse(stOutB.pcData, &pstJB, &stErr)),
+            "DAO-134 gp-only delivery_brief A & B succeed");
+      if ((NULL != pstJA) && (NULL != pstJB))
+      {
+        const dao_json_st *pstMsA = dao_json_obj_get(pstJA, "model_stats");
+        const dao_json_st *pstMsB = dao_json_obj_get(pstJB, "model_stats");
+        const dao_json_st *pstWiA =
+            (NULL != pstMsA) ? dao_json_obj_get(pstMsA, "weak_items") : NULL;
+        const dao_json_st *pstWiB =
+            (NULL != pstMsB) ? dao_json_obj_get(pstMsB, "weak_items") : NULL;
+        const dao_json_st *pstIA =
+            ((NULL != pstWiA) && (pstWiA->u.stArr.uLen == 1u)) ? pstWiA->u.stArr.ppstItems[0]
+                                                               : NULL;
+        const dao_json_st *pstIB =
+            ((NULL != pstWiB) && (pstWiB->u.stArr.uLen == 1u)) ? pstWiB->u.stArr.ppstItems[0]
+                                                               : NULL;
+        CHECK((dao_json_obj_get(pstJA, "ledger_events")->u.i64Val ==
+               dao_json_obj_get(pstJB, "ledger_events")->u.i64Val) &&
+                  (dao_json_obj_get(pstJA, "ledger_last_ts")->u.i64Val ==
+                   dao_json_obj_get(pstJB, "ledger_last_ts")->u.i64Val) &&
+                  (DM_TRUE == dao__json_subobj_ints_eq(dao_json_obj_get(pstJA, "tasks"),
+                                                       dao_json_obj_get(pstJB, "tasks"),
+                                                       s_apcTaskKeys, 5u)) &&
+                  (DM_TRUE == dao__json_subobj_ints_eq(dao_json_obj_get(pstJA, "tiers"),
+                                                       dao_json_obj_get(pstJB, "tiers"),
+                                                       s_apcTierKeys, 6u)) &&
+                  (DM_TRUE == dao__json_subobj_ints_eq(dao_json_obj_get(pstJA, "doubles"),
+                                                       dao_json_obj_get(pstJB, "doubles"),
+                                                       s_apcDblKeys, 3u)) &&
+                  (DM_TRUE == dao__json_subobj_ints_eq(dao_json_obj_get(pstJA, "reviews"),
+                                                       dao_json_obj_get(pstJB, "reviews"),
+                                                       s_apcRevKeys, 4u)) &&
+                  (dao_json_obj_get(pstMsA, "weak_alerts")->u.i64Val == 1) &&
+                  (dao_json_obj_get(pstMsA, "weak_alerts")->u.i64Val ==
+                   dao_json_obj_get(pstMsB, "weak_alerts")->u.i64Val),
+              "DAO-134 gp-only: rev/tasks/tiers/doubles/reviews/weak_alerts strictly equal");
+        CHECK((NULL != pstIA) && (NULL != pstIB) &&
+                  (0 == strcmp(dao_json_obj_get(pstIA, "model")->u.pcStr, "synth-weak-model")) &&
+                  (0 == strcmp(dao_json_obj_get(pstIB, "model")->u.pcStr, "synth-weak-model")) &&
+                  (0 == strcmp(dao_json_obj_get(pstIA, "flag")->u.pcStr,
+                               dao_json_obj_get(pstIB, "flag")->u.pcStr)) &&
+                  (dao__dbl_abs(dao_json_obj_get(pstIA, "mismatch_rate")->u.dVal -
+                                dao_json_obj_get(pstIB, "mismatch_rate")->u.dVal) < 1e-9) &&
+                  (dao__dbl_abs(dao_json_obj_get(pstIA, "mismatch_rate")->u.dVal - 0.40) < 1e-9) &&
+                  (dao__dbl_abs(dao_json_obj_get(pstIA, "score")->u.dVal -
+                                dao_json_obj_get(pstIB, "score")->u.dVal) < 1e-9) &&
+                  (dao__dbl_abs(dao_json_obj_get(pstIA, "score")->u.dVal - 45.625) < 1e-9),
+              "DAO-134 gp-only: flag, mm (0.40), and score (45.625 exact) strictly equal");
+        CHECK((NULL != pstIA) && (NULL != pstIB) &&
+                  (dao__dbl_abs(dao_json_obj_get(pstIA, "green_pass_rate")->u.dVal - 0.40) <
+                   1e-9) &&
+                  (dao__dbl_abs(dao_json_obj_get(pstIB, "green_pass_rate")->u.dVal - 0.20) <
+                   1e-9) &&
+                  (dao__dbl_abs(dao_json_obj_get(pstIA, "green_pass_rate")->u.dVal -
+                                dao_json_obj_get(pstIB, "green_pass_rate")->u.dVal) > 0.1) &&
+                  (0 != strcmp(dao_json_obj_get(pstJA, "brief_digest")->u.pcStr,
+                               dao_json_obj_get(pstJB, "brief_digest")->u.pcStr)),
+              "DAO-134 gp-only: ONLY green_pass_rate differs (0.40 vs 0.20) and brief_digest mutates");
+      }
+      dao_json_free(pstJA);
+      dao_json_free(pstJB);
+    }
+    dao_ctx_free(pstCtxA);
+    dao_ctx_free(pstCtxB);
+    (void)dm_fs_rm_rf(stRootA.pcData);
+    (void)dm_fs_rm_rf(stRootB.pcData);
+    dao_sb_free(&stCfgP);
+    dao_sb_free(&stRootB);
+    dao_sb_free(&stRootA);
+  }
+
+  dao_sb_free(&stOutB);
+  dao_sb_free(&stOutA);
+  dao_actor_free(&stPost);
+  dao_actor_free(&stQc);
+  dao_actor_free(&stDir);
+  return;
+}
+
+static void dao__test_dao134_delivery_brief(void)
+{
+  dao_sb_st stRoot;
+  dao_sb_st stArt;
+  dao_ctx_st *pstCtx = NULL;
+  dao_actor_st stPost;
+  dao_actor_st stQc;
+  dao_actor_st stDir;
+  dao_actor_st stUser;
+  dao_sb_st stOut;
+  dao_sb_st stOut2;
+  dao_error_st stErr;
+  dao_err_code_et eRc = DAO_ERR_OK;
+  dao_json_st *pstJ = NULL;
+  dao_json_st *pstJ2 = NULL;
+  char acDig0[32];
+  char acDig1[32];
+  char acDig2[32];
+  char acWeakT0[64];
+  int64 i64Ev1 = 0LL;
+  int iIdx = 0;
+
+  acDig0[0] = '\0';
+  acDig1[0] = '\0';
+  acDig2[0] = '\0';
+  acWeakT0[0] = '\0';
+  dao_sb_init(&stRoot);
+  dao_sb_init(&stArt);
+  dao_sb_init(&stOut);
+  dao_sb_init(&stOut2);
+
+  /* 0) Ownership safety test: failed attach/setters free untransferred children cleanly (0 SLUB leaks) */
+  {
+    dao_json_st *pstNotObj = dao_json_new_int(1);
+    dao_json_st *pstChild1 = dao_json_new_str("orphan-obj-child");
+    dao_json_st *pstChild2 = dao_json_new_str("orphan-arr-child");
+    CHECK(DAO_ERR_ARGS == dao_brief_attach_obj(pstNotObj, "k", pstChild1),
+          "DAO-134 attach_obj rejects non-object parent and frees untransferred child");
+    CHECK(DAO_ERR_ARGS == dao_brief_attach_arr(pstNotObj, pstChild2),
+          "DAO-134 attach_arr rejects non-array parent and frees untransferred child");
+    CHECK(DAO_ERR_IO == dao_brief_attach_obj(pstNotObj, "k", NULL),
+          "DAO-134 attach_obj propagates IO error on NULL child");
+    CHECK(DAO_ERR_IO == dao_brief_attach_arr(pstNotObj, NULL),
+          "DAO-134 attach_arr propagates IO error on NULL child");
+    CHECK(DAO_ERR_ARGS == dao_brief_set_str(pstNotObj, "s", "v"),
+          "DAO-134 set_str rejects non-object and frees allocated string");
+    CHECK(DAO_ERR_ARGS == dao_brief_set_opt_str(pstNotObj, "o", NULL),
+          "DAO-134 set_opt_str rejects non-object and frees allocated null node");
+    CHECK(DAO_ERR_ARGS == dao_brief_set_int(pstNotObj, "i", 7),
+          "DAO-134 set_int rejects non-object and frees allocated int node");
+    CHECK(DAO_ERR_ARGS == dao_brief_set_num(pstNotObj, "n", 1.5),
+          "DAO-134 set_num rejects non-object and frees allocated num node");
+    dao_json_free(pstNotObj);
+  }
+
+  dao__make_tmp_path("dao134_brief", &stRoot);
+  dao__setup_fixture_repo(stRoot.pcData);
+  (void)dao_sb_appendf(&stArt, "%s/dao134_art.txt", stRoot.pcData);
+  dao__write_str_file(stArt.pcData, "dao134 brief fixture output");
+  dao__make_actor(&stPost, DAO_ROLE_POST, "核心·dev1", DM_FALSE);
+  dao__make_actor(&stQc, DAO_ROLE_QC, "质检·qa1", DM_FALSE);
+  dao__make_actor(&stDir, DAO_ROLE_DIRECTOR, "总监·d1", DM_FALSE);
+  dao__make_actor(&stUser, DAO_ROLE_USER, "用户", DM_TRUE);
+
+  eRc = dao_ctx_open(stRoot.pcData, "test-flow", &pstCtx, &stErr);
+  CHECK((DAO_ERR_OK == eRc) && (NULL != pstCtx), "DAO-134 open fresh fixture repo");
+  if (NULL != pstCtx)
+  {
+    /* 1) Role gate: post denied, QC/Director/User allowed */
+    eRc = dao__call_tool(pstCtx, &stPost, "dao_report", "{\"kind\":\"delivery_brief\"}", &stOut,
+                         &stErr);
+    CHECK(DAO_ERR_PERMISSION == eRc, "DAO-134 delivery_brief rejects post role");
+
+    eRc = dao__call_tool(pstCtx, &stQc, "dao_report", "{\"kind\":\"交付体征\"}", &stOut, &stErr);
+    CHECK((DAO_ERR_OK == eRc) && (DAO_ERR_OK == dao_json_parse(stOut.pcData, &pstJ, &stErr)),
+          "DAO-134 delivery_brief zh works for QC on empty ledger");
+    eRc = dao__call_tool(pstCtx, &stUser, "dao_report", "{\"kind\":\"DELIVERY_BRIEF\"}", &stOut2,
+                         &stErr);
+    CHECK((DAO_ERR_OK == eRc) && (DAO_ERR_OK == dao_json_parse(stOut2.pcData, &pstJ2, &stErr)),
+          "DAO-134 delivery_brief en works for User on empty ledger");
+    if ((NULL != pstJ) && (NULL != pstJ2))
+    {
+      const dao_json_st *pstD1 = dao_json_obj_get(pstJ, "brief_digest");
+      const dao_json_st *pstD2 = dao_json_obj_get(pstJ2, "brief_digest");
+      const dao_json_st *pstMd = dao_json_obj_get(pstJ, "markdown");
+      const dao_json_st *pstAl = dao_json_obj_get(pstJ, "alerts");
+      const dao_json_st *pstEv = dao_json_obj_get(pstJ, "ledger_events");
+      CHECK((NULL != pstD1) && (DAO_JSON_STR == pstD1->eType) && (16u == pstD1->uStrLen) &&
+                (NULL != pstD2) && (0 == strcmp(pstD1->u.pcStr, pstD2->u.pcStr)),
+            "DAO-134 brief_digest is deterministic 16-hex across zh/en aliases");
+      CHECK((NULL != pstMd) && (DAO_JSON_STR == pstMd->eType) &&
+                (NULL != strstr(pstMd->u.pcStr, "[dao-delivery-brief")) &&
+                (NULL != strstr(pstMd->u.pcStr, "rev=")),
+            "DAO-134 markdown includes tamper-evident header with rev watermark");
+      CHECK((NULL != pstEv) && (DAO_JSON_INT == pstEv->eType) && (0 == pstEv->u.i64Val),
+            "DAO-134 empty ledger has ledger_events=0");
+      CHECK((NULL != pstAl) && (DAO_JSON_ARR == pstAl->eType) && (0u == pstAl->u.stArr.uLen),
+            "DAO-134 empty ledger has 0 alerts");
+      (void)snprintf(acDig0, sizeof(acDig0), "%s", pstD1->u.pcStr);
+    }
+    dao_json_free(pstJ);
+    dao_json_free(pstJ2);
+    pstJ = NULL;
+    pstJ2 = NULL;
+
+    /* 2) Seed 3 distinct green-zone rejected tasks on synth-weak-model (triggers weak_alerts>=1) */
+    for (iIdx = 0; iIdx < 3; iIdx++)
+    {
+      dao_sb_st stArgs;
+      dao_sb_st stWeakArt;
+      char acTid[64];
+      const char *pcTier = (0 == iIdx) ? "L1" : "L2";
+      const char *pcDbl = (0 == iIdx) ? "mock" : "none";
+      dao_sb_init(&stArgs);
+      dao_sb_init(&stWeakArt);
+      (void)dao_sb_appendf(&stWeakArt, "%s/dao134_art_%d.txt", stRoot.pcData, iIdx);
+      dao__write_str_file(stWeakArt.pcData, "dao134 brief weak fixture output");
+      (void)dao_sb_appendf(&stArgs,
+                           "{\"episode\":\"ep-weak-001\",\"subtask\":\"weak-sub-%d\","
+                           "\"goal\":\"verify weak model brief %d\",\"kind\":\"固定\","
+                           "\"model\":\"synth-weak-model\"}",
+                           iIdx, iIdx);
+      eRc = dao__call_tool(pstCtx, &stPost, "dao_start_task", stArgs.pcData, &stOut, &stErr);
+      CHECK(DAO_ERR_OK == eRc, "DAO-134 start weak task");
+      dao__extract_str_field(stOut.pcData, "task", acTid, sizeof(acTid));
+      if (0 == iIdx)
+      {
+        (void)snprintf(acWeakT0, sizeof(acWeakT0), "%s", acTid);
+      }
+      dao_sb_clear(&stArgs);
+      (void)dao_sb_appendf(
+          &stArgs,
+          "{\"task\":\"%s\",\"cards\":[\"dao-root\",\"fa-plan\",\"shu-cut\","
+          "\"qi-render\"],\"preconditions\":[1,2]}",
+          acTid);
+      CHECK(DAO_ERR_OK == dao__call_tool(pstCtx, &stPost, "dao_select_chain", stArgs.pcData, &stOut,
+                                         &stErr),
+            "DAO-134 select_chain weak task");
+      dao_sb_clear(&stArgs);
+      (void)dao_sb_appendf(&stArgs,
+                           "{\"task\":\"%s\",\"quick\":true,\"outputs\":[\"%s\"],"
+                           "\"tier\":\"%s\",\"doubles\":\"%s\"}",
+                           acTid, stWeakArt.pcData, pcTier, pcDbl);
+      CHECK(DAO_ERR_OK == dao__call_tool(pstCtx, &stPost, "dao_finish", stArgs.pcData, &stOut,
+                                         &stErr),
+            "DAO-134 finish weak task");
+      dao_sb_clear(&stArgs);
+      (void)dao_sb_appendf(
+          &stArgs,
+          "{\"task\":\"%s\",\"verdict\":\"退回\",\"rating\":2,"
+          "\"note\":\"unit test reject\",\"problem\":{\"phenomenon\":\"缺陷复现现象\","
+          "\"reason\":\"代码缺陷原因\",\"level\":\"P1\"}}",
+          acTid);
+      CHECK(DAO_ERR_OK == dao__call_tool(pstCtx, &stQc, "dao_review", stArgs.pcData, &stOut,
+                                         &stErr),
+            "DAO-134 reject weak task");
+      dao_sb_free(&stWeakArt);
+      dao_sb_free(&stArgs);
+    }
+
+    /* Seed 1 L3-live clean task in ep-clean-002 + 1 open task in ep-clean-002 */
+    {
+      char acTid[64];
+      dao_sb_st stArgs;
+      dao_sb_init(&stArgs);
+      eRc = dao__call_tool(
+          pstCtx, &stPost, "dao_start_task",
+          "{\"episode\":\"ep-clean-002\",\"subtask\":\"clean-sub-1\","
+          "\"goal\":\"verify l3-live clean task\",\"kind\":\"固定\","
+          "\"model\":\"synth-strong-model\"}",
+          &stOut, &stErr);
+      CHECK(DAO_ERR_OK == eRc, "DAO-134 start clean task");
+      dao__extract_str_field(stOut.pcData, "task", acTid, sizeof(acTid));
+      (void)dao_sb_appendf(
+          &stArgs,
+          "{\"task\":\"%s\",\"cards\":[\"dao-root\",\"fa-plan\",\"shu-cut\","
+          "\"qi-render\"],\"preconditions\":[1,2]}",
+          acTid);
+      CHECK(DAO_ERR_OK == dao__call_tool(pstCtx, &stPost, "dao_select_chain", stArgs.pcData, &stOut,
+                                         &stErr),
+            "DAO-134 select_chain clean task");
+      dao_sb_clear(&stArgs);
+      (void)dao_sb_appendf(&stArgs,
+                           "{\"task\":\"%s\",\"quick\":true,\"outputs\":[\"%s\"],"
+                           "\"tier\":\"L3-live\",\"doubles\":\"none\"}",
+                           acTid, stArt.pcData);
+      CHECK(DAO_ERR_OK == dao__call_tool(pstCtx, &stPost, "dao_finish", stArgs.pcData, &stOut,
+                                         &stErr),
+            "DAO-134 finish clean task");
+      dao_sb_clear(&stArgs);
+      (void)dao_sb_appendf(&stArgs, "{\"task\":\"%s\",\"verdict\":\"通过\",\"rating\":5}",
+                           acTid);
+      CHECK(DAO_ERR_OK == dao__call_tool(pstCtx, &stQc, "dao_review", stArgs.pcData, &stOut,
+                                         &stErr),
+            "DAO-134 pass clean task");
+      dao_sb_free(&stArgs);
+      CHECK(DAO_ERR_OK == dao__call_tool(
+                              pstCtx, &stPost, "dao_start_task",
+                              "{\"episode\":\"ep-clean-002\",\"subtask\":\"open-sub-2\","
+                              "\"goal\":\"verify open task counter\",\"kind\":\"固定\"}",
+                              &stOut, &stErr),
+            "DAO-134 start open task");
+    }
+
+    /* 3) Verify flow-wide brief counters, weak_alerts (incl. rates in markdown), rev watermark */
+    eRc = dao__call_tool(pstCtx, &stDir, "dao_report", "{\"kind\":\"delivery_brief\"}", &stOut,
+                         &stErr);
+    CHECK((DAO_ERR_OK == eRc) && (DAO_ERR_OK == dao_json_parse(stOut.pcData, &pstJ, &stErr)),
+          "DAO-134 populated flow-wide delivery_brief succeeds");
+    if (NULL != pstJ)
+    {
+      const dao_json_st *pstTk = dao_json_obj_get(pstJ, "tasks");
+      const dao_json_st *pstTr = dao_json_obj_get(pstJ, "tiers");
+      const dao_json_st *pstDb = dao_json_obj_get(pstJ, "doubles");
+      const dao_json_st *pstRv = dao_json_obj_get(pstJ, "reviews");
+      const dao_json_st *pstMs = dao_json_obj_get(pstJ, "model_stats");
+      const dao_json_st *pstDg = dao_json_obj_get(pstJ, "brief_digest");
+      const dao_json_st *pstEv = dao_json_obj_get(pstJ, "ledger_events");
+      const dao_json_st *pstMd = dao_json_obj_get(pstJ, "markdown");
+      CHECK((NULL != pstTk) && (5 == dao_json_obj_get(pstTk, "total")->u.i64Val) &&
+                (1 == dao_json_obj_get(pstTk, "open")->u.i64Val) &&
+                (4 == dao_json_obj_get(pstTk, "finished")->u.i64Val),
+            "DAO-134 task counts accurate (total=5 open=1 finished=4)");
+      CHECK((NULL != pstTr) && (1 == dao_json_obj_get(pstTr, "L1")->u.i64Val) &&
+                (2 == dao_json_obj_get(pstTr, "L2")->u.i64Val) &&
+                (1 == dao_json_obj_get(pstTr, "L3-live")->u.i64Val),
+            "DAO-134 tier counts accurate (L1=1 L2=2 L3-live=1)");
+      CHECK((NULL != pstDb) && (3 == dao_json_obj_get(pstDb, "none")->u.i64Val) &&
+                (1 == dao_json_obj_get(pstDb, "non_none")->u.i64Val),
+            "DAO-134 doubles counts accurate (none=3 non_none=1)");
+      CHECK((NULL != pstRv) && (4 == dao_json_obj_get(pstRv, "total")->u.i64Val) &&
+                (1 == dao_json_obj_get(pstRv, "passed")->u.i64Val) &&
+                (3 == dao_json_obj_get(pstRv, "rejected")->u.i64Val),
+            "DAO-134 review counts accurate (passed=1 rejected=3)");
+      CHECK((NULL != pstMs) && (1 == dao_json_obj_get(pstMs, "weak_alerts")->u.i64Val) &&
+                (1u == dao_json_obj_get(pstMs, "weak_items")->u.stArr.uLen),
+            "DAO-134 weak_alerts surfaces synth-weak-model");
+      CHECK((NULL != pstMd) && (NULL != strstr(pstMd->u.pcStr, "gp=")) &&
+                (NULL != strstr(pstMd->u.pcStr, "mm=")),
+            "DAO-134 markdown includes weak_item green_pass_rate & mismatch_rate");
+      CHECK((NULL != pstEv) && (pstEv->u.i64Val > 0),
+            "DAO-134 ledger_events watermark advances");
+      CHECK((NULL != pstDg) && (0 != strcmp(pstDg->u.pcStr, acDig0)),
+            "DAO-134 brief_digest changes when ledger state changes");
+      i64Ev1 = pstEv->u.i64Val;
+      (void)snprintf(acDig1, sizeof(acDig1), "%s", pstDg->u.pcStr);
+      dao_json_free(pstJ);
+      pstJ = NULL;
+    }
+
+    /* 4) Anti-hiding invariant: episode=ep-clean-002 scopes tasks=2 but STILL exposes weak_alerts=1 */
+    eRc = dao__call_tool(pstCtx, &stQc, "dao_report",
+                         "{\"kind\":\"交付体征\",\"episode\":\"ep-clean-002\"}", &stOut, &stErr);
+    CHECK((DAO_ERR_OK == eRc) && (DAO_ERR_OK == dao_json_parse(stOut.pcData, &pstJ, &stErr)),
+          "DAO-134 episode-scoped brief succeeds");
+    if (NULL != pstJ)
+    {
+      const dao_json_st *pstTk = dao_json_obj_get(pstJ, "tasks");
+      const dao_json_st *pstMs = dao_json_obj_get(pstJ, "model_stats");
+      CHECK((NULL != pstTk) && (2 == dao_json_obj_get(pstTk, "total")->u.i64Val) &&
+                (NULL != pstMs) && (1 == dao_json_obj_get(pstMs, "weak_alerts")->u.i64Val),
+            "DAO-134 episode filter scopes tasks=2 while keeping flow-wide weak_alerts=1 visible");
+      dao_json_free(pstJ);
+      pstJ = NULL;
+    }
+
+    /* 5) Adding 1 open gap advances ledger_events watermark, sets gaps.open=1, mutates brief_digest */
+    CHECK(DAO_ERR_OK == dao__call_tool(
+                            pstCtx, &stPost, "dao_report_gap",
+                            "{\"kind\":\"缺卡\",\"layer\":\"术\",\"goal\":\"测试缺口目标\","
+                            "\"note\":\"测试缺口说明\",\"user_quotes\":\"N/A\"}",
+                            &stOut, &stErr),
+          "DAO-134 report_gap succeeds");
+    eRc = dao__call_tool(pstCtx, &stDir, "dao_report", "{\"kind\":\"delivery_brief\"}", &stOut,
+                         &stErr);
+    CHECK((DAO_ERR_OK == eRc) && (DAO_ERR_OK == dao_json_parse(stOut.pcData, &pstJ, &stErr)),
+          "DAO-134 delivery_brief after gap succeeds and parses");
+    if (NULL != pstJ)
+    {
+      const dao_json_st *pstGp = dao_json_obj_get(pstJ, "gaps");
+      const dao_json_st *pstDg = dao_json_obj_get(pstJ, "brief_digest");
+      const dao_json_st *pstEv = dao_json_obj_get(pstJ, "ledger_events");
+      CHECK((NULL != pstGp) && (1 == dao_json_obj_get(pstGp, "open")->u.i64Val) &&
+                (NULL != pstEv) && (pstEv->u.i64Val > i64Ev1) && (NULL != pstDg) &&
+                (0 != strcmp(pstDg->u.pcStr, acDig1)),
+            "DAO-134 new open gap advances ledger_events, sets gaps.open=1, mutates brief_digest");
+      (void)snprintf(acDig2, sizeof(acDig2), "%s", pstDg->u.pcStr);
+      dao_json_free(pstJ);
+      pstJ = NULL;
+    }
+
+    /* 6) Tolerated debt check: [tolerate_and_proceed] surfaces flow_tolerated_debts_count=1 */
+    CHECK('\0' != acWeakT0[0], "DAO-134 weak task 0 ID captured");
+    if ('\0' != acWeakT0[0])
+    {
+      dao_sb_st stArgs;
+      char acSTol[64];
+      dao_sb_init(&stArgs);
+      (void)dao_sb_appendf(
+          &stArgs,
+          "{\"action\":\"记录\",\"scope\":\"本期\",\"scope_value\":\"ep-weak-001\","
+          "\"content\":\"[tolerate_and_proceed] task=%s accept p1\","
+          "\"quote\":\"总监容忍放行\"}",
+          acWeakT0);
+      eRc = dao__call_tool(pstCtx, &stDir, "dao_settled", stArgs.pcData, &stOut, &stErr);
+      CHECK(DAO_ERR_OK == eRc, "DAO-134 record tolerance settled");
+      dao__extract_str_field(stOut.pcData, "settled", acSTol, sizeof(acSTol));
+      dao_sb_clear(&stArgs);
+      (void)dao_sb_appendf(
+          &stArgs,
+          "{\"task\":\"%s\",\"verdict\":\"通过\",\"rating\":4,\"note\":\"tolerate\","
+          "\"tolerance_ref\":\"%s\"}",
+          acWeakT0, acSTol);
+      eRc = dao__call_tool(pstCtx, &stDir, "dao_review", stArgs.pcData, &stOut, &stErr);
+      CHECK(DAO_ERR_OK == eRc, "DAO-134 tolerated review succeeds");
+      dao_sb_free(&stArgs);
+
+      eRc = dao__call_tool(pstCtx, &stQc, "dao_report",
+                           "{\"kind\":\"delivery_brief\",\"episode\":\"ep-clean-002\"}",
+                           &stOut, &stErr);
+      CHECK((DAO_ERR_OK == eRc) && (DAO_ERR_OK == dao_json_parse(stOut.pcData, &pstJ, &stErr)),
+            "DAO-134 delivery_brief after tolerance succeeds and parses");
+      if (NULL != pstJ)
+      {
+        const dao_json_st *pstTd = dao_json_obj_get(pstJ, "tolerated_debts_count");
+        const dao_json_st *pstFTd = dao_json_obj_get(pstJ, "flow_tolerated_debts_count");
+        const dao_json_st *pstDg = dao_json_obj_get(pstJ, "brief_digest");
+        CHECK((NULL != pstTd) && (0 == pstTd->u.i64Val) && (NULL != pstFTd) &&
+                  (1 == pstFTd->u.i64Val) && (NULL != pstDg) &&
+                  (0 != strcmp(pstDg->u.pcStr, acDig2)),
+              "DAO-134 episode filter keeps flow_tolerated_debts_count=1 visible & mutates digest");
+        dao_json_free(pstJ);
+        pstJ = NULL;
+      }
+
+      /* 7a) Explicit episode="*" vs omitted episode on populated ledger WITH rejected reviews + tolerated debt */
+      {
+        static const char *const s_apcTkK[] = {"total", "open", "finished", "abandoned",
+                                               "overweight"};
+        static const char *const s_apcRvK[] = {"total", "passed", "rejected", "tolerated"};
+        CHECK((DAO_ERR_OK == dao__call_tool(pstCtx, &stDir, "dao_report",
+                                            "{\"kind\":\"delivery_brief\"}", &stOut, &stErr)) &&
+                  (DAO_ERR_OK == dao__call_tool(pstCtx, &stDir, "dao_report",
+                                                "{\"kind\":\"delivery_brief\",\"episode\":\"*\"}",
+                                                &stOut2, &stErr)) &&
+                  (DAO_ERR_OK == dao_json_parse(stOut.pcData, &pstJ, &stErr)) &&
+                  (DAO_ERR_OK == dao_json_parse(stOut2.pcData, &pstJ2, &stErr)),
+              "DAO-134 omitted episode & explicit episode='*' both succeed on populated ledger");
+        if ((NULL != pstJ) && (NULL != pstJ2))
+        {
+          const dao_json_st *pstTd1 = dao_json_obj_get(pstJ, "tolerated_debts");
+          const dao_json_st *pstTd2 = dao_json_obj_get(pstJ2, "tolerated_debts");
+          CHECK((0 == strcmp(dao_json_obj_get(pstJ, "episode")->u.pcStr, "*")) &&
+                    (0 == strcmp(dao_json_obj_get(pstJ2, "episode")->u.pcStr, "*")) &&
+                    (DM_TRUE == dao__json_subobj_ints_eq(dao_json_obj_get(pstJ, "tasks"),
+                                                         dao_json_obj_get(pstJ2, "tasks"),
+                                                         s_apcTkK, 5u)) &&
+                    (5 == dao_json_obj_get(dao_json_obj_get(pstJ2, "tasks"), "total")->u.i64Val) &&
+                    (DM_TRUE == dao__json_subobj_ints_eq(dao_json_obj_get(pstJ, "reviews"),
+                                                         dao_json_obj_get(pstJ2, "reviews"),
+                                                         s_apcRvK, 4u)) &&
+                    (dao_json_obj_get(dao_json_obj_get(pstJ2, "reviews"), "rejected")->u.i64Val >=
+                     1) &&
+                    (1 == dao_json_obj_get(pstJ, "tolerated_debts_count")->u.i64Val) &&
+                    (1 == dao_json_obj_get(pstJ2, "tolerated_debts_count")->u.i64Val) &&
+                    (NULL != pstTd1) && (NULL != pstTd2) && (1u == pstTd1->u.stArr.uLen) &&
+                    (1u == pstTd2->u.stArr.uLen) &&
+                    (0 == strcmp(dao_json_obj_get(pstTd1->u.stArr.ppstItems[0], "task")->u.pcStr,
+                                 dao_json_obj_get(pstTd2->u.stArr.ppstItems[0], "task")->u.pcStr)) &&
+                    (0 == strcmp(dao_json_obj_get(pstTd1->u.stArr.ppstItems[0], "tolerance_ref")
+                                     ->u.pcStr,
+                                 dao_json_obj_get(pstTd2->u.stArr.ppstItems[0], "tolerance_ref")
+                                     ->u.pcStr)) &&
+                    (0 == strcmp(dao_json_obj_get(pstJ, "brief_digest")->u.pcStr,
+                                 dao_json_obj_get(pstJ2, "brief_digest")->u.pcStr)) &&
+                    (DM_TRUE == dao__brief_md_equal_excl_at(
+                                    dao_json_obj_get(pstJ, "markdown")->u.pcStr,
+                                    dao_json_obj_get(pstJ2, "markdown")->u.pcStr)),
+                "DAO-134 explicit episode='*' matches omitted episode (tasks/reviews/debts/md/digest)");
+
+          /* 7b) Field parity: all flagged weak_items match contemporaneous dao_model_stats */
+          {
+            dao_json_st *pstMsFull = NULL;
+            CHECK((DAO_ERR_OK ==
+                   dao__call_tool(pstCtx, &stDir, "dao_model_stats", "{}", &stOut2, &stErr)) &&
+                      (DAO_ERR_OK == dao_json_parse(stOut2.pcData, &pstMsFull, &stErr)),
+                  "DAO-134 contemporaneous dao_model_stats succeeds");
+            if (NULL != pstMsFull)
+            {
+              const dao_json_st *pstBrMs = dao_json_obj_get(pstJ, "model_stats");
+              const dao_json_st *pstWi =
+                  (NULL != pstBrMs) ? dao_json_obj_get(pstBrMs, "weak_items") : NULL;
+              const dao_json_st *pstItems = dao_json_obj_get(pstMsFull, "items");
+              size_t uFlagCnt = 0u;
+              size_t uK = 0u;
+              bool_t bParity = ((NULL != pstWi) && (DAO_JSON_ARR == pstWi->eType) &&
+                                (NULL != pstItems) && (DAO_JSON_ARR == pstItems->eType))
+                                   ? DM_TRUE
+                                   : DM_FALSE;
+              for (uK = 0u; (DM_TRUE == bParity) && (uK < pstItems->u.stArr.uLen); uK++)
+              {
+                const dao_json_st *pstMItem = pstItems->u.stArr.ppstItems[uK];
+                const dao_json_st *pstFlag = dao_json_obj_get(pstMItem, "flag");
+                if ((NULL != pstFlag) && (DAO_JSON_STR == pstFlag->eType) &&
+                    ('\0' != pstFlag->u.pcStr[0]))
+                {
+                  if (uFlagCnt >= pstWi->u.stArr.uLen)
+                  {
+                    bParity = DM_FALSE;
+                    break;
+                  }
+                  {
+                    const dao_json_st *pstWItem = pstWi->u.stArr.ppstItems[uFlagCnt];
+                    if ((0 != strcmp(dao_json_obj_get(pstWItem, "model")->u.pcStr,
+                                     dao_json_obj_get(pstMItem, "model")->u.pcStr)) ||
+                        (0 != strcmp(dao_json_obj_get(pstWItem, "role")->u.pcStr,
+                                     dao_json_obj_get(pstMItem, "role")->u.pcStr)) ||
+                        (dao__dbl_abs(dao_json_obj_get(pstWItem, "score")->u.dVal -
+                                      dao_json_obj_get(pstMItem, "score")->u.dVal) > 1e-9) ||
+                        (dao__dbl_abs(dao_json_obj_get(pstWItem, "green_pass_rate")->u.dVal -
+                                      dao_json_obj_get(pstMItem, "green_pass_rate")->u.dVal) >
+                         1e-9) ||
+                        (dao__dbl_abs(dao_json_obj_get(pstWItem, "mismatch_rate")->u.dVal -
+                                      dao_json_obj_get(pstMItem, "mismatch_rate")->u.dVal) >
+                         1e-9) ||
+                        (0 != strcmp(dao_json_obj_get(pstWItem, "flag")->u.pcStr,
+                                     pstFlag->u.pcStr)))
+                    {
+                      bParity = DM_FALSE;
+                      break;
+                    }
+                  }
+                  uFlagCnt++;
+                }
+              }
+              CHECK((DM_TRUE == bParity) && (uFlagCnt >= 1u) && (uFlagCnt == pstWi->u.stArr.uLen),
+                    "DAO-134 weak_items full field parity (model/role/score/gp/mm/flag) vs model_stats");
+              dao_json_free(pstMsFull);
+            }
+          }
+          dao_json_free(pstJ);
+          dao_json_free(pstJ2);
+          pstJ = NULL;
+          pstJ2 = NULL;
+        }
+      }
+    }
+
+    dao_ctx_free(pstCtx);
+  }
+  dao_actor_free(&stPost);
+  dao_actor_free(&stQc);
+  dao_actor_free(&stDir);
+  dao_actor_free(&stUser);
+  (void)dm_fs_rm_rf(stRoot.pcData);
+  dao_sb_free(&stOut2);
+  dao_sb_free(&stOut);
+  dao_sb_free(&stArt);
+  dao_sb_free(&stRoot);
+
+  /* 7c) Isolated rate-only digest checks (V-06#2: mm-only clamped score + gp-only score-locked flip) */
+  dao__test_dao134_isolated_rate_digests();
+  return;
+}
+
 int main(void)
 {
   dao_sb_st stRoot;
@@ -4203,6 +5321,7 @@ int main(void)
 
   (void)dm_fs_rm_rf(stRoot.pcData);
   dao_sb_free(&stRoot);
+  dao__test_dao134_delivery_brief();
   dao__test_long_device_e2e();
   dao__check_slub_zero_leak();
   (void)printf("test_dao_engine: %d passed, %d failed\n", s_iPass, s_iFail);

@@ -12,8 +12,8 @@ preconditions:
   - 已挂 shi-ti-harness-default，orchestrator="botflow"
   - 具备 BotFlow MCP 协同/记忆/交互工具
 lifecycle: 在用
-version: 17
-derived_from: dao 0.2.1 BotFlow 平台包（v4–v5 DAO-123/128；v6 DAO-130 零黑话与 S1 行宽<=900B）
+version: 18
+derived_from: dao 0.2.1 BotFlow 平台包（v17 DAO-130；v18 DAO-134 补 QA 主动直通与独立升级回落）
 ---
 # shi-ti-harness-botflow BotFlow 宿主适配包（L1）
 
@@ -33,7 +33,7 @@ derived_from: dao 0.2.1 BotFlow 平台包（v4–v5 DAO-123/128；v6 DAO-130 零
 
 ## AI 做不到的
 
-权限弹窗、业务/架构拍板、开 Mode B 冲刺、解锁与远端推送，经 `botflow_request_user_interaction` 或原对话交用户。
+权限弹窗、拍板、开 Mode B、解锁与远端推送，经 `botflow_request_user_interaction` 或原对话交用户。
 
 ## 做法
 
@@ -45,12 +45,12 @@ derived_from: dao 0.2.1 BotFlow 平台包（v4–v5 DAO-123/128；v6 DAO-130 零
 | **S2 防僵死** | `event_driven_wake=true`：承 L0/`<=15s`/60s 止损、**100% 事件唤醒（0 轮询）**；开工/迁机/重启巡检执行下方 **P0槽位②**（禁 `schedule()`；仅主控挂 `10m` 巡检扫 `presence_state=ERROR`/`WAITING_USER`/失联单，全清即 `botflow_task_schedule_delete`=0 Token）；漏唤恢复提缺陷；原生 `ERROR`/Stall Guard 上线即让位；静默先核 `wake=true` 再补唤 |
 | **S3 边界换新防残缺** | `supports_defer_handoff=true`：落盘（主控 `STATE.md≤2KB`、一线 `≤2KB` 禁改 `STATE.md`）轮末 `botflow_chat_handoff_trigger(defer_after_turn=true)`（留 `roster.json`）；**QA R1** 一级前置调 `botflow_chat_handoff_trigger(target_bot_id=<qa>, mode="clean", clear_redlines=false)` 附 `clean_reset=DONE_BY_DIRECTOR`（R2 禁二次 `clean`）；遇 `kernel_fallback`/0 正文先 `read_file`（缺指针 `wake=true` 发 `ACK_NEED_SPEC`）禁盲猜；403 见表三 |
 | **S4 记忆冷却** | `role_slice_memory=true`：`botflow_chat_mem_get`/`set`+`botflow_chat_redline_get`（`[...已截断]` 读全）。无额度禁 `device_pin`，记 `quota_cooldown(until=<reset_ts>)`（实时/30–60m），到期半开探活+人工秒解 |
-| **S5 审批** | `botflow_request_user_interaction`/`botflow_task_decision_create`，给 `A（推荐）/ B / C` |
+| **S5 审批与红灯直通** | `botflow_request_user_interaction`/`botflow_task_decision_create` 给 `A/B/C`；顶层只读 QA（`parent_bot_id==0`）检出未解 P0/`REPORT_MISREPRESENTATION`/`weak_alerts>0` 具授权即直调原文直呈（1 条+引用+`delivery_status` 回执，急报不阻塞）；全 3 类缺/未确认回执或无权即标 `DELIVERY_UNCONFIRMED` 走 1 次独立非涉事升级（超时拒传另标 `SUPPRESSION_SUSPECTED`，常规禁直通，`shu-ti-director-audit`） |
 | **S6 凭证** | `botflow_sec_vault_list`/`botflow_sec_request_credential`/`botflow_tool_term_write_secret`，禁明文入卡 |
 | **S7 跨机桌面** | `botflow_bot_list_devices`/`switch_exec_device`；`botflow_cu_action`/`botflow_browser_cdp` 置前非最小化设超时；批跑见 `shi-ti-base-common` |
 | **S8 治理页** | `dao serve --exit-on-stdin-eof`（`--no-auto-sidecar`）挂 `?mode=botflow&embed=1`、`bf:plugin:ready`/`bf:context:update`（v1）；只读 `/api/ti-overview`、`/api/queue-all`、`/api/health-check`、`/api/project-audit` 与 `target_flow` 审批（403 拦 `dao_write`/`dao_user_edit`） |
 
-- **S1 补充（形象与双池）**：`botflow_bot_create` 建常驻 Bot 禁空 `avatar_json`/`avatar_preset`，须配契合岗位气质的绒感 `avatar_json`（造型/主色/眼镜/配饰不撞衫，`spawn` 免）；双池守 `fa-ti-orchestrate`（`depth=1` `≤7`/冲刺 `≤9`/重构建 `≤2`，终审首选常驻 QA Clean，忙才 `spawn` 完即 `retire`），`upstream_id` 串行，常驻禁退、`spawn` 遵 `device_pin`、连 `≥2` 车次或同周期 `≥2` 次提晋升，忙拒立报、限流改 `target_bot_id`。
+- **S1 补充（形象与双池）**：`botflow_bot_create` 建常驻配绒感 `avatar_json`（`spawn` 免）；双池守 `fa-ti-orchestrate`（`≤7`/冲刺 `≤9`/重构建 `≤2`，常驻 QA Clean 优先，忙才 `spawn` 完 `retire`），`upstream_id` 串行，常驻禁退、`spawn` 遵 `device_pin`、连 `≥2` 车次晋升，限流改 `target_bot_id`。
 
 #### P0 槽位②：主控开工兜底巡检（全仓唯一正本）
 
@@ -63,7 +63,7 @@ derived_from: dao 0.2.1 BotFlow 平台包（v4–v5 DAO-123/128；v6 DAO-130 零
 - 豁免边界: 仅纯问答/无活跃单，或原生 0-Token Stall Guard 已上线
 ```
 
-- **巡检与 `dm_bot` 正反例**（`dm_human`/终态 ACK 免）：正 = 播报①查 `botflow_task_schedule_list` 为 0 即 `botflow_task_schedule_upsert` 建 `10m` 巡检并 `botflow_chat_send(..., wake=true)` 核 `woken_count>=1`，终态 `[no-wake] ACK`；反（禁）= 跳建表、用 `schedule()`/`<3m` 轮询或不唤醒回`已完成`进 `IDLE`。
+- **正反例**（`dm_human`/终态免）：正 = 播报①查 `schedule_list` 为 0 即 `schedule_upsert` 建 `10m` 巡检并 `wake=true` 核 `woken_count>=1`，终态 `[no-wake] ACK`；反 = 跳建表/`<3m` 轮询/不唤醒进 `IDLE`。
 
 ### 二、五岗交接契约（指针，首轮 `<80K–100K`）
 
@@ -84,7 +84,7 @@ derived_from: dao 0.2.1 BotFlow 平台包（v4–v5 DAO-123/128；v6 DAO-130 零
 | **三级** 执行/分身 | 执行岗/分身 | 单任务交付并静默自切 `handoff`，同受三权 403 拦 |
 
 - **薄回传与静默**：向一级 `≤ 20` 行；自/代 `handoff` 静默（2 次熔断、`3 次/h`），**仅 2 次熔断、`clean`/`clear_redlines`、换模**与 S1 阻断/里程碑/收官 `dm_bot` 醒一级；不限 UI `clean`。
-- **403/Clean/不越级正反例**：正 = 一级前置 Clean 附 `clean_reset=DONE_BY_DIRECTOR`、巡检仅醒二级、遇 403 `dm_bot(wake=true)` 报一级；反（禁）= 二级吃 403 `botflow_worker_spawn` 替 Clean 或一级越级直派 `parent_bot_id!=0` 三级。
+- **403/Clean/不越级正反例**：正 = 前置 Clean 附 `clean_reset=DONE_BY_DIRECTOR`、巡检醒二级、403 经 `dm_bot(wake=true)` 报一级；反 = 二级 `botflow_worker_spawn` 替 Clean 或直派 `parent_bot_id!=0` 三级。
 
 ## 做到什么算好
 
@@ -92,7 +92,7 @@ derived_from: dao 0.2.1 BotFlow 平台包（v4–v5 DAO-123/128；v6 DAO-130 零
 
 ## 为什么成立
 
-收归不越级、403、防反复唤醒、P0槽位②、双池 Clean 与 `≥ 40–45 万` 边界换新。
+收归不越级、403、止乒乓、P0槽位②、双池 Clean 与 `≥ 40–45 万` 换新。
 
 ## 什么现象说明它可能错了
 
@@ -100,4 +100,4 @@ derived_from: dao 0.2.1 BotFlow 平台包（v4–v5 DAO-123/128；v6 DAO-130 零
 
 ## 来源与继承
 
-- `parent: [shi-ti-harness-default]`（L1，1 跳）；v1–v16（DAO-078–117/120/123/128），补 `avatar_json`、QA 1 号槽与 P0 槽位②。
+- `parent: [shi-ti-harness-default]`（L1，1 跳）；v1–v18（DAO-078–134），补 1 号槽、P0槽位②与红灯直通。

@@ -12,8 +12,8 @@ preconditions:
   - 已用 --root 或 DAO_ROOT 指定合法 dao 仓库根目录（含 ti/config.toml）
   - 具备终端命令行或支持 MCP stdio 的 AI 宿主环境
 lifecycle: 在用
-version: 24
-derived_from: dao 0.2.1 C11 引擎规范；v24(DAO-127)补 R3 分级裁决、结构化定级与 tolerance_ref 容忍债
+version: 25
+derived_from: dao 0.2.1 C11 引擎规范；v24(DAO-127)补 R3 分级裁决；v25(DAO-134)补 dao report kind=交付体征 机打体征块
 ---
 # qi-ti-dao-engine dao 0.2.1 跨平台 C11 核心引擎
 
@@ -59,7 +59,7 @@ derived_from: dao 0.2.1 C11 引擎规范；v24(DAO-127)补 R3 分级裁决、结
 | **装检与注入** | `scripts/install.{sh,ps1}`、`doctor`、`sync`、`inject-agents` | 原子装系统盘（含 `dao_probe_opencode.py`/`cua_batch_runner.py`，CTest 三层清 Hub 变量并绑空 `DAO_LOCAL_DIR` 防 `hub.json` 泄漏）、一键体检（`#10 hub_connectivity`/`#11 local_unpushed_gaps`）、`--flow ti sync` 回流、`AGENTS.md` 注入（Guard 7b `<=18 KB`） |
 | **加锁与体检** | `lock`/`unlock`/`lock-status`、`check [--all-flows] [--prose-audit]`、`couple-check [--diff-fidelity]` | 加锁仅 CLI；`check --all-flows` 忽略 `DAO_FLOW` 扫全流（含校准后 6 层阈值、纯正文剔 Frontmatter、M1/M2/M3、级联 `≤ 48 KB`、`--prose-audit` 只读 `>900B` 长行遥测）；`couple-check` 查锚点与关联组 |
 | **用卡与交账** | `start-task`、`search`、`select-chain`、`finish`、`status --task`、`review` | 阳类动态搜；阴类一步四层；`start-task` 守设计依据（体默认 `["U2","做"]`）、质检起点哈希、防降档（`parent_task`/`expected_scale`/`scale_override_ref` 与 `status`/`trace` 标红 `scale_downgrade_alert`）与红区；`finish`/`status`/`trace` 验 `coverage`/`tier`/`doubles`、透出 `not_applicable`/`inherited_dirty_unchanged`/`tolerated_debts[]` 并出 `delivery_receipt` |
-| **提案与进化** | `report-gap`、`resolve-gap`、`queue --all-flows`、`model-stats`、`batch-draft→approve→write` | 加锁期缺口 `report-gap`、`draft` 仅 `private` 包；`judge` 禁关带 `source_chat` 提案；U5 必 `resolve-gap`（验 `--u4b`/`--u4b-note`）；`queue`/`report` 透出 `tolerated_debts`；换模报人拍板 |
+| **提案与进化** | `report-gap`、`resolve-gap`、`queue --all-flows`、`model-stats`、`report kind=交付体征`、`batch-draft→approve→write` | 加锁期缺口 `report-gap`、`draft` 仅 `private` 包；`judge` 禁关带 `source_chat` 提案；U5 必 `resolve-gap`；`report kind=交付体征`（别名 `delivery_brief`，`R_Q|R_D|R_U`，仍 44 MCP 工具）绑定账本水位 `rev`、任务/层级/替身/退回/容忍债、全流 `weak_alerts`（含全精度率分）与 16 位 SHA-256 `brief_digest`；换模报人拍板 |
 | **服务与开源** | `mcp`、`serve`、`oss-check`/`oss-export`、`init-flow` | MCP 全量 44 工具动态切流+体层（支持 `DAO_HUB_URL` 转发提案 3 工具）；`serve` 默认 `127.0.0.1` 含 BotFlow 只读治理视图、跨流审批（硬拦 `dao_write`/`dao_user_edit`）、`dao-code`/`dao-video` 侧车按需自起与 0 孤儿回收（`--no-auto-sidecar`）及可选 `--bind`/`--hub-token-file` LAN Hub；`init-flow` 建三档新流 |
 
 ### 双层宿主探测与三宿主水位探针（共用两块仪表盘）
@@ -87,4 +87,4 @@ derived_from: dao 0.2.1 C11 引擎规范；v24(DAO-127)补 R3 分级裁决、结
 
 ## 来源与继承
 
-- 挂在 `shu-ti-handoff` 下，引用 `dao-ti-01`；v9–v21（DAO-065..115，`[LONG_LINE=]`）；v22（DAO-119）补防降档门禁、`status`/`trace` 标红、M3 新代 SKU 及宿主表去厂商前缀；v23（DAO-121）补 `not_applicable`、A-5 起止哈希豁免与三层 Hub 隔离；v24（DAO-127）补 R3 分级裁决与 `tolerance_ref` 容忍债。
+- 挂在 `shu-ti-handoff` 下，引用 `dao-ti-01`；v9–v21（DAO-065..115，`[LONG_LINE=]`）；v22（DAO-119）补防降档门禁、`status`/`trace` 标红、M3 新代 SKU 及宿主表去厂商前缀；v23（DAO-121）补 `not_applicable`、A-5 起止哈希豁免与三层 Hub 隔离；v24（DAO-127）补 R3 分级裁决与 `tolerance_ref`；v25（DAO-134）补 `report kind=交付体征` 机打体征块、`rev` 水位与 `brief_digest`。

@@ -5,6 +5,9 @@ on:
     branches: [main, dao-v5]
   pull_request:
 
+permissions:
+  contents: read
+
 jobs:
   build-and-test:
     name: Build & Test (${{ matrix.os }})
@@ -33,15 +36,24 @@ jobs:
 
       - name: Setup MSYS2 UCRT64 (Windows)
         if: runner.os == 'Windows'
-        uses: msys2/setup-msys2@v2
-        with:
-          msystem: UCRT64
-          path-type: inherit
-          update: true
-          install: >-
-            mingw-w64-ucrt-x86_64-gcc
-            mingw-w64-ucrt-x86_64-cmake
+        shell: pwsh
+        env:
+          MSYSTEM: UCRT64
+          MSYS2_PATH_TYPE: inherit
+          CHERE_INVOKING: '1'
+        run: |
+          $script = @'
+          pacman --noconfirm -Sy --needed \
+            mingw-w64-ucrt-x86_64-gcc \
+            mingw-w64-ucrt-x86_64-cmake \
             mingw-w64-ucrt-x86_64-ninja
+          which gcc cmake ninja cygpath
+          gcc -dumpversion
+          cmake --version
+          ninja --version
+          '@
+          ($script -replace "`r", "") | & "$env:SystemDrive\msys64\usr\bin\bash.exe" -leo pipefail -s
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Clone DM v3.5.4 once for shared builds (POSIX)
         if: runner.os != 'Windows'
@@ -50,10 +62,18 @@ jobs:
 
       - name: Clone DM v3.5.4 once for shared builds (Windows)
         if: runner.os == 'Windows'
-        shell: msys2 {0}
+        shell: pwsh
+        env:
+          MSYSTEM: UCRT64
+          MSYS2_PATH_TYPE: inherit
+          CHERE_INVOKING: '1'
         run: |
+          $script = @'
           DM_WIN_DIR="$(cygpath -m "${RUNNER_TEMP}/dm")"
           git clone --depth 1 --branch "${DM_GIT_TAG}" --recurse-submodules "${DM_GIT_REPO}" "${DM_WIN_DIR}"
+          '@
+          ($script -replace "`r", "") | & "$env:SystemDrive\msys64\usr\bin\bash.exe" -leo pipefail -s
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Build & CTest dao-c, dao-code, dao-video (POSIX)
         if: runner.os != 'Windows'
@@ -85,8 +105,13 @@ jobs:
 
       - name: Build & CTest dao-c, dao-code, dao-video (Windows UCRT64)
         if: runner.os == 'Windows'
-        shell: msys2 {0}
+        shell: pwsh
+        env:
+          MSYSTEM: UCRT64
+          MSYS2_PATH_TYPE: inherit
+          CHERE_INVOKING: '1'
         run: |
+          $script = @'
           GIT_BIN="$(which git)" && echo "git=${GIT_BIN}" && test "${GIT_BIN}" != "/usr/bin/git" && git --version
           (which python3 && python3 --version) || (which python && python --version)
 
@@ -109,6 +134,9 @@ jobs:
             -DCMAKE_BUILD_TYPE=Release -DDM_ROOT="${DM_WIN_DIR}"
           cmake --build "${B_VID}"
           ctest --test-dir "${B_VID}" --output-on-failure -R "^test_vid_rules$"
+          '@
+          ($script -replace "`r", "") | & "$env:SystemDrive\msys64\usr\bin\bash.exe" -leo pipefail -s
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
   dao-gates:
     name: Dao Gates & Python Unit Tests

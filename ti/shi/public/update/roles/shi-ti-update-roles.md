@@ -13,8 +13,8 @@ preconditions:
   - 已明确本次升级属于小改折叠、常规升级还是大型架构/道法升级
   - 已复用 shi-ti-base-roles 与 fa-ti-orchestrate 并发矩阵（常态 ≤5/7、用户明批冲刺 ≤9 自动回落）及互斥分工基线
 lifecycle: 在用
-version: 13
-derived_from: 继承自 shi-ti-update-flow（v11 DAO-128；v12 DAO-130 零黑话与统一车次口径）
+version: 14
+derived_from: 继承自 shi-ti-update-flow（v13 DAO-130；v14 DAO-134 区分产线 U1/U4 与只读主控治理受审）
 ---
 # shi-ti-update-roles 体层自升级岗位总表
 
@@ -92,7 +92,7 @@ flowchart TD
 | **体·设计** | `shi-ti-update-design` | 仅设计文档 | 只读查库 + 机械转门禁 + 反浅表 4 锚点与验收矩阵 |
 | **体·开发** | `shi-ti-update-dev` | 独占白名单内源码/卡/文档 | `check` / `couple-check --diff-fidelity` / `draft` / `batch-draft` / 凭批 `write` |
 | **体·测试** | `shi-ti-update-test` | 仅临时测试目录 | 0 泄漏单测 / 同步守卫 / 全流 `check` / `oss-export` / `install.{sh,ps1}` |
-| **体·质检** | `shi-ti-update-qa` | 严格只读 | `trace` / `review`（U1 完整/前置三合一轻量审 + U4 全绿后唯一终审） |
+| **体·质检** | `shi-ti-update-qa` | 严格只读 | `trace` / `review` / `report kind=交付体征`（产线仍守 U1/U4 唯二关口；薄主控 3 节点治理受审与 3 类异常只读直通另见 `shu-ti-director-audit`） |
 
 ## 做到什么算好
 
@@ -110,4 +110,4 @@ flowchart TD
 ## 来源与继承
 
 - 挂在 `shi-ti-update-flow` 下，引用 `shi-ti-base-roles`、`dao-ti-01`、`dao-ti-02`、`fa-ti-orchestrate`，协作基线复用默认必装 `code-flow`（`shi-code-team`）。
-- 下挂 `shi-ti-update-common`、`shi-ti-update-design`、`shi-ti-update-dev`、`shi-ti-update-test`、`shi-ti-update-qa`；v8–v11（DAO-105–120）。
+- 下挂 `shi-ti-update-common`、`shi-ti-update-design`、`shi-ti-update-dev`、`shi-ti-update-test`、`shi-ti-update-qa`；v8–v14（DAO-105–134）。

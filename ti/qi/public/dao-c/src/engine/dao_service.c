@@ -378,7 +378,7 @@ static const dao_tool_param_st s_astPRequestCard[] = {
     {"domain", "string", DM_FALSE, "用/体"}};
 
 static const dao_tool_param_st s_astPReport[] = {
-    {"kind", "string", DM_TRUE, "变更/总账/漏填/不再过问/自动处理/体卡统计"},
+    {"kind", "string", DM_TRUE, "变更/总账/漏填/不再过问/自动处理/体卡统计/交付体征(delivery_brief)"},
     {"episode", "string", DM_FALSE, "episode"}};
 
 static const dao_tool_param_st s_astPExport[] = {{"episode", "string", DM_TRUE, "episode"},

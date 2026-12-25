@@ -13,8 +13,8 @@ preconditions:
   - 未参与本车次的独立 0 压缩冷盲只读 QA（常驻 Clean 优先，详 shu-ti-blind-review；模型中立动态定档）
   - 已备独立基准（定稿/详设/diff/既定事实卡/真实轨迹证据与 QC 签名包）
 lifecycle: 在用
-version: 20
-derived_from: 继承 shi-code-team（v16–v17 DAO-124/128；v18 DAO-130 零黑话与三层分支/分级裁决净中性置换）
+version: 21
+derived_from: 继承 shi-code-team（v20 DAO-130；v21 DAO-134 落地 code-flow 薄主控治理 Flow Hook 绑定与 S5b 核审）
 ---
 # shi-code-team-qa 质检/审计岗任务表（QA）
 
@@ -77,18 +77,18 @@ flowchart TD
    - **反放任**：必拦主路阻断、安全/凭据泄密、内存/UAF/竞态、删弱断言、契约断链、原则 3 偏离、跨车次胶水/死码/泄密、**反浅表倒查（超小型缺独立架构或浅表大纲 P1，引擎/顶层 P0）**、**高观测（状态机/驱动/编解码/跨进程协议/音视频/守护进程）0 跃迁日志/吞错/热路径刷屏（P1；纯算法免，`fa-code-design-review`）**；漏放记「放任失职」；
    - **合主干 P0 否决与多端齐口（P1）**：`S5a` 合 `trunk` 缺真数据/真机图（纯后端/CLI 免图）、对真功能造桩、挂 `BLOCKED_HW` 强合或黑盒留桩，P0 判 `FAIL`；兼容/简洁桩禁一刀切，须逐条核标与理由报人（`fa-ti-test-double-boundary`）；多端改共享规则缺 3 行齐口或漏端标 `COMMITTED` 判 P1（`shu-code-four-tables-parity`）；
    - **测试双核（`S5a`/`S5b` 唯一正本）**：（i）**覆盖完整**（对齐已批 S3 矩阵、精确 `done/total`、0 临时降格、全量可达桩齐查）；（ii）**多次稳定**（运行态主路/冷启/断连重连/异常恢复与空载须连续 `≥ 3` 次过或压力重复无偶现崩/无重试失控实证，单次绿判 P1/P0 打回；纯静态文档免压力循环）；核 `dao trace` `scale_downgrade` 标红；
-   - **反乱审**：单轮 `≤ 5` 条真 P0/P1，填 `预计改行数 vs 用户周频`（`>100` 行且月 `<1` 次禁打回）；**P2 必 `PASS` 放行记账**；`<1%` 假想默认 `Valid trade-off`；乱卡记「过激失职」。
+   - **反乱审**：单轮 `≤ 5` 条，填「预计改行数 vs 发生频次」（`>100` 行月 `<1` 次禁退）；**P2 必 `PASS` 记账**，`<1%` 假想放行；乱卡记「过激失职」。
 5. **P0槽位①与分轨（`shu-ti-blind-review`）**：退回按槽位填 `problems[]` 分级（禁裸 `note`/P2 判退）；P0 守 `≤ 2` 轮报人禁容忍，P1 R3 交总监裁决 `[director_r3_unlock]`/`[tolerate_and_proceed]`，R4 整 `A/B/C` 报人。
-6. **唯一质总与主干兼统筹双隔离**：质总唯一 1 人；下属 `≤ 3` 人且低详设占比行**主干兼统筹**（`30%–40%` 统筹 + `50%–60%` 亲审，禁积压纯中转），亲审初审必守 `Clean Fresh Session`（R2 禁二次 Clean）与 **A-5 零自审**（沾起草/讨论回避，`shu-ti-wave-foreman`）。
+6. **唯一质总主干兼统筹**：质总唯一；`≤ 3` 人且低详设占比行主干兼统筹（`30–40%/50–60%`），亲审守 Clean（R2 禁重清）与 A-5 零自审（`shu-ti-wave-foreman`）。
 
 ## 执行清单
 
-1. 核入场：0 压缩冷盲只读、属规定关口（非草稿/半截）、齐备薄主控核验 1 号槽 `boss_context_and_intent`（`≤30` 行，0 辩解）；质总亲审核 Clean 与 A-5 零自审
+1. 核入场：0 压缩冷盲只读、属规定关口（禁草稿/半截）、齐备 1 号槽 `boss_context_and_intent`（`≤30` 行，0 辩解）；质总亲审核 Clean 与 A-5 零自审
 2. 锁点/新骨架/小轻前置：互斥审定稿（不重审前序、禁口味）
-3. S5a 审：抽验 QC 包（禁重跑 CTest），核 `shu-code-worktree-merge` 5 步双关与 `require-ancestor origin/<integration_branch>`、`dao trace`（0 `MISMATCH` + 降档标红）、`git diff`（0 越界/删断言，降熵按 `fa-code-de-entropy-triage`）及原则 3–4
-4. S5b 终审：查跨车次胶水、死码、配置漂移、打包、覆盖/稳定实证与泄密
-5. 过双侧护栏清 P2/`<1%`/口味挑刺；真 P0/P1 按 P0槽位① 填分级退回（`≤ 5` 条），原会话按分轨复核
-6. `--name "质检·<名字>"` 落 `dao review`（满分附证，退回必带分级）放行
+3. S5a 审：抽验 QC 包（禁重跑 CTest），核 5 步双关与 `require-ancestor origin/<integration_branch>`、`dao trace`（0 `MISMATCH` + 降档标红）、`git diff`（0 越界/删断言，降熵按 `fa-code-de-entropy-triage`）及原则 3–4
+4. S5b 终审：查跨车次胶水/死码/漂移/打包/覆盖稳定/泄密与主控回执/`交付体征`（`shu-ti-director-audit`）
+5. 过双侧护栏清 P2/`<1%`/口味挑刺；真 P0/P1 按 P0槽位① 填分级退回（`≤ 5` 条），原会话分轨复核
+6. `--name "质检·<名字>"` 落 `dao review`（满分附证，退回必分级）放行
 
 ## AI 做不到的
 
@@ -103,20 +103,20 @@ flowchart TD
 | **小型/轻通道** | S3 前置三合一/轻量合审 + S5 收尾 1 轮审 | 禁 0 审（仅三类零行为免） |
 | **锁点①②③前** | ① T1–T3 范围/对等；② T4 详设/装配；③ 中大型与全 `S5b` 封箱 S3 4 项矩阵审（禁追认） | 不重审前序；草稿禁拉 |
 | **S5a 车次代码审** | `dao trace`、diff、QC 包、`trunk` 祖先、覆盖/`≥ 3` 次稳定、反浅表、DFX、安全并发 | 禁重跑 CTest；分轨 |
-| **S5b 发版终审** | 跨车次胶水、死码、配置漂移、覆盖/稳定实证、打包与泄密 | 不重审单车次细节与口味 |
+| **S5b 发版终审** | 跨车次胶水/死码/漂移/覆盖稳定/打包泄密 + 只读承接 `code-flow` 主控治理审（`shu-ti-director-audit` 4 槽位：S5b/合 `trunk/main`/聚合 `≥3` 车厢、`L3-live`/`doubles!=none`、复发去重、`model-stats` 直通，失实判 P0 `REPORT_MISREPRESENTATION`，详 `SKILL.md`） | 不重审单车次与口味 |
 | **场景 2/3/4** | 2 延后前置强保 H5；3 新骨架+全绿；4 涉逻辑轻审 | 分轨、只拦 P0/P1 |
 
 ### 二、审计 7 项底线锚点
 
 | 核查面 | 一眼必查硬问题 | 依据卡 |
 | --- | --- | --- |
-| **轨迹言行** | `dao trace` 0 `MISMATCH`（核 `scale_downgrade`）、`require-ancestor origin/<integration_branch>` 与双关合主干？真数据/真机图、0 伪造/黑盒桩（P0 否决，兼容桩报人）、S3 矩阵覆盖与运行态 `≥ 3` 次稳定？ | `dao-code-truth`、`shu-code-worktree-merge`、`fa-code-verify` |
-| **Diff 纯净** | 0 越界/删弱断言；日常每行可溯无顺手重构 | `shu-code-floor-guard-ratchet`、`shi-code-team-common` |
+| **轨迹言行** | `dao trace` 0 `MISMATCH`（核 `scale_downgrade`）、`require-ancestor origin/<integration_branch>` 与双关合干？真数据/真机图、0 伪造/黑盒桩（兼容桩报人）、矩阵覆盖与 `≥ 3` 次稳定？ | `dao-code-truth`、`shu-code-worktree-merge`、`fa-code-verify` |
+| **Diff 纯净** | 0 越界/删断言；每行可溯无顺手重构 | `shu-code-floor-guard-ratchet`、`shi-code-team-common` |
 | **安全并发** | 注入/越权/CSRF/穿越、UAF、竞态或密钥落盘？ | `fa-code-redteam`、`shu-code-security-audit-playbook` |
 | **契约设计** | 装配落实、0 新增孤儿/死码、非浅表？多端共享规则附 3 行齐口且 0 漏端（P1）？ | `fa-code-macro-qa-audit`、`shi-code-think-flow`、`shu-code-four-tables-parity` |
-| **DFX 观测** | 高观测 0 跃迁日志、吞错或热路径刷屏（P1；纯算法免）？ | `fa-code-design-review` |
-| **视觉基准** | 原则 3 硬伤与基准控件/矢量/色板/词库缩水（P1）；0 评口味 | `fa-ti-judge`、`shu-code-ui-render-gate` |
-| **双侧护栏** | 主路 P0/P1 且 `≤ 5` 条？P2 放行记账？ | `shu-ti-blind-review` |
+| **DFX 观测** | 高观测 0 跃迁日志/吞错/热路径刷屏（P1；纯算法免）？ | `fa-code-design-review` |
+| **视觉基准** | 原则 3 硬伤与基准控件/矢量/色板/词库缩水（P1）；禁评口味 | `fa-ti-judge`、`shu-code-ui-render-gate` |
+| **双侧护栏** | 主路 P0/P1 且 `≤ 5` 条？P2 放行？ | `shu-ti-blind-review` |
 
 ## 做到什么算好
 
@@ -128,8 +128,8 @@ flowchart TD
 
 ## 什么现象说明它可能错了
 
-- 草稿/半截拉审、重审锁点、评口味、小型跳审或纯算法逼 INFO：立停；签 `PASS` 爆无设计/断链/越权/删测/刷屏/基准缩水/死码记「放任失职」。
+- 草稿/半截拉审、重审锁点、评口味、小型跳审或纯算法逼 INFO：立停；签 `PASS` 爆无设计/断链/越权/删测/刷屏/缩水/死码记「放任失职」。
 
 ## 来源与继承
 
-- 承 `shi-code-team`，与 `shi-code-team-test` 分离，与 `shi-ti-update-qa` 同构；v5–v18（DAO-083–120）。
+- 承 `shi-code-team`，与 `shi-code-team-test` 分离，与 `shi-ti-update-qa` 同构；v5–v21（DAO-083–134）。

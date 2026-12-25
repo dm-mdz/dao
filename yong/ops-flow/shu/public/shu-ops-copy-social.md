@@ -14,8 +14,8 @@ preconditions:
   - 已勾选本次发布平台清单并对齐 fa-ops-channel-compliance 零导流与广告法红线
   - 涉公域反哺微信生态时，已完成品牌词唯一可搜性核验
 lifecycle: 在用
-version: 1
-derived_from: 继承自 fa-ops-channel-compliance 并复用 dao-ops-01；融合人话文案门禁与 No AI Tells 协议、国内 5 平台隐藏指标与爆款基准、小红书/抖音零违规反哺搜一搜及 90/10 社区心理转化实战
+version: 2
+derived_from: shu-ops-copy-social v1；v2（DAO-133）对齐四轨边界与 OR 拒绝：过终稿核对且获本轮明令方可单次执行留证
 ---
 # shu-ops-copy-social 高转化人话文案、多平台社媒种草与零违规反哺微信搜一搜术
 
@@ -38,7 +38,7 @@ derived_from: 继承自 fa-ops-channel-compliance 并复用 dao-ops-01；融合�
 
 ## AI 做不到的
 
-实拍桌面/生活前后对比图与录屏、决定是否开通官方专业号或留资组件、承担品牌词商标核查责任及在真实社媒号回复特定用户并点击发布，必须由用户本人操作或拍板。
+实拍真实场景素材、决定是否开通专业号或留资组件、承担商标合规责任及完成登录/人机验证码/系统安全弹窗，须由用户本人决定或完成；未获用户当轮直连明令，或未过 `draft_sha256 + epoch` 核对，一律严禁擅自在社媒号发布或公开回评；须过终稿核对且获用户当轮直连明令方可受控单次执行并读回留证。
 
 ## 做法
 

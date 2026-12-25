@@ -12,6 +12,7 @@
 
 #include <dm/fs_util.h>
 #include <dm/mem.h>
+#include <dm/sha256.h>
 
 #include <math.h>   /* fabs */
 #include <stdio.h>  /* snprintf */
@@ -395,7 +396,7 @@ static dao_json_st *dao__report_ledger(dm_io dao_call_ctx_st *pstC, dm_in const 
 }
 
 static dao_err_code_et dao__eng_report_extra(dm_io dao_call_ctx_st *pstC, dm_in const char *pcKind,
-                                             dm_out dao_json_st **ppstOut,
+                                             dm_in const char *pcEp, dm_out dao_json_st **ppstOut,
                                              dm_out dao_error_st *pstErr);
 
 dao_err_code_et dao_eng_report(dm_io dao_call_ctx_st *pstC, dm_in const dao_json_st *pstArgs,
@@ -497,7 +498,7 @@ dao_err_code_et dao_eng_report(dm_io dao_call_ctx_st *pstC, dm_in const dao_json
     *ppstOut = pstOut;
     return DAO_ERR_OK;
   }
-  return dao__eng_report_extra(pstC, pcKind, ppstOut, pstErr);
+  return dao__eng_report_extra(pstC, pcKind, pcEp, ppstOut, pstErr);
 }
 
 /* ==========================================================================
@@ -669,8 +670,683 @@ static dao_json_st *dao__report_ti_rollup(dm_io dao_call_ctx_st *pstC)
   return pstOut;
 }
 
+dao_err_code_et dao_brief_attach_obj(dm_io dao_json_st *pstObj, dm_in const char *pcKey,
+                                     dm_in dao_json_st *pstVal)
+{
+  dao_err_code_et eRc = DAO_ERR_IO;
+
+  if ((NULL == pstObj) || (NULL == pcKey) || (NULL == pstVal))
+  {
+    dao_json_free(pstVal);
+    return (NULL == pstVal) ? DAO_ERR_IO : DAO_ERR_ARGS;
+  }
+  eRc = dao_json_obj_set(pstObj, pcKey, pstVal);
+  if (DAO_ERR_OK != eRc)
+  {
+    dao_json_free(pstVal);
+  }
+  return eRc;
+}
+
+dao_err_code_et dao_brief_attach_arr(dm_io dao_json_st *pstArr, dm_in dao_json_st *pstItem)
+{
+  dao_err_code_et eRc = DAO_ERR_IO;
+
+  if ((NULL == pstArr) || (NULL == pstItem))
+  {
+    dao_json_free(pstItem);
+    return (NULL == pstItem) ? DAO_ERR_IO : DAO_ERR_ARGS;
+  }
+  eRc = dao_json_arr_push(pstArr, pstItem);
+  if (DAO_ERR_OK != eRc)
+  {
+    dao_json_free(pstItem);
+  }
+  return eRc;
+}
+
+dao_err_code_et dao_brief_set_str(dm_io dao_json_st *pstObj, dm_in const char *pcKey,
+                                  dm_in const char *pcVal)
+{
+  return dao_brief_attach_obj(pstObj, pcKey, dao_json_new_str((NULL != pcVal) ? pcVal : ""));
+}
+
+dao_err_code_et dao_brief_set_opt_str(dm_io dao_json_st *pstObj, dm_in const char *pcKey,
+                                      dm_in const char *pcVal)
+{
+  return dao_brief_attach_obj(pstObj, pcKey,
+                              (NULL != pcVal) ? dao_json_new_str(pcVal) : dao_json_new_null());
+}
+
+dao_err_code_et dao_brief_set_int(dm_io dao_json_st *pstObj, dm_in const char *pcKey,
+                                  dm_in int64 i64Val)
+{
+  return dao_brief_attach_obj(pstObj, pcKey, dao_json_new_int(i64Val));
+}
+
+dao_err_code_et dao_brief_set_num(dm_io dao_json_st *pstObj, dm_in const char *pcKey,
+                                  dm_in double dVal)
+{
+  return dao_brief_attach_obj(pstObj, pcKey, dao_json_new_num(dVal));
+}
+
+typedef struct dao__brief_counts
+{
+  size_t uLedgerEvents;
+  int64 i64LedgerLastTs;
+  size_t uTasksTotal;
+  size_t uTasksOpen;
+  size_t uTasksFinished;
+  size_t uTasksAbandoned;
+  size_t uTasksOverweight;
+  size_t uTierL1;
+  size_t uTierL2;
+  size_t uTierL3;
+  size_t uTierL3Script;
+  size_t uTierL3Live;
+  size_t uTierUnspec;
+  size_t uDoublesNone;
+  size_t uDoublesNonNone;
+  size_t uDoublesUnspec;
+  size_t uRevTotal;
+  size_t uRevPassed;
+  size_t uRevRejected;
+  size_t uRevTolerated;
+  size_t uOpenProbs;
+  size_t uGapsOpen;
+  size_t uGapsTotal;
+  size_t uTolScoped;
+  size_t uTolFlow;
+  size_t uModelPairs;
+  size_t uWeakAlerts;
+} dao__brief_counts_st;
+
+static bool_t dao__brief_ep_match(dm_in const char *pcVal, dm_in const char *pcEp)
+{
+  if ((NULL == pcEp) || ('\0' == pcEp[0]) || (0 == strcmp(pcEp, "*")))
+  {
+    return DM_TRUE;
+  }
+  return ((NULL != pcVal) && (0 == strcmp(pcVal, pcEp))) ? DM_TRUE : DM_FALSE;
+}
+
+static void dao__brief_tally_tasks_and_reviews(dm_in const dao_state_st *pstSt,
+                                               dm_in const char *pcEp,
+                                               dm_io dao__brief_counts_st *pstCnt)
+{
+  size_t uIdx = 0u;
+
+  pstCnt->uLedgerEvents = pstSt->uEvents;
+  pstCnt->i64LedgerLastTs = (DM_TRUE == pstSt->bHasLastTs) ? pstSt->i64LastTs : 0LL;
+  for (uIdx = 0u; uIdx < pstSt->uTasksLen; uIdx++)
+  {
+    const dao_task_st *pstT = &pstSt->pstTasks[uIdx];
+    if (DM_FALSE == dao__brief_ep_match(pstT->pcEpisode, pcEp))
+    {
+      continue;
+    }
+    pstCnt->uTasksTotal++;
+    if (DM_TRUE == dao_state_task_is_open(pstT))
+    {
+      pstCnt->uTasksOpen++;
+    }
+    if (DM_TRUE == pstT->bHasFinish)
+    {
+      pstCnt->uTasksFinished++;
+    }
+    if (NULL != pstT->pcAbandoned)
+    {
+      pstCnt->uTasksAbandoned++;
+    }
+    if (pstT->stUsage.u32CompactCount >= 1u)
+    {
+      pstCnt->uTasksOverweight++;
+    }
+    if ((DM_TRUE == pstT->bHasFinish) && (NULL == pstT->pcAbandoned))
+    {
+      const char *pcTier = pstT->stFinish.pcTier;
+      const char *pcDbl = pstT->stFinish.pcDoubles;
+      if ((NULL == pcTier) || ('\0' == pcTier[0]))
+      {
+        pstCnt->uTierUnspec++;
+      }
+      else if (0 == dao_strcasecmp(pcTier, "L1"))
+      {
+        pstCnt->uTierL1++;
+      }
+      else if (0 == dao_strcasecmp(pcTier, "L2"))
+      {
+        pstCnt->uTierL2++;
+      }
+      else if (0 == dao_strcasecmp(pcTier, "L3-live"))
+      {
+        pstCnt->uTierL3Live++;
+      }
+      else if (0 == dao_strcasecmp(pcTier, "L3-script"))
+      {
+        pstCnt->uTierL3Script++;
+      }
+      else if (0 == dao_strcasecmp(pcTier, "L3"))
+      {
+        pstCnt->uTierL3++;
+      }
+      else
+      {
+        pstCnt->uTierUnspec++;
+      }
+      if ((NULL == pcDbl) || ('\0' == pcDbl[0]))
+      {
+        pstCnt->uDoublesUnspec++;
+      }
+      else if (0 == dao_strcasecmp(pcDbl, "none"))
+      {
+        pstCnt->uDoublesNone++;
+      }
+      else
+      {
+        pstCnt->uDoublesNonNone++;
+      }
+    }
+  }
+  for (uIdx = 0u; uIdx < pstSt->uReviewsLen; uIdx++)
+  {
+    const dao_review_st *pstR = &pstSt->pstReviews[uIdx];
+    const dao_task_st *pstT =
+        (NULL != pstR->pcTask) ? dao_state_find_task(pstSt, pstR->pcTask) : NULL;
+    const char *pcRevEp = (NULL != pstT) ? pstT->pcEpisode : pstR->pcEpisode;
+    if (DM_FALSE == dao__brief_ep_match(pcRevEp, pcEp))
+    {
+      continue;
+    }
+    pstCnt->uRevTotal++;
+    if (DM_TRUE == pstR->bPass)
+    {
+      pstCnt->uRevPassed++;
+    }
+    else
+    {
+      pstCnt->uRevRejected++;
+    }
+    if (DM_TRUE == pstR->bTolerated)
+    {
+      pstCnt->uRevTolerated++;
+    }
+  }
+  for (uIdx = 0u; uIdx < pstSt->uGapsLen; uIdx++)
+  {
+    pstCnt->uGapsTotal++;
+    if (NULL == pstSt->pstGaps[uIdx].pcResolved)
+    {
+      pstCnt->uGapsOpen++;
+    }
+  }
+  return;
+}
+
+typedef struct dao__brief_weak_out
+{
+  dao__brief_counts_st *pstCnt;
+  dao_sb_st *pstWeakMd;
+  dao_sb_st *pstWeakCanon;
+  dao_json_st **ppstWeakArr;
+} dao__brief_weak_out_st;
+
+static dao_err_code_et dao__brief_extract_weak_items(dm_io dao_call_ctx_st *pstC,
+                                                     dm_io dao__brief_weak_out_st *pstOut,
+                                                     dm_out dao_error_st *pstErr)
+{
+  dao_json_st *pstMs = NULL;
+  dao_json_st *pstWeak = NULL;
+  const dao_json_st *pstPairs = NULL;
+  const dao_json_st *pstAlerts = NULL;
+  const dao_json_st *pstItems = NULL;
+  dao_err_code_et eRc = DAO_ERR_OK;
+  size_t uIdx = 0u;
+
+  *pstOut->ppstWeakArr = NULL;
+  eRc = dao_model_stats_build_json(pstC, NULL, NULL, &pstMs, pstErr);
+  if (DAO_ERR_OK != eRc)
+  {
+    return eRc;
+  }
+  pstWeak = dao_json_new_arr();
+  if (NULL == pstWeak)
+  {
+    dao_json_free(pstMs);
+    return dao_err_set(pstErr, DAO_ERR_IO, "out of memory allocating weak_items");
+  }
+  pstPairs = dao_json_obj_get(pstMs, "total_pairs");
+  pstAlerts = dao_json_obj_get(pstMs, "weak_alerts");
+  pstItems = dao_json_obj_get(pstMs, "items");
+  if ((NULL == pstPairs) || (DAO_JSON_INT != pstPairs->eType) || (pstPairs->u.i64Val < 0) ||
+      (NULL == pstAlerts) || (DAO_JSON_INT != pstAlerts->eType) || (pstAlerts->u.i64Val < 0) ||
+      (NULL == pstItems) || (DAO_JSON_ARR != pstItems->eType))
+  {
+    dao_json_free(pstWeak);
+    dao_json_free(pstMs);
+    return dao_err_set(pstErr, DAO_ERR_IO, "incomplete model_stats payload for delivery_brief");
+  }
+  pstOut->pstCnt->uModelPairs = (size_t)pstPairs->u.i64Val;
+  pstOut->pstCnt->uWeakAlerts = (size_t)pstAlerts->u.i64Val;
+  for (uIdx = 0u; uIdx < pstItems->u.stArr.uLen; uIdx++)
+  {
+    const dao_json_st *pstIt = pstItems->u.stArr.ppstItems[uIdx];
+    const dao_json_st *pstFlag = dao_json_obj_get(pstIt, "flag");
+    const dao_json_st *pstMod = dao_json_obj_get(pstIt, "model");
+    const dao_json_st *pstRole = dao_json_obj_get(pstIt, "role");
+    const dao_json_st *pstSc = dao_json_obj_get(pstIt, "score");
+    const dao_json_st *pstGp = dao_json_obj_get(pstIt, "green_pass_rate");
+    const dao_json_st *pstMm = dao_json_obj_get(pstIt, "mismatch_rate");
+    dao_json_st *pstRow = NULL;
+    const char *pcMod = NULL;
+    const char *pcRole = NULL;
+    double dSc = 0.0;
+    double dGp = 0.0;
+    double dMm = 0.0;
+
+    if ((NULL == pstFlag) || (DAO_JSON_STR != pstFlag->eType) ||
+        ('\0' == pstFlag->u.pcStr[0]))
+    {
+      continue;
+    }
+    if ((NULL == pstMod) || (DAO_JSON_STR != pstMod->eType) || (NULL == pstRole) ||
+        (DAO_JSON_STR != pstRole->eType) || (NULL == pstSc) || (DAO_JSON_NUM != pstSc->eType) ||
+        (NULL == pstGp) || (DAO_JSON_NUM != pstGp->eType) || (NULL == pstMm) ||
+        (DAO_JSON_NUM != pstMm->eType))
+    {
+      eRc = DAO_ERR_IO;
+      break;
+    }
+    pcMod = pstMod->u.pcStr;
+    pcRole = pstRole->u.pcStr;
+    dSc = pstSc->u.dVal;
+    dGp = pstGp->u.dVal;
+    dMm = pstMm->u.dVal;
+    pstRow = dao_json_new_obj();
+    if (NULL == pstRow)
+    {
+      eRc = DAO_ERR_IO;
+      break;
+    }
+    if ((DAO_ERR_OK != dao_brief_set_str(pstRow, "model", pcMod)) ||
+        (DAO_ERR_OK != dao_brief_set_str(pstRow, "role", pcRole)) ||
+        (DAO_ERR_OK != dao_brief_set_num(pstRow, "score", dSc)) ||
+        (DAO_ERR_OK != dao_brief_set_num(pstRow, "green_pass_rate", dGp)) ||
+        (DAO_ERR_OK != dao_brief_set_num(pstRow, "mismatch_rate", dMm)) ||
+        (DAO_ERR_OK != dao_brief_set_str(pstRow, "flag", pstFlag->u.pcStr)))
+    {
+      dao_json_free(pstRow);
+      eRc = DAO_ERR_IO;
+      break;
+    }
+    eRc = dao_brief_attach_arr(pstWeak, pstRow);
+    if (DAO_ERR_OK != eRc)
+    {
+      break;
+    }
+    if (pstOut->pstWeakMd->uLen > 0u)
+    {
+      eRc = dao_sb_append(pstOut->pstWeakMd, "; ");
+      if (DAO_ERR_OK != eRc)
+      {
+        break;
+      }
+    }
+    eRc = dao_sb_appendf(pstOut->pstWeakMd, "%s/%s=%.1f(gp=%.2f,mm=%.2f)", pcMod, pcRole, dSc,
+                         dGp, dMm);
+    if (DAO_ERR_OK != eRc)
+    {
+      break;
+    }
+    eRc = dao_sb_appendf(pstOut->pstWeakCanon, "|wi=%s:%s:%.6f:%.6f:%.6f:%s", pcMod, pcRole, dSc,
+                         dGp, dMm, pstFlag->u.pcStr);
+    if (DAO_ERR_OK != eRc)
+    {
+      break;
+    }
+  }
+  dao_json_free(pstMs);
+  if (DAO_ERR_OK != eRc)
+  {
+    dao_json_free(pstWeak);
+    return dao_err_set(pstErr, eRc, "failed extracting weak_items for delivery_brief");
+  }
+  *pstOut->ppstWeakArr = pstWeak;
+  return DAO_ERR_OK;
+}
+
+static dao_err_code_et dao__report_delivery_brief(dm_io dao_call_ctx_st *pstC,
+                                                  dm_in const char *pcEp,
+                                                  dm_out dao_json_st **ppstOut,
+                                                  dm_out dao_error_st *pstErr)
+{
+  dao__brief_counts_st stCnt;
+  dao_json_st *pstOut = NULL;
+  dao_json_st *pstTasks = NULL;
+  dao_json_st *pstTiers = NULL;
+  dao_json_st *pstDbls = NULL;
+  dao_json_st *pstRevs = NULL;
+  dao_json_st *pstGaps = NULL;
+  dao_json_st *pstMsObj = NULL;
+  dao_json_st *pstAlerts = NULL;
+  dao_json_st *pstTolDebts = NULL;
+  dao_json_st *pstTolFlow = NULL;
+  dao_json_st *pstWeakItems = NULL;
+  const char *pcFlow = (NULL != pstC->pcFlow) ? pstC->pcFlow : "";
+  const char *pcEpNorm =
+      ((NULL != pcEp) && ('\0' != pcEp[0]) && (0 != strcmp(pcEp, "*"))) ? pcEp : NULL;
+  const char *pcEpLabel = (NULL != pcEpNorm) ? pcEpNorm : "*";
+  dao_sb_st stWeakMd;
+  dao_sb_st stWeakCanon;
+  dao_sb_st stCanon;
+  dao_sb_st stMd;
+  char acTime[32];
+  char acFullHex[DM_SHA256_HEX_SIZE];
+  char acDigest[17];
+  uint8 auDig[DM_SHA256_DIGEST_SIZE];
+  dao_err_code_et eRc = DAO_ERR_OK;
+  size_t uIdx = 0u;
+
+  *ppstOut = NULL;
+  memset(&stCnt, 0, sizeof(stCnt));
+  dao_sb_init(&stWeakMd);
+  dao_sb_init(&stWeakCanon);
+  dao_sb_init(&stCanon);
+  dao_sb_init(&stMd);
+
+  pstOut = dao_json_new_obj();
+  pstTasks = dao_json_new_obj();
+  pstTiers = dao_json_new_obj();
+  pstDbls = dao_json_new_obj();
+  pstRevs = dao_json_new_obj();
+  pstGaps = dao_json_new_obj();
+  pstMsObj = dao_json_new_obj();
+  pstAlerts = dao_json_new_arr();
+  if ((NULL == pstOut) || (NULL == pstTasks) || (NULL == pstTiers) || (NULL == pstDbls) ||
+      (NULL == pstRevs) || (NULL == pstGaps) || (NULL == pstMsObj) || (NULL == pstAlerts))
+  {
+    eRc = dao_err_set(pstErr, DAO_ERR_IO, "out of memory constructing delivery_brief");
+    goto cleanup;
+  }
+
+  dao__brief_tally_tasks_and_reviews(pstC->pstState, pcEpNorm, &stCnt);
+  {
+    dao_problem_list_st stProbs;
+    dao_prob_compute(pstC->pstLib, pstC->pstState, pstC->pstCfg, &stProbs);
+    for (uIdx = 0u; uIdx < stProbs.uLen; uIdx++)
+    {
+      if ((NULL != stProbs.pstItems[uIdx].pcStatus) &&
+          (0 != strcmp(stProbs.pstItems[uIdx].pcStatus, "\xe5\xb7\xb2\xe8\xa7\xa3\xe5\x86\xb3")))
+      {
+        stCnt.uOpenProbs++;
+      }
+    }
+    dao_prob_list_free(&stProbs);
+  }
+  pstTolDebts = dao_rework_collect_tolerated_debts_json(pstC->pstState, pcEpNorm, NULL);
+  if (NULL == pstTolDebts)
+  {
+    eRc = dao_err_set(pstErr, DAO_ERR_IO, "failed collecting tolerated_debts");
+    goto cleanup;
+  }
+  stCnt.uTolScoped = pstTolDebts->u.stArr.uLen;
+  if (NULL != pcEpNorm)
+  {
+    pstTolFlow = dao_rework_collect_tolerated_debts_json(pstC->pstState, NULL, NULL);
+    if (NULL == pstTolFlow)
+    {
+      eRc = dao_err_set(pstErr, DAO_ERR_IO, "failed collecting flow tolerated_debts");
+      goto cleanup;
+    }
+    stCnt.uTolFlow = pstTolFlow->u.stArr.uLen;
+    dao_json_free(pstTolFlow);
+    pstTolFlow = NULL;
+  }
+  else
+  {
+    stCnt.uTolFlow = stCnt.uTolScoped;
+  }
+
+  {
+    dao__brief_weak_out_st stWOut;
+    stWOut.pstCnt = &stCnt;
+    stWOut.pstWeakMd = &stWeakMd;
+    stWOut.pstWeakCanon = &stWeakCanon;
+    stWOut.ppstWeakArr = &pstWeakItems;
+    eRc = dao__brief_extract_weak_items(pstC, &stWOut, pstErr);
+    if (DAO_ERR_OK != eRc)
+    {
+      goto cleanup;
+    }
+  }
+
+  eRc = dao_sb_appendf(
+      &stCanon,
+      "dao-delivery-brief-v1|flow=%s|ep=%s|rev=%zu@%lld|tasks=%zu,%zu,%zu,%zu,%zu|"
+      "tiers=%zu,%zu,%zu,%zu,%zu,%zu|doubles=%zu,%zu,%zu|reviews=%zu,%zu,%zu,%zu|"
+      "tol=%zu/%zu|probs=%zu|gaps=%zu/%zu|weak=%zu/%zu",
+      pcFlow, pcEpLabel, stCnt.uLedgerEvents, (long long)stCnt.i64LedgerLastTs, stCnt.uTasksTotal,
+      stCnt.uTasksOpen, stCnt.uTasksFinished, stCnt.uTasksAbandoned, stCnt.uTasksOverweight,
+      stCnt.uTierL1, stCnt.uTierL2, stCnt.uTierL3, stCnt.uTierL3Script, stCnt.uTierL3Live,
+      stCnt.uTierUnspec, stCnt.uDoublesNone, stCnt.uDoublesNonNone, stCnt.uDoublesUnspec,
+      stCnt.uRevTotal, stCnt.uRevPassed, stCnt.uRevRejected, stCnt.uRevTolerated, stCnt.uTolScoped,
+      stCnt.uTolFlow, stCnt.uOpenProbs, stCnt.uGapsOpen, stCnt.uGapsTotal, stCnt.uWeakAlerts,
+      stCnt.uModelPairs);
+  if (DAO_ERR_OK != eRc)
+  {
+    (void)dao_err_set(pstErr, eRc, "failed formatting canonical delivery_brief");
+    goto cleanup;
+  }
+  if (DAO_JSON_ARR == pstTolDebts->eType)
+  {
+    for (uIdx = 0u; uIdx < pstTolDebts->u.stArr.uLen; uIdx++)
+    {
+      const dao_json_st *pstTd = pstTolDebts->u.stArr.ppstItems[uIdx];
+      const dao_json_st *pstTk = dao_json_obj_get(pstTd, "task");
+      const dao_json_st *pstRef = dao_json_obj_get(pstTd, "tolerance_ref");
+      eRc = dao_sb_appendf(&stCanon, "|td=%s:%s",
+                           ((NULL != pstTk) && (DAO_JSON_STR == pstTk->eType)) ? pstTk->u.pcStr
+                                                                                : "",
+                           ((NULL != pstRef) && (DAO_JSON_STR == pstRef->eType)) ? pstRef->u.pcStr
+                                                                                  : "");
+      if (DAO_ERR_OK != eRc)
+      {
+        (void)dao_err_set(pstErr, eRc, "failed appending tolerated_debt to canonical brief");
+        goto cleanup;
+      }
+    }
+  }
+  if (stWeakCanon.uLen > 0u)
+  {
+    eRc = dao_sb_append_n(&stCanon, stWeakCanon.pcData, stWeakCanon.uLen);
+    if (DAO_ERR_OK != eRc)
+    {
+      (void)dao_err_set(pstErr, eRc, "failed appending weak_items to canonical brief");
+      goto cleanup;
+    }
+  }
+  if ((DM_OK != dm_sha256_buf((NULL != stCanon.pcData) ? stCanon.pcData : "", stCanon.uLen, auDig)) ||
+      (DM_OK != dm_sha256_to_hex(auDig, acFullHex, sizeof(acFullHex))))
+  {
+    eRc = dao_err_set(pstErr, DAO_ERR_IO, "failed hashing delivery_brief digest");
+    goto cleanup;
+  }
+  memcpy(acDigest, acFullHex, 16u);
+  acDigest[16] = '\0';
+
+  if (((stCnt.uTasksOpen > 0u) &&
+       (DAO_ERR_OK != dao_brief_attach_arr(pstAlerts, dao_json_new_str("OPEN_TASKS_REMAINING")))) ||
+      ((stCnt.uDoublesNonNone > 0u) &&
+       (DAO_ERR_OK !=
+        dao_brief_attach_arr(pstAlerts, dao_json_new_str("DOUBLES_NON_NONE_PRESENT")))) ||
+      (((stCnt.uTolScoped > 0u) || (stCnt.uTolFlow > 0u)) &&
+       (DAO_ERR_OK !=
+        dao_brief_attach_arr(pstAlerts, dao_json_new_str("TOLERATED_DEBTS_PRESENT")))) ||
+      ((stCnt.uRevRejected > 0u) &&
+       (DAO_ERR_OK !=
+        dao_brief_attach_arr(pstAlerts, dao_json_new_str("REJECTED_REVIEWS_PRESENT")))) ||
+      ((stCnt.uWeakAlerts > 0u) &&
+       (DAO_ERR_OK !=
+        dao_brief_attach_arr(pstAlerts, dao_json_new_str("MODEL_WEAK_ALERTS_PRESENT")))) ||
+      ((stCnt.uGapsOpen > 0u) &&
+       (DAO_ERR_OK != dao_brief_attach_arr(pstAlerts, dao_json_new_str("OPEN_GAPS_PRESENT")))) ||
+      ((stCnt.uOpenProbs > 0u) &&
+       (DAO_ERR_OK != dao_brief_attach_arr(pstAlerts, dao_json_new_str("OPEN_PROBLEMS_PRESENT")))))
+  {
+    eRc = dao_err_set(pstErr, DAO_ERR_IO, "failed appending delivery_brief alerts");
+    goto cleanup;
+  }
+
+  dao_plat_format_local_time(dao_cctx_now(pstC), acTime, sizeof(acTime));
+  eRc = dao_sb_appendf(
+      &stMd,
+      "[dao-delivery-brief flow=%s ep=%s rev=%zu@%lld digest=%s at=%s]\n"
+      "tasks: total=%zu open=%zu finished=%zu abandoned=%zu overweight=%zu\n"
+      "tiers: L1=%zu L2=%zu L3=%zu L3-script=%zu L3-live=%zu unspec=%zu | "
+      "doubles: none=%zu non_none=%zu unspec=%zu\n"
+      "reviews: total=%zu passed=%zu rejected=%zu tolerated=%zu | "
+      "tolerated_debts: %zu(flow=%zu) | open_problems: %zu | gaps: open=%zu/total=%zu\n"
+      "model_weak_alerts: %zu (pairs=%zu)%s%s%s",
+      pcFlow, pcEpLabel, stCnt.uLedgerEvents, (long long)stCnt.i64LedgerLastTs, acDigest, acTime,
+      stCnt.uTasksTotal, stCnt.uTasksOpen, stCnt.uTasksFinished, stCnt.uTasksAbandoned,
+      stCnt.uTasksOverweight, stCnt.uTierL1, stCnt.uTierL2, stCnt.uTierL3, stCnt.uTierL3Script,
+      stCnt.uTierL3Live, stCnt.uTierUnspec, stCnt.uDoublesNone, stCnt.uDoublesNonNone,
+      stCnt.uDoublesUnspec, stCnt.uRevTotal, stCnt.uRevPassed, stCnt.uRevRejected,
+      stCnt.uRevTolerated, stCnt.uTolScoped, stCnt.uTolFlow, stCnt.uOpenProbs, stCnt.uGapsOpen,
+      stCnt.uGapsTotal, stCnt.uWeakAlerts, stCnt.uModelPairs, (stWeakMd.uLen > 0u) ? " [" : "",
+      (stWeakMd.uLen > 0u) ? stWeakMd.pcData : "", (stWeakMd.uLen > 0u) ? "]" : "");
+  if (DAO_ERR_OK != eRc)
+  {
+    (void)dao_err_set(pstErr, eRc, "failed formatting delivery_brief markdown");
+    goto cleanup;
+  }
+
+  if ((DAO_ERR_OK != dao_brief_set_int(pstTasks, "total", (int64)stCnt.uTasksTotal)) ||
+      (DAO_ERR_OK != dao_brief_set_int(pstTasks, "open", (int64)stCnt.uTasksOpen)) ||
+      (DAO_ERR_OK != dao_brief_set_int(pstTasks, "finished", (int64)stCnt.uTasksFinished)) ||
+      (DAO_ERR_OK != dao_brief_set_int(pstTasks, "abandoned", (int64)stCnt.uTasksAbandoned)) ||
+      (DAO_ERR_OK != dao_brief_set_int(pstTasks, "overweight", (int64)stCnt.uTasksOverweight)) ||
+      (DAO_ERR_OK != dao_brief_set_int(pstTiers, "L1", (int64)stCnt.uTierL1)) ||
+      (DAO_ERR_OK != dao_brief_set_int(pstTiers, "L2", (int64)stCnt.uTierL2)) ||
+      (DAO_ERR_OK != dao_brief_set_int(pstTiers, "L3", (int64)stCnt.uTierL3)) ||
+      (DAO_ERR_OK != dao_brief_set_int(pstTiers, "L3-script", (int64)stCnt.uTierL3Script)) ||
+      (DAO_ERR_OK != dao_brief_set_int(pstTiers, "L3-live", (int64)stCnt.uTierL3Live)) ||
+      (DAO_ERR_OK != dao_brief_set_int(pstTiers, "unspecified", (int64)stCnt.uTierUnspec)) ||
+      (DAO_ERR_OK != dao_brief_set_int(pstDbls, "none", (int64)stCnt.uDoublesNone)) ||
+      (DAO_ERR_OK != dao_brief_set_int(pstDbls, "non_none", (int64)stCnt.uDoublesNonNone)) ||
+      (DAO_ERR_OK != dao_brief_set_int(pstDbls, "unspecified", (int64)stCnt.uDoublesUnspec)) ||
+      (DAO_ERR_OK != dao_brief_set_int(pstRevs, "total", (int64)stCnt.uRevTotal)) ||
+      (DAO_ERR_OK != dao_brief_set_int(pstRevs, "passed", (int64)stCnt.uRevPassed)) ||
+      (DAO_ERR_OK != dao_brief_set_int(pstRevs, "rejected", (int64)stCnt.uRevRejected)) ||
+      (DAO_ERR_OK != dao_brief_set_int(pstRevs, "tolerated", (int64)stCnt.uRevTolerated)) ||
+      (DAO_ERR_OK != dao_brief_set_int(pstGaps, "open", (int64)stCnt.uGapsOpen)) ||
+      (DAO_ERR_OK != dao_brief_set_int(pstGaps, "total", (int64)stCnt.uGapsTotal)) ||
+      (DAO_ERR_OK != dao_brief_set_int(pstMsObj, "total_pairs", (int64)stCnt.uModelPairs)) ||
+      (DAO_ERR_OK != dao_brief_set_int(pstMsObj, "weak_alerts", (int64)stCnt.uWeakAlerts)))
+  {
+    eRc = dao_err_set(pstErr, DAO_ERR_IO, "failed populating delivery_brief sub-objects");
+    goto cleanup;
+  }
+  eRc = dao_brief_attach_obj(pstMsObj, "weak_items", pstWeakItems);
+  pstWeakItems = NULL;
+  if (DAO_ERR_OK != eRc)
+  {
+    (void)dao_err_set(pstErr, eRc, "failed attaching weak_items");
+    goto cleanup;
+  }
+
+  if ((DAO_ERR_OK !=
+       dao_brief_set_str(pstOut, "title",
+                         "\xe4\xba\xa4\xe4\xbb\x98\xe4\xbd\x93\xe5\xbe\x81\xe7\xae\x80\xe6\x8a\xa5")) ||
+      (DAO_ERR_OK != dao_brief_set_str(pstOut, "kind", "delivery_brief")) ||
+      (DAO_ERR_OK != dao_brief_set_str(pstOut, "flow", pcFlow)) ||
+      (DAO_ERR_OK != dao_brief_set_str(pstOut, "episode", pcEpLabel)) ||
+      (DAO_ERR_OK != dao_brief_set_int(pstOut, "ledger_events", (int64)stCnt.uLedgerEvents)) ||
+      (DAO_ERR_OK != dao_brief_set_int(pstOut, "ledger_last_ts", stCnt.i64LedgerLastTs)) ||
+      (DAO_ERR_OK != dao_brief_set_str(pstOut, "generated_at", acTime)) ||
+      (DAO_ERR_OK != dao_brief_set_str(pstOut, "brief_digest", acDigest)) ||
+      (DAO_ERR_OK !=
+       dao_brief_set_str(pstOut, "scope_note",
+                         "tasks/reviews/tolerated_debts scoped to episode (or all); "
+                         "flow_tolerated_debts/weak_alerts/gaps/open_problems always flow-wide")) ||
+      (DAO_ERR_OK != dao_brief_set_int(pstOut, "tolerated_debts_count", (int64)stCnt.uTolScoped)) ||
+      (DAO_ERR_OK !=
+       dao_brief_set_int(pstOut, "flow_tolerated_debts_count", (int64)stCnt.uTolFlow)) ||
+      (DAO_ERR_OK != dao_brief_set_int(pstOut, "open_problems_count", (int64)stCnt.uOpenProbs)) ||
+      (DAO_ERR_OK !=
+       dao_brief_set_str(pstOut, "markdown", (NULL != stMd.pcData) ? stMd.pcData : "")))
+  {
+    eRc = dao_err_set(pstErr, DAO_ERR_IO, "failed populating delivery_brief root fields");
+    goto cleanup;
+  }
+
+  eRc = dao_brief_attach_obj(pstOut, "tasks", pstTasks);
+  pstTasks = NULL;
+  if (DAO_ERR_OK == eRc)
+  {
+    eRc = dao_brief_attach_obj(pstOut, "tiers", pstTiers);
+    pstTiers = NULL;
+  }
+  if (DAO_ERR_OK == eRc)
+  {
+    eRc = dao_brief_attach_obj(pstOut, "doubles", pstDbls);
+    pstDbls = NULL;
+  }
+  if (DAO_ERR_OK == eRc)
+  {
+    eRc = dao_brief_attach_obj(pstOut, "reviews", pstRevs);
+    pstRevs = NULL;
+  }
+  if (DAO_ERR_OK == eRc)
+  {
+    eRc = dao_brief_attach_obj(pstOut, "tolerated_debts", pstTolDebts);
+    pstTolDebts = NULL;
+  }
+  if (DAO_ERR_OK == eRc)
+  {
+    eRc = dao_brief_attach_obj(pstOut, "gaps", pstGaps);
+    pstGaps = NULL;
+  }
+  if (DAO_ERR_OK == eRc)
+  {
+    eRc = dao_brief_attach_obj(pstOut, "model_stats", pstMsObj);
+    pstMsObj = NULL;
+  }
+  if (DAO_ERR_OK == eRc)
+  {
+    eRc = dao_brief_attach_obj(pstOut, "alerts", pstAlerts);
+    pstAlerts = NULL;
+  }
+  if (DAO_ERR_OK != eRc)
+  {
+    (void)dao_err_set(pstErr, eRc, "failed attaching delivery_brief child nodes");
+    goto cleanup;
+  }
+
+  *ppstOut = pstOut;
+  pstOut = NULL;
+
+cleanup:
+  dao_json_free(pstWeakItems);
+  dao_json_free(pstTolFlow);
+  dao_json_free(pstTolDebts);
+  dao_json_free(pstAlerts);
+  dao_json_free(pstMsObj);
+  dao_json_free(pstGaps);
+  dao_json_free(pstRevs);
+  dao_json_free(pstDbls);
+  dao_json_free(pstTiers);
+  dao_json_free(pstTasks);
+  dao_json_free(pstOut);
+  dao_sb_free(&stMd);
+  dao_sb_free(&stCanon);
+  dao_sb_free(&stWeakCanon);
+  dao_sb_free(&stWeakMd);
+  return eRc;
+}
+
 static dao_err_code_et dao__eng_report_extra(dm_io dao_call_ctx_st *pstC, dm_in const char *pcKind,
-                                             dm_out dao_json_st **ppstOut,
+                                             dm_in const char *pcEp, dm_out dao_json_st **ppstOut,
                                              dm_out dao_error_st *pstErr)
 {
   if ((0 == strcmp(pcKind, "\xe4\xbd\x93\xe5\x8d\xa1\xe7\xbb\x9f\xe8\xae\xa1")) ||
@@ -678,6 +1354,11 @@ static dao_err_code_et dao__eng_report_extra(dm_io dao_call_ctx_st *pstC, dm_in 
   {
     *ppstOut = dao__report_ti_rollup(pstC);
     return DAO_ERR_OK;
+  }
+  if ((0 == strcmp(pcKind, "\xe4\xba\xa4\xe4\xbb\x98\xe4\xbd\x93\xe5\xbe\x81")) ||
+      (0 == dao_strcasecmp(pcKind, "delivery_brief")))
+  {
+    return dao__report_delivery_brief(pstC, pcEp, ppstOut, pstErr);
   }
   return dao_err_set(pstErr, DAO_ERR_ARGS, "unknown report kind: %s", pcKind);
 }

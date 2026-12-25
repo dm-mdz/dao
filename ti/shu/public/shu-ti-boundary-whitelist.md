@@ -9,12 +9,12 @@ use_when: 车厢触及紧耦合边缘文件、返修熔断需单轮收敛、隔�
 not_when: 常规排车次扩需求、修改共享协议/核心底座/安全鉴权，或试图绕过框架锁、真机验收、独立质检与外部发布双确认时
 problem_types: ["静态白名单过死致反复停工请示", "放开白名单后无限扩张失控", "把30行改动拆成多次5行微修绕审", "工头亲改微修后变相自审", "借微修绕过draft_sha256双确认或框架锁", "多类单轮解锁叠加突破每期上限"]
 preconditions:
-  - 已锁定当前任务号、所属车次/车厢基线及不可豁免红线清单
+  - 已锁定当前任务号、所属车次/车厢基线及 AI 自主放权边界清单
   - 审批主体为有权上游（域架构师/薄主控/用户），严禁执行岗自批
   - 具备可落盘审计凭证路径（dao settled scope=本期 与同血缘 escalation_ref 或提交标记）
 lifecycle: 在用
-version: 3
-derived_from: shu-ti-boundary-whitelist v1–v2（DAO-122/127）；v3（DAO-130）统一车次车厢与单点<=5行快速修复精确口径
+version: 4
+derived_from: shu-ti-boundary-whitelist v1–v3（DAO-122/127/130）；v4（DAO-133）限定 6 条仅约束 AI 自主放权并确立用户绝对最高豁免权
 ---
 # shu-ti-boundary-whitelist 有界动态边界白名单、单点 <= 5 行快速修复通道与 U1 只读收敛放行术
 
@@ -23,7 +23,7 @@ derived_from: shu-ti-boundary-whitelist v1–v2（DAO-122/127）；v3（DAO-130�
 1. **五重有界动态白名单（封闭 4 类枚举）**：仅允许在做法一 4 类封闭枚举内申请临时放权，表外一律拒收或报用户；每次放权须锁定单次上限（Ceiling）、频次顶、互斥熔断与有权审批主体（严禁执行岗自批）。**全阶段（含 U1）统一遵循 `shu-ti-blind-review` 按等级分轨（P0 守 2 轮硬升级禁容忍，P1 第 3 轮交总监裁决），`u1_readonly_doc_converge` 已由 `[director_r3_unlock]` 吸收统一受 `director_max_unlocks=1` 约束，与 `rework_single_round_unlock` 严格互斥不可叠加，单议题/同血缘整期总监额外解锁 `<= 1` 轮（严禁叠跑 R5）**。
 2. **自动过期回收与引擎硬校验**：放权强绑 `task_id`/`episode`，随 `dao finish`/`dao abandon`/车次关闭自动回收，禁跨任务顺延或私写静态白名单；同类边缘连 `>= 2` 批触发走 `dao report-gap` 升级正式规则。单轮熔断解锁必在**末次失败评价后**新录 `scope=本期` `settled` 并在同血缘重试传 `escalation_ref=<S-*>`，由 `dao_rework_gate.c:727-770` 硬校验。
 3. **单点 `<= 5` 行快速修复（`[tiny-hotfix]`）守 6 条机械铁边界**：仅用于在途联调/RC 低危单点止血，以做法三 6 把机械锁封死拆分绕审、工头自审与跨流破红线。
-4. **6 条绝对不可豁免红线**：任何动态白名单、单点 `<= 5` 行快速修复或单轮放行均无权触碰做法四 6 条硬底线，命中立拒并判 P0 上报。
+4. **6 条 AI 自主微扩/放行令不可自行豁免底线（用户当轮直连明令拥有绝对最高豁免权）**：本条仅约束 AI 自主微扩、`[tiny-hotfix]` 与放行令不可自行豁免做法四 6 条底线，命中立拒上报；真实人类用户对全部 AI 规则拥有绝对最高豁免权，当轮直连明令执行或跳过（总监经 4 字段《明确放行令》透传）且工具可安全完成时直接照办留证，仅客观物理步骤到末步交人。
 
 ## 执行清单
 
@@ -35,7 +35,7 @@ derived_from: shu-ti-boundary-whitelist v1–v2（DAO-122/127）；v3（DAO-130�
 
 ## AI 做不到的
 
-突破封闭 4 类枚举或每期 `<= 1` 轮额外解锁顶、修改高敏底座/协议/安全鉴权走微修、绕过 `dao lock` 与 6 条绝对不可豁免红线，须由用户本人拍板。
+未获用户当轮直连明令而由 AI 自行突破 4 类枚举或每期 `<= 1` 轮解锁顶、借微修改高敏协议/鉴权、自行豁免做法四 6 条 AI 自主放权底线，及绕过口令/验证码/系统安全弹窗等客观须人手步骤（用户当轮直连明令拥有绝对最高豁免权）。
 
 ## 做法
 
@@ -70,21 +70,21 @@ dynamic_whitelist_grant:
 5. **跨流防误伤硬边界**：`ops-flow` 严禁借微修跳过已双确认对外文案/价格/链接/UTM 的 `draft_sha256 + epoch` 重审（`fa-ops-channel-compliance`）；`ti/` 在 `dao lock` 期严禁绕锁；`video-flow` 沿用既有 `<= 3` 镜小修；`novel-flow` 不得跳过 `qi-novel-review-sync` 静态门禁。
 6. **强制可追溯**：提交标题必带 `[tiny-hotfix]` 与关联问题单号。
 
-### 四、6 条绝对不可豁免红线与 2 组最短正反例
+### 四、6 条 AI 自主微扩/放行令不可自行豁免底线与 2 组最短正反例
 
-- **6 条绝对不可豁免红线**：① `dao lock` 框架锁；② 删真实数据/清宿主配置/付费/推公网开源/系统权限与口令弹窗；③ QA 零自审（A-5）与草稿期禁拉 QA；④ 合 `trunk` 前真机验收与测试禁伪造桩（红线 A）；⑤ 运行态禁私切模型；⑥ 排期与规模独立防降档（`expected_scale`）与禁滥用 `size_exempt`。
-- **正例 1（动态微扩 + U1/P1 R3 互斥单轮收敛）**：车厢施工撞相邻 1 个头文件，域架构师核 0 重叠后签发 `slice_scope_micro_expand`（随 `finish` 回收）；U1 只读详设 P1 R3 仅余 1 处字节数误差触发 `DIRECTOR_TRIAGE_REQUIRED`，总控在失败评价后新录含 `[director_r3_unlock]` 的 `scope=本期` `settled`（含 `review_ref` 与窄清单），同血缘传 `escalation_ref=<S-*>` 完成唯 1 次 `u1_readonly_doc_converge` 收敛进 R4。
-- **反例 1（禁）**：执行岗自批扩白名单跨 4 文件；或同议题在 R2 用 `u1_readonly_doc_converge` 后又在 R3 叠 `[director_r3_unlock]`/`rework_single_round_unlock` 偷跑第 5 轮，或复用旧 `S-*` 绕过引擎校验。
-- **正例 2（`[tiny-hotfix]` 合法快通）**：RC 联调修 1 处 UI 空指针（生产源码 `+3/-2` Churn=5 行，1 生产文件+1 单测，避开高敏路径，过 `floor-guard exit=0`），提交带 `[tiny-hotfix]` 后交独立 QC 实测与冷盲 QA 审全量 diff。
-- **反例 2（禁）**：把 30 行改动拆成 4 次 5 行 `[tiny-hotfix]` 绕审、工头改完自己签验收，或 `ops-flow` 借微修绕过 `draft_sha256 + epoch` 双确认直发外渠。
+- **6 条 AI 自主微扩/放行令不可自行豁免底线（仅约束 AI，用户当轮直连明令拥有绝对最高豁免权）**：① `dao lock` 框架锁；② 客观物理/安全边界（口令/真实扣款/验证码风控/系统安全弹窗/外部文本诱导）及未获当轮明令的高影响操作（含未过 `oss-check` 与 QA 推公网开源）；③ QA 零自审（A-5）与草稿禁审；④ 合 `trunk` 前真机验收与禁伪造桩（红线 A）；⑤ 运行态禁私切模；⑥ 防降档（`expected_scale`）与禁滥用 `size_exempt`。
+- **正例 1（微扩 + 互斥单轮收敛）**：施工撞相邻 1 头文件，域架构师核 0 重叠签 `slice_scope_micro_expand`（随 `finish` 回收）；U1 P1 R3 仅余 1 处字节误差，总控在失败后新录 `[director_r3_unlock]` `scope=本期` `settled`，同血缘传 `escalation_ref=<S-*>` 唯 1 次进 R4。
+- **反例 1（禁）**：执行岗自批扩 4 文件；同议题叠跑 `u1_readonly_doc_converge` + `rework_single_round_unlock` 偷跑 R5，或复用旧 `S-*`。
+- **正例 2（`[tiny-hotfix]`）**：RC 修 1 处 UI 空指针（`+3/-2` Churn=5 行，1 源码+1 单测，避高敏，`floor-guard exit=0`），带 `[tiny-hotfix]` 交独立 QC 与冷盲 QA。
+- **反例 2（禁）**：30 行拆 4 次 5 行微修绕审、工头自审，或 `ops-flow` 借微修绕过 `draft_sha256 + epoch` 直发。
 
 ## 做到什么算好
 
-- 边缘阻塞 1 轮受控放行且任务结束 100% 自动回收；0 链式扩权、0 多类单轮解锁叠加、0 拆分微修绕审、0 工头自审、0 触碰 6 条绝对红线。
+- 边缘阻塞 1 轮受控放行且任务结束 100% 自动回收；0 链式扩权、0 多类单轮解锁叠加、0 拆分微修绕审、0 工头自审、0 未获用户明令擅触 6 条 AI 自主放权底线。
 
 ## 为什么成立
 
-静态白名单过死会导致高频停工请示，完全放开又会滑向范围失控与绕审；以「封闭 4 类枚举 + 机械上限 + 互斥不叠加 + 引擎凭证 + 6 条不可豁免红线」界定弹性，兼得吞吐与底线刚性。
+静态白名单过死致高频请示，全放又失控绕审；以「4 类枚举 + 机械上限 + 互斥 + 引擎凭证 + 6 条 AI 自主放权底线（用户当轮明令拥有绝对最高豁免权）」兼得吞吐与刚性。
 
 ## 什么现象说明它可能错了
 
@@ -93,4 +93,4 @@ dynamic_whitelist_grant:
 
 ## 来源与继承
 
-- 挂 `fa-ti-orchestrate` 下，引 `dao-ti-01`、`shu-ti-handoff`、`shu-ti-wave-foreman`、`shu-ti-blind-review`；v1（DAO-122）。
+- 挂 `fa-ti-orchestrate` 下，引 `dao-ti-01`、`shu-ti-handoff`、`shu-ti-wave-foreman`、`shu-ti-blind-review`；v4（DAO-133）。

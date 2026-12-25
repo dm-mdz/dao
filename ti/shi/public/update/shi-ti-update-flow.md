@@ -13,8 +13,8 @@ preconditions:
   - 默认必装基准研发流 yong/code-flow 已就绪，通用工程规矩直接复用
   - 全部体层维护操作显式带 --flow ti 独立体账本
 lifecycle: 在用
-version: 19
-derived_from: dao 0.2.1 框架自升级总流程（v24–v25 DAO-122/128；v26 DAO-130 零黑话净中性置换）
+version: 20
+derived_from: dao 0.2.1 框架自升级总流程（v19 DAO-130；v20 DAO-134 补薄主控交付受审与机打体征块指针）
 ---
 # shi-ti-update-flow 体层自我升级总流程（U0–U5）
 
@@ -96,8 +96,7 @@ flowchart TD
 4. **隔离施工、开工双联表与 S2 防僵死**：动引擎/配置/多卡用独立工作树，纯 `≤ 2` 卡轻量通道禁检出重 worktree；开工与跨大阶段按 `shi-ti-lead` 晒 `U0–U5` 表 A（U2 多车次配表 B）；可机检项按 `fa-ti-revise` 下沉门禁/单测/`ti/coupled.toml`；S2 防僵死按 **`shi-ti-harness-default`** 执行（硬超时、事件优先唤醒、遇阻显式反醒与单项目兜底巡检，禁 `< 3m` 轮询）；实测明标证据类型。
 5. **MPSC 单写者与技术加业务两道审核**：
    - **提案收口与源头保真（U0，`DAO-114`）**：业务对话只读禁自改，加锁期 `dao report-gap` 交四要素提案（`evidence`/`goal`/`layer`/`boundary` + `source_chat`；仅私有包走 `dao draft`）并必传 **`user_quotes`**（逐字原话 `<= 1500` 字、口令/Token 必脱敏 `[REDACTED]`；纯单测/巡检自发现填 `N/A（纯技术实测自发现，无人类对话）`）；专职「道维护」用 `dao queue --all-flows` 收敛攒批解锁施工，遇 `missing_user_quotes=true` 或无原话提案，**必先只读查源对话核对用户原话再起白板**。
-     - **正例**：`user_quotes` 分栏附用户原话 + `source_chat=conv_id:seq` + 凭证替换 `[REDACTED]`；
-     - **反例（禁）**：仅凭二手摘要起白板，或在 `user_quotes` 粘贴明文 token。
+     - **正/反例**：正 = 原话+`source_chat`+`[REDACTED]`；反（禁）= 凭二手摘要起白板或粘明文 token。
    - **两道审核互补**：U4 守技术/内存/锁/体积/跨流/防泄及反浅表倒查；U4 `PASS` 后仅业务提单触发 U4b（`≤ 1` 轮 3 问回审：痛点解没解/有没翻偏/顺不顺手，分歧交用户 `A/B/C`）；**跨机或受阻时主控出 10 行精简 3 问回执交用户转交或直认，禁静默跳过**；两道均过进 U5 销账重锁。
 
 ## 执行清单
@@ -108,7 +107,7 @@ flowchart TD
 4. **U3 实测**：按改动域定向实跑（动引擎/配置全跑 4 铁项 CTest+同步守卫+全流 `check`+`oss-export`+装机；纯改卡秒跑受影响流 `check`+`couple-check`+`oss-check` 禁无关全跑 CTest）并标证据类型
 5. **U4 技术终审**：U3 全绿后全新 0 压缩体·质检按 `shi-code-team-qa` 与 `shu-ti-blind-review`（P0槽位①/R3分轨，旧 `≤ 2` 轮由体层正本覆盖）冷盲审+反浅表倒查（U1/U4 附 1 号槽 `boss_context_and_intent`）落 `dao review`
 6. **U4b 业务回审**：仅业务提单触发，U4 `PASS` 后 `≤ 1` 轮 3 问回审（受阻出 10 行回执交用户禁静默跳过，分歧交 `A/B/C`）
-7. **U5 收口**：两道过 → 附 `review_ref` 落 `approve` → 体·开发 `write` → `dao resolve-gap`（带 `source_chat` 必附 `--u4b`/`--u4b-note`）销账 → 装机必重锁 `dao lock` → 通知重读
+7. **U5 收口**：两道过 → `approve` → `write` → `resolve-gap`（验 `--u4b`/`--u4b-note`）销账 → 装机重锁 `dao lock` → 报忧前置+`交付体征` 交付（`shu-ti-director-audit`）并通知重读
 
 ## AI 做不到的
 

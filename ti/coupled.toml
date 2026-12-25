@@ -246,3 +246,27 @@ targets = [
   "yong/code-flow/shi/public/workflow/roles/shi-code-team-test.md",
   "yong/code-flow/skill/code-flow/SKILL.md",
 ]
+
+[couple.ti_desktop_publish_sync]
+name = "用户绝对最高豁免权与四轨边界正本 -> 根道卡/注入模板/体层总技能指针同步"
+trigger = [
+  "ti/shi/public/base/shi-ti-base-common.md",
+]
+targets = [
+  "ti/dao/public/dao-ti-01.md",
+  "ti/skill/dao/agents_inject_template.md",
+  "ti/skill/dao/SKILL.md",
+]
+
+[couple.ti_director_audit_sync]
+name = "薄主控3节点受审、报忧前置与异构QA直通正本 -> 薄主控/冷盲审/总技能/BotFlow宿主/引擎卡指针同步"
+trigger = [
+  "ti/shu/public/shu-ti-director-audit.md",
+]
+targets = [
+  "ti/shi/public/shi-ti-lead.md",
+  "ti/shu/public/shu-ti-blind-review.md",
+  "ti/skill/dao/SKILL.md",
+  "ti/shi/public/harness/shi-ti-harness-botflow.md",
+  "ti/qi/public/qi-ti-dao-engine.md",
+]

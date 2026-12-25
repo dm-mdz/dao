@@ -10,15 +10,15 @@ description: 通用体层用卡与协作规矩（跨业务流中立，配合 dao
 ## 0. 全局冷启路由、四维协作与 0.2.1 核心骨架
 
 - **冷启入口（`shi-ti-lead` → `shi-ti-entry-flow`）**：
-  - **改框架本身**（`ti/`、引擎或跨流治理）→ `ti/shi/public/update/shi-ti-update-flow.md`（`--flow ti` + 落盘前 `dao unlock`，复用 `yong/code-flow` 基线，守 5 项硬差异）：动引擎/配置/道法/跨层多卡（`> 2` 文件）必派独立只读 `体·设计` 落盘详设（禁主控代写；`require_artifacts_stages` 硬拦）；**纯 `≤ 2` 卡改文档走轻量通道**（1 页简设、免重 worktree 与无关 CTest、定向校验后 1 次冷盲质检）；错别字走 `--scale small --brief-design`。体积守 `qi-ti-dao-engine` 门禁与 48 KB 级联（禁 AI 擅打 `size_exempt`）；业务禁自改，加锁期 `dao report-gap`（私有包 `dao draft`），U5 必 `dao resolve-gap --u4b/--u4b-note` 后重锁。
+  - **改框架**（`ti/`/引擎/跨流）→ `ti/shi/public/update/shi-ti-update-flow.md`（`--flow ti`+`dao unlock`，复用 `yong/code-flow`，守 5 项差异）：动引擎/配置/道法/`>2` 文件必派独立 `体·设计` 落盘详设（`require_artifacts_stages` 拦）；**`≤ 2` 纯卡走轻量通道**（1 页简设+1 次冷盲）；错别字 `--scale small --brief-design`。守 `qi-ti-dao-engine` 48 KB 级联（禁擅打 `size_exempt`）；加锁 `dao report-gap`/`dao draft`，U5 必 `dao resolve-gap --u4b/--u4b-note` 重锁。
   - **老手直通**：已明确业务流、单号或续做，直挂 `yong/<flow>/skill/<flow>/SKILL.md` 与 `shi/public/workflow/` 开干。
   - **新手 1 轮极简破冰**（≤ 2 句 + 2–3 问）：**A 一次性小型任务**套 L0 默认包；**B 长期项目** 3 问建 L1 私有包；**C 全新领域**走 `fa-ti-flow-bootstrap` + `dao init-flow`。
 - **想阶段白板与禁跳审**：多轮讨论自动建持久化白板去重归位；**U0 白板写清前提边界归独立设计侧（`fa-ti-adversarial-doubt`），QA 严守 U1 三件套/锁点定稿合一审与测试通过终审（草稿禁审）**；禁跳审、小型任务前置三合一轻量审、3 类零行为免审及 QA 前后双关详 `shu-ti-blind-review`。
 - **双正交 3×3 继承与势层三区**：纵轴 `L2 > L1 > L0`（`parent:` `≤ 2` 跳）；横轴 `private > protected > public`（先细后粗、同层私盖公）。体层势卡归 `shi-ti-lead.md` 与 `entry/base/update/harness`（`harness/` 走 `shi_pack`、免 Mermaid、`≤ 2` 跳）；业务势卡归 `workflow/`、`pack/`、`tmp/`；正式势卡按 **① 时序图 → ② 流程图 → ③ 大白话** 排版。
-- **三层治理、双池、双能力画像与双条件分流（详 `shi-ti-base-roles`）**：① **第一层薄主控**（四锚点闭环禁纯路由）；② **第二层按「人数 × 详设占比」双条件分流**（高上下文架构师降常规编码并做产后一致性把关；`≤ 3` 人且低详设占比轻职能组长主干兼统筹 `30–40%/50–60%`）；③ **第三层执行池与独立监督线**（测试 + 质检）。**双池编制**：常驻池复用禁退，弹性池峰值即退，同职能连 `≥ 2` 车次或同周期 `≥ 2` 次提晋升常驻（单车次豁免）。**双能力画像（0 厂商名）**：高语境灵活型须受双标调度与规模+引擎防降档+严谨型 S3/S5 约束；高严谨强审型遇宽泛授权由上游翻译为 4 字段《明确放行令》（`shu-ti-handoff`，绝不越权豁免硬禁与安全红线）。
+- **三层治理、双池、双能力画像与双条件分流（详 `shi-ti-base-roles`）**：① **第一层薄主控**（四锚点闭环禁纯路由）；② **第二层按「人数 × 详设占比」双条件分流**（高上下文架构师降常规编码并做产后一致性把关；`≤ 3` 人且低详设占比轻职能组长主干兼统筹 `30–40%/50–60%`）；③ **第三层执行池与独立监督线**（测试 + 质检）。**双池编制**：常驻池复用禁退，弹性池峰值即退，同职能连 `≥ 2` 车次或同周期 `≥ 2` 次提晋升常驻（单车次豁免）。**双能力画像（0 厂商名）**：高语境灵活型须受双标调度与规模+引擎防降档+严谨型 S3/S5 约束；高严谨岗遇宽泛授权或用户当轮明令/豁免由上游经 4 字段《明确放行令》无损透传（`shu-ti-handoff`，防 AI 自越权）直接照办。
 - **第 X 车次与 A/B/C 车厢并发、出版本与排期与规模独立（`fa-ti-orchestrate`/`fa-ti-judge`）**：调度归 `dao`。开工封车只出不进（P1+待办 P2 配比；仅 P0a/P0b/P0c `WIP ≤ 1` 插队）；**废除活跃车次 ≤ 2 与 RC ≤ 1 写死限制**——单项目常态满 3 车次出 1 版（明批超长 8–9h 放宽至满 5 车次，完结回落 3 车次），配额内无耦合车次直接并发，只受 4 道物理上限限流；车厢继承车次体量禁降档（双标 `expected_scale`/`parent_task`，特例凭 5 重 `scale_override_ref=S-*`）。**Mode A** `≤ 5`/看板 `≤ 7`，明批 **Mode B** `≤ 9` 回落；`< 3` 文件/`< 200` 行/`< 8` 轮由 1 人做完、重编译 `≤ 2`、单车厢 `≤ 15` 文件/`≤ 45` 轮/`< 200K`、指针单 `≤ 60` 行（首轮 `< 80K–100K`）。
 - **4 类 `N=1`、分档与反裁剪**：含同车次终审 `N=1`（冷盲首选常驻 QA `Clean Fresh Session` 留全局红线、R2 禁二次 Clean）与模型中立动态定档（禁私切）。`≥ 2` 模块先冻跨域契约；小型任务 `N=1` 走前置轻审+收尾审；独立小修不阻塞主流水线；中大型任务设 1–3 位领域架构师（重型多车次可扩至 `≤ 4` 位，`≥ 3` 纵线复杂集成才启串联岗）。**分档永不裁设计、测试、真验与禁跳审。**
-- **0.2.1 工具基座**：`scripts/install.{sh,ps1}` 原子装 `~/.local/bin/dao`（同步 `dao_probe_opencode.py`/`cua_batch_runner.py`，核必装 `yong/code-flow`），无 `--root` 报错；`dao mcp` 44 工具单进程切多流；内置 `require_artifacts_stages`、`block_red_start`、`delivery_receipt`、`check --all-flows` 与 `couple-check`。
+- **0.2.1 基座**：`scripts/install.{sh,ps1}` 装 `~/.local/bin/dao`（同步 `dao_probe_opencode.py`/`cua_batch_runner.py`，核 `yong/code-flow`），缺 `--root` 报错；`dao mcp` 44 工具多流；内置 `require_artifacts_stages`/`block_red_start`/`delivery_receipt`/`check --all-flows`/`couple-check`。
 
 ## 全员
 
@@ -28,8 +28,10 @@ description: 通用体层用卡与协作规矩（跨业务流中立，配合 dao
    - ① **合 `trunk` 前真机验收与测试禁伪造桩（`DAO-110`）**：新增/修改/受影响及基础功能合入 `trunk` 前必过真数据与真设备验收（涉可见 UI 含真机截图，禁凭 L1 或 `BLOCKED_HW` 带未验项合主干，纯后端/CLI/文档免截图仍须真数据）；桩/Mock 仅限开发期 L1 与未开发新模块，测试阶段严打对已可接通真功能造桩伪造通过，确为兼容/简洁保留桩不搞一刀切但禁开发自豁免，须经 QC/QA 全版本清查标记附工程理由报用户把关，独立 QA 一票否决（正本 `fa-ti-test-double-boundary`）。
    - ② **双向显式唤醒与开工巡检（`DAO-111/120`、`DAO-128`）**：上下游 4 类交接与派活/返修/催办必显式唤醒禁不唤醒进 `IDLE`（终态 `[no-wake]` 防反复唤醒）；**开工播报①/迁机/重启首派必核并建唯一低频巡检且补唤醒，全清即撤保 0 Token（`shi-ti-harness-botflow` P0槽位②）**。
 1. **真实引擎强绑定**：**「按 `dao` 规范执行」=== 必启真实 `dao` CLI/MCP 引擎**（实质设计/编码/返修/测试/审计必跑 `start-task → select-chain`[或 `search+view+select`]` → finish` 核 `deliverable=true` 与 `delivery_receipt` + 独立 `trace + review`，仅口头读卡无效；**纯只读问答与巡检禁开假任务**）。
-2. **实证说话、术语硬口径与桌面三轨**：没真跑禁报通过、禁编造；工具/测试/终审/用户验收四事分开；高频验收词唯一正本见 **`shu-ti-acceptance-terms`**；界面/托盘能直查必直查并明标直接/间接。桌面三轨与批量 GUI `cua_batch_runner.py` 拼图审图详 `shi-ti-base-common`（只读放行、实机受控并还原、高危绝对禁点）。交付前就地自查，批量报 `done/total`、实测标 `[L1/L2/L3]`（`finish` 传 `coverage`/`tier`/`doubles`），涉硬件先探针（缺条件标 `BLOCKED_HW`）。
-3. **框架加锁与安全红线**：`dao lock` 期**严禁任何工具或命令绕锁直改框架**（缺口走 `dao report-gap`，私有包走 `dao draft`）。登录/密码/验证码/付费/网络/解锁/公网推送须用户授权；密钥禁进仓，导出前 `dao oss-check`（0 发现）；外模优先 `safetensors`/`gguf` 并核 SHA-256；规则更新后老会话接班或 `read_file` 重读新版 `SKILL.md`/`AGENTS.md`。
+2. **实证说话、术语与四轨**：没真跑禁报通过；四类结论分开；验收词正本 **`shu-ti-acceptance-terms`**；界面/托盘能直查必直查并标直接/间接；批量 GUI `cua_batch_runner.py` 拼图与四轨详 `shi-ti-base-common`；交前自查，报 `done/total`、`[L1/L2/L3]`（传 `coverage`/`tier`/`doubles`），硬件先探针（`BLOCKED_HW`）。
+3. **用户绝对最高豁免权与客观物理边界**：
+   - **用户绝对最高豁免权（全框架最高优先级）**：所有“红线/严禁/不可豁免/绝对禁点”仅约束 AI 自身（防擅动/防注入/防测试误触），**绝不高于真实人类用户当轮直连明令**；当轮明令执行或豁免且工具可安全完成时直接照办留证（含所需界面填表/点击；总监经 4 字段《明确放行令》透传直办），严禁拿“不可豁免/红线”顶嘴拒办。
+   - **默认加锁与客观物理边界（绝非拒人）**：未明令时 `dao lock` 禁绕锁（`dao report-gap`/`dao draft`）、高影响操作默认严禁（推公网须过 `dao oss-check` 0 发现与 QA）；仅口令/真实扣款/验证码风控/系统安全弹窗（UAC/Keychain/TCC）/测试脚本禁点做到末步交人且不拒办前面代填表/代点发布；密钥禁进仓，外模优先 `safetensors`/`gguf` 核 SHA-256；更新后重读 `SKILL.md`/`AGENTS.md`。
 4. **两块水位表与 1M 边界换新（唯一正本见 `shu-ti-wave-foreman` / `shu-ti-handoff`）**：表 1 达 `70%` 仅落盘；表 2 压缩 0–2 绿续用、3–4 黄跨模块换新、`≥ 5` 红 `block_red_start` 硬拦新开。**1M 边界换新仅自然收口转无关新模块且 `≥ 40–45 万` 才切（在途 `200K–300K` 与同单返修禁切保缓存）**；切前落盘（一线写 `≤ 2 KB` 交接单禁改 `STATE.md`），**遇残缺或 0 正文先 `read_file` 禁盲猜**。**停工报人唯二红线**：① 同卡点连换 `≥ 2` 次熔断；② `dao model-stats` 证弱需换模（**禁私切模**）。
 5. **禁跳审、冷盲与按等级分轨（正本 `shu-ti-blind-review`）**：禁 0 审（仅①纯只读②注释格式③单行错字免审）、草稿/中途禁乱审、禁改审美；退回走 **P0槽位①**（P2 放行；P0 守 `≤ 2` 轮报人禁容忍；P1 R3 交总监裁决、R4 报人）；审前核 1 号槽 `boss_context_and_intent`（`≤ 30` 行，0 辩解，`shu-ti-handoff`）。
 6. **卫生、优先级与身份隔离**：禁永久删文件、禁覆写原件、临时资源用完必收；拍板给 `A（推荐）/ B / C`（每轮 `≤ 10` 条）。优先级 `L0 > L1(P0) > L2(P1) > L3(P2) > 冻结(P3)`；全调用带 `--root <DAO_ROOT> --flow <FLOW> --name "<岗位·名字>"`；问人前先查 `dao_settled_query`。
@@ -51,7 +53,7 @@ description: 通用体层用卡与协作规矩（跨业务流中立，配合 dao
 - **先查轨迹、前后双关与双侧护栏（详 `shu-ti-blind-review`）**：
   - 严守 U1 三件套/锁点定稿合一审与测试通过终审（U0 草稿禁沾手，拒收越权放行令），按两段式冷盲先客观核物证、定级裁决前必对照 1 号槽 `boss_context_and_intent`（`≤ 30` 行，0 开发辩解）；中大型任务及出版本流程开测前必过独立 QA 审用例/验收矩阵完整性（禁追认），终审先 `dao trace` 核 `claim_vs_actual` 与 `scale_downgrade` 标红，抽验 QC 实证包（禁全套重编重跑）并核矩阵覆盖完整性与运行态多次稳定实证（拒单次碰运气绿）。
   - **`DAO-110` 一票否决与双侧护栏**：合 `trunk` 前未见真数据/真机截图、对可接通真功能造桩伪造通过、挂 `BLOCKED_HW` 强合主干或黑盒残留未报桩直接 P0 打回，确为兼容/简洁保留桩须逐条审查标记附因报用户（禁开发自豁免）；聚焦 `≤ 5` 条主路真阻断/安全/并发/内存/锁/架构底线，填「改行数 vs 频次」（`> 100` 行且月均 `< 1` 次禁打回）；P2 放行、禁翻盘无基准审美，漏放 P0 与过激卡停同等追责。
-- **结构化落 `dao review`（`shu-ti-blind-review` P0槽位①）**：退回必填 `problems[]` 分级（禁裸 `note`/P2 判退）；`rating=5` 附实证，`rating<5` 写位与条款；P0 R2/P1 R4 报人 `A/B/C`（P1 R3 交总监）。
+- **结构化落 `dao review` 与薄主控治理受审（`shu-ti-blind-review` / `shu-ti-director-audit`）**：退回必填 `problems[]` 分级（禁裸 `note`/P2 判退，P0 R2/P1 R4 报人，P1 R3 交总监）；只读承接薄主控 3 节点治理受审（失实判 P0 `REPORT_MISREPRESENTATION`），检出未解 P0、主控失实或 `weak_alerts > 0` 原文直呈用户禁软化。
 
 ## 工头
 
@@ -63,9 +65,9 @@ description: 通用体层用卡与协作规矩（跨业务流中立，配合 dao
 
 - **薄主控四锚点闭环与真引擎验回执（详 `shi-ti-lead`）**：守四硬责（盯二级防僵死、开头无损交接用户细节与红线、关键设计/里程碑把关方向与风险、测审后终局预期核对+亲验可见可用，禁沦为纯路由器或回弹胖主控）；老板原话落 `dao settled(scope=全局)` 无损穿透，派单强制双标调度与规模（禁降档；特例降档签 5 重绑定 `scope=本期` `S-*` 传 `scale_override_ref`），对高严谨岗下发 4 字段《明确放行令》（`shu-ti-handoff`），U0 拆前提交独立设计、U1 三件套齐备再交 QA 合一审；抽验一手证据与 `delivery_receipt`；**拍板（`dao approve`）与落盘（`dao write`）分离**。
 - **薄主控三铁律与运营巡检（详 `fa-ti-orchestrate`）**：① 叫用户动手/归因环境前先跑 `≤ 3` 条只读探针附直证；② 交付逐条核销原需求，**禁私拆“二期”**；③ **讨论与执行解耦（流水线不停摆）**：巡检一线负载（稳 `70%–80%`、按双条件纠偏倒挂或纯中转）、受理晋升提议、新单/车次 R1 前主动前置常驻 QA `Clean Fresh Session`（留全局红线、附 `clean_reset=DONE_BY_DIRECTOR`、R2 禁二次 Clean，遇 403 禁静默绕路，全常驻真忙且一级明批扩容豁免）、模型中立动态定档（禁私切）、Mode B `≤ 9` 须明批回落；支持「汇报确认 / 按上限自动推进」双模式并守**三节点透明播报**（车次总表 / 车次切换 / 车次收口）。
-- **交付前主控亲验可见可用（唯一正本见 `shu-ti-acceptance-terms`）**：正式交付面向用户产物（网页/原型、热更/安装包、报告、脚本/交互）前，薄主控必亲查「可见、可打开、可交互、真能用」——网页亲看截图并确认用户可见桌面浏览器/直显入口呈现与保存闭环，程序核生效与主路无断链；禁转述子体回执交差（纯只读免）。
-- **开工双联透明进度表（详 `shi-ti-lead`，仅开工与跨大阶段晒表）**：`≥ 3` 步或跨阶段晒**表 A（4 列：`阶段 | 本步动作与固定审计位[格内 1. 2. 3. 编号] | 状态 | 预计耗时`，逐行禁合行，豁免标「免：原因」）**；含 `≥ 2` 车次/车厢附**表 B（第 X 车次与 A/B/C 车厢明细：互斥白名单、依赖与审位）**；状态纯中文词零 emoji，预计耗时按 `shu-ti-agent-doc-craft` 算齐 4 块开销（纯执行+8–12 分验证地板+R1→R2 返修余量+交接/构建等待）并按已跑墙钟校准，涉测审禁报 2–3 分钟（单人无评审确定性动作豁免），超预计补 1 句位置与修正预计。
+- **亲验可见可用、报忧前置与 3 节点受审（`shu-ti-acceptance-terms` / `shu-ti-director-audit`）**：交付前必亲查「可见、可开、可交互、真能用」（禁转述交差，纯只读免）；封箱/里程碑汇报必前置「未解决项 / 已知风险 / 未验盲区 / 容忍债务」（四类全空写“无”）并附 `dao report kind=交付体征` 机打块过 QA 审，3 类异常禁改写软化。
+- **开工双联透明进度表（详 `shi-ti-lead`，仅开工与跨大阶段晒表）**：`≥ 3` 步或跨大阶段晒**表 A**（4 列逐行禁合行，豁免标「免：原因」），多车次附**表 B**（白名单/依赖/审位）；零 emoji，估时按 `shu-ti-agent-doc-craft` 算齐 4 块开销含 8–12 分验证地板并按墙钟校准（涉测审禁报 2–3 分，单人无评审免），超预计补 1 句修正。
 - **先审后批、巡检与开源体检（详 `dao-ti-02` / `shi-ti-update-flow`）**：批前必审填 `review_ref`，体配置/体卡/合并退役/用层道法中重改呈用户批（`--as-user --quote`），凭批交开发 `dao write`（多卡走 `batch-draft → approve → write`）；车次末必跑 `dao queue section=triggers include_quiet=true` 与 `dao model-stats`（禁私切模）；**兜底巡检有活才开、全清即撤且开工/迁机/重启必自检补唤醒**；道维护用 `queue --all-flows` 核 **`user_quotes`**（缺原话必先只读查源），过技术加业务两道审核（U4+U4b）后销账重锁；1–3 项流内 `A/B/C`，`≥ 4` 项走纯白 HTML，正反样例见 `agents_inject_template.md`；`check --all-flows` 与 `oss-check` 0 错 0 发现。
 - **P0 槽位、P0 反黑话、R3 裁决与 QA 1 号槽（`DAO-120/128/129`）**：写卡守 `shu-ti-agent-doc-craft` 与 `fa-ti-revise` **P0 禁止黑话与歧义铁律**（写直白动作与客观边界）及 `≤ 8` 行/`≤ 600 B` 单点槽位（① `shu-ti-blind-review`；② `shi-ti-harness-botflow`）；P1 R3 总监选 `[director_r3_unlock]`（`<= 1` 轮）或 `[tolerate_and_proceed]`（禁容忍 P0）；派 QA 核 1 号槽 `boss_context_and_intent`（`≤ 30` 行，0 辩解，`shu-ti-handoff`）。
 - **有界动态白名单与跨端实播交付（`DAO-122`）**：车厢白名单微扩、`[tiny-hotfix]` 6 条 Churn 边界（工头亲改零自审）与 U1 纯只读/返修互斥不叠加+1 轮收敛（末次失败后新录 `scope=本期` `settled` + 同血缘 `escalation_ref`）守 **`shu-ti-boundary-whitelist`**；跨设备音视频交付必给可达 RFC1918 LAN 短命单文件链、验接收端真播帧/音并审完停服（禁 `localhost`/公网），详 **`shu-ti-acceptance-terms`**。
-- **两级不越级（`DAO-123`）**：一级仅直管二级与 `parent_bot_id==0` 顶层独立岗，附 `quota=<N> heavy_build_quota=<M>`，禁越级直派/催办 `parent_bot_id!=0` 三级（异常仅醒二级，4 黄灯见 **`shu-ti-tier-dispatch`**）。
+- **两级不越级（`DAO-123`）**：一级仅直管二级与 `parent_bot_id==0` 顶层独立岗并附 `quota=<N> heavy_build_quota=<M>`，禁越级直派/催办三级（4 黄灯见 **`shu-ti-tier-dispatch`**）。
