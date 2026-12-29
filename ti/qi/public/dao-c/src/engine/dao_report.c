@@ -1345,6 +1345,430 @@ cleanup:
   return eRc;
 }
 
+static bool_t dao__health_flow_owns_card(dm_in const dao_card_st *pstCard,
+                                         dm_in const char *pcFlow)
+{
+  if ((NULL == pstCard) || (DAO_LIFE_RETIRED == pstCard->u32Lifecycle))
+  {
+    return DM_FALSE;
+  }
+  if ((NULL != pcFlow) && ('\0' != pcFlow[0]))
+  {
+    uint8 u8ExpectedDom = (0 == strcmp(pcFlow, "ti")) ? DAO_DOMAIN_TI : DAO_DOMAIN_YONG;
+    if (pstCard->u8Domain != u8ExpectedDom)
+    {
+      return DM_FALSE;
+    }
+  }
+  return DM_TRUE;
+}
+
+static void dao__health_eval_core(dm_in const dao_lib_st *pstLib,
+                                  dm_in const dao_state_st *pstState,
+                                  dm_in const dao_config_st *pstCfg,
+                                  dm_in const dao_scores_st *pstScores, dm_in const char *pcFlow,
+                                  dm_out dao_card_health_summary_st *pstSummary,
+                                  dm_out dao_json_st **ppstFullObj)
+{
+  dao_json_st *pstWeakArr = (NULL != ppstFullObj) ? dao_json_new_arr() : NULL;
+  dao_json_st *pstNaArr = (NULL != ppstFullObj) ? dao_json_new_arr() : NULL;
+  dao_json_st *pstUnusedArr = (NULL != ppstFullObj) ? dao_json_new_arr() : NULL;
+  dao_json_st *pstTrialArr = (NULL != ppstFullObj) ? dao_json_new_arr() : NULL;
+  dao_sv_st stStaleSamples;
+  const char *pcFlowLabel = ((NULL != pcFlow) && ('\0' != pcFlow[0])) ? pcFlow : "default";
+  size_t uIdx = 0u;
+
+  memset(pstSummary, 0, sizeof(*pstSummary));
+  dao_sv_init(&stStaleSamples);
+
+  /* Bucket 1 (weak_or_declining), Bucket 3 (unused_active), Bucket 4 (trial_ready) */
+  for (uIdx = 0u; (NULL != pstScores) && (uIdx < pstScores->uLen); uIdx++)
+  {
+    const dao_card_score_st *pstS = &pstScores->pstItems[uIdx];
+    const dao_card_st *pstCard = (NULL != pstLib) ? dao_lib_get(pstLib, pstS->pcId) : NULL;
+    bool_t bOwned = dao__health_flow_owns_card(pstCard, pcFlow);
+
+    if ((DM_TRUE == bOwned) &&
+        ((DAO_GRADE_WEAK == pstS->eState) || (DAO_GRADE_DOUBT == pstS->eState)))
+    {
+      pstSummary->uWeakOrDeclining++;
+      if (NULL != pstWeakArr)
+      {
+        dao_json_st *pstRow = dao_json_new_obj();
+        dao_jset_str(pstRow, "card", pstS->pcId);
+        dao_jset_str(pstRow, "layer", dao_layer_zh(pstS->eLayer));
+        dao_jset_str(pstRow, "state", dao_card_grade_zh(pstS->eState));
+        dao_jset_num(pstRow, "score", pstS->dScore);
+        dao_jset_int(pstRow, "uses", (int64)pstS->u32Uses);
+        if (DAO_ERR_OK != dao_json_arr_push(pstWeakArr, pstRow))
+        {
+          dao_json_free(pstRow);
+        }
+      }
+    }
+
+    if (DM_TRUE == pstS->bLongUnused)
+    {
+      pstSummary->uUnusedActive++;
+      if (NULL != pstUnusedArr)
+      {
+        dao_json_st *pstRow = dao_json_new_obj();
+        char acLast[32];
+        acLast[0] = '\0';
+        if (DM_TRUE == pstS->bHasLastUsed)
+        {
+          dao_plat_format_local_time(pstS->i64LastUsed, acLast, sizeof(acLast));
+        }
+        dao_jset_str(pstRow, "card", pstS->pcId);
+        dao_jset_str(pstRow, "layer", dao_layer_zh(pstS->eLayer));
+        dao_jset_int(pstRow, "uses", (int64)pstS->u32Uses);
+        dao_jset_str(pstRow, "last_used", ('\0' != acLast[0]) ? acLast : "never");
+        if (DAO_ERR_OK != dao_json_arr_push(pstUnusedArr, pstRow))
+        {
+          dao_json_free(pstRow);
+        }
+      }
+    }
+
+    /* R-3: trial_ready 严格过滤非退役且流归属域匹配，防止 yong/<flow> 重复计数 ti/ 卡 */
+    if ((DM_TRUE == bOwned) && (NULL != pstCfg))
+    {
+      double dMinU =
+          ((int)pstS->eLayer < 5) ? pstCfg->stScore.adMinUses[(int)pstS->eLayer] : 3.0;
+      if ((DAO_GRADE_TRIAL == pstS->eState) && (pstS->u32Uses > 0u) &&
+          ((double)pstS->u32Uses >= dMinU))
+      {
+        pstSummary->uTrialReady++;
+        if (NULL != pstTrialArr)
+        {
+          dao_json_st *pstRow = dao_json_new_obj();
+          dao_jset_str(pstRow, "card", pstS->pcId);
+          dao_jset_str(pstRow, "layer", dao_layer_zh(pstS->eLayer));
+          dao_jset_int(pstRow, "uses", (int64)pstS->u32Uses);
+          dao_jset_num(pstRow, "min_uses", dMinU);
+          if (DAO_ERR_OK != dao_json_arr_push(pstTrialArr, pstRow))
+          {
+            dao_json_free(pstRow);
+          }
+        }
+      }
+    }
+  }
+
+  /* Bucket 2 (high_na_clauses): 复用 na_window / na_min_uses 统计非退役流内超半数 N/A 条款 */
+  if ((NULL != pstLib) && (NULL != pstState) && (NULL != pstCfg))
+  {
+    size_t uNaWin = (pstCfg->stEvolve.uNaWindow > 0u) ? pstCfg->stEvolve.uNaWindow : 5u;
+    size_t uNaMin = (pstCfg->stEvolve.uNaMinUses > 0u) ? pstCfg->stEvolve.uNaMinUses : 2u;
+    for (uIdx = 0u; uIdx < pstLib->uLen; uIdx++)
+    {
+      const dao_card_st *pstCard = &pstLib->pstCards[uIdx];
+      size_t auNaCnt[32];
+      size_t uNaUses = 0u;
+      size_t uT = 0u;
+      size_t uItem = 0u;
+      if (DM_FALSE == dao__health_flow_owns_card(pstCard, pcFlow))
+      {
+        continue;
+      }
+      memset(auNaCnt, 0, sizeof(auNaCnt));
+      for (uT = pstState->uTasksLen; (uT > 0u) && (uNaUses < uNaWin); uT--)
+      {
+        const dao_task_st *pstTk = &pstState->pstTasks[uT - 1u];
+        dao_sv_st stCh;
+        bool_t bUsed = DM_FALSE;
+        size_t uM = 0u;
+        if (DM_FALSE == pstTk->bHasBackfill)
+        {
+          continue;
+        }
+        dao_sv_init(&stCh);
+        (void)dao_state_task_chosen_cards(pstTk, &stCh);
+        bUsed = dao_sv_contains(&stCh, pstCard->pcId);
+        dao_sv_free(&stCh);
+        if (DM_FALSE == bUsed)
+        {
+          continue;
+        }
+        uNaUses++;
+        for (uM = 0u; uM < pstTk->stBackfill.uNotAppLen; uM++)
+        {
+          size_t uIt = 0u;
+          if (0 != strcmp(pstTk->stBackfill.pstNotApp[uM].pcCardId, pstCard->pcId))
+          {
+            continue;
+          }
+          for (uIt = 0u; uIt < pstTk->stBackfill.pstNotApp[uM].uLen; uIt++)
+          {
+            size_t uNo = pstTk->stBackfill.pstNotApp[uM].puItems[uIt];
+            if ((uNo >= 1u) && (uNo < 32u))
+            {
+              auNaCnt[uNo]++;
+            }
+          }
+        }
+      }
+      if (uNaUses < uNaMin)
+      {
+        continue;
+      }
+      for (uItem = 1u; uItem < 32u; uItem++)
+      {
+        if ((auNaCnt[uItem] * 2u) > uNaUses)
+        {
+          pstSummary->uHighNaClauses++;
+          if (NULL != pstNaArr)
+          {
+            dao_json_st *pstRow = dao_json_new_obj();
+            dao_jset_str(pstRow, "card", pstCard->pcId);
+            dao_jset_int(pstRow, "clause", (int64)uItem);
+            dao_jset_int(pstRow, "na_count", (int64)auNaCnt[uItem]);
+            dao_jset_int(pstRow, "uses", (int64)uNaUses);
+            if (DAO_ERR_OK != dao_json_arr_push(pstNaArr, pstRow))
+            {
+              dao_json_free(pstRow);
+            }
+          }
+        }
+      }
+    }
+  }
+
+  /* Bucket 5 (stale_judgments): 未决 unmatched_attr 归因积压 */
+  for (uIdx = 0u; (NULL != pstState) && (uIdx < pstState->uJudgsLen); uIdx++)
+  {
+    const dao_judgment_st *pstJ = &pstState->pstJudgs[uIdx];
+    if ((pstJ->uResLen > 0u) || (DM_TRUE == dao_review_judg_moot(pstState, pstJ)))
+    {
+      continue;
+    }
+    if ((NULL == pstJ->pcKind) || (0 != strcmp(pstJ->pcKind, "\xe5\xbd\x92\xe5\x9b\xa0")))
+    {
+      continue;
+    }
+    if ((NULL == pstJ->pcNote) ||
+        (NULL == strstr(pstJ->pcNote, "matched no chain sentence above attr_match")))
+    {
+      continue;
+    }
+    pstSummary->uStaleJudgments++;
+    if (stStaleSamples.uLen < 5u)
+    {
+      (void)dao_sv_push(&stStaleSamples, pstJ->pcId);
+    }
+  }
+
+  pstSummary->uActionableTotal = pstSummary->uWeakOrDeclining + pstSummary->uHighNaClauses +
+                                 pstSummary->uUnusedActive + pstSummary->uTrialReady +
+                                 pstSummary->uStaleJudgments;
+  pstSummary->bEarlyExit = (pstSummary->uActionableTotal < 3u) ? DM_TRUE : DM_FALSE;
+  (void)snprintf(pstSummary->acVerdict, sizeof(pstSummary->acVerdict), "%s",
+                 (DM_TRUE == pstSummary->bEarlyExit) ? "CLEAN_SKIP" : "ACTION_NEEDED");
+  if (DM_TRUE == pstSummary->bEarlyExit)
+  {
+    (void)snprintf(pstSummary->acOneLiner, sizeof(pstSummary->acOneLiner),
+                   "CLEAN_SKIP (actionable=%zu < 3)", pstSummary->uActionableTotal);
+  }
+  else
+  {
+    (void)snprintf(pstSummary->acOneLiner, sizeof(pstSummary->acOneLiner),
+                   "ACTION_NEEDED (total=%zu: weak=%zu, na=%zu, unused=%zu, trial=%zu, judg=%zu)",
+                   pstSummary->uActionableTotal, pstSummary->uWeakOrDeclining,
+                   pstSummary->uHighNaClauses, pstSummary->uUnusedActive, pstSummary->uTrialReady,
+                   pstSummary->uStaleJudgments);
+  }
+
+  if (NULL != ppstFullObj)
+  {
+    dao_json_st *pstOut = dao_json_new_obj();
+    dao_json_st *pstCounts = dao_json_new_obj();
+    dao_json_st *pstStaleObj = dao_json_new_obj();
+    dao_sb_st stHint;
+    dao_sb_st stMd;
+
+    dao_sb_init(&stHint);
+    dao_sb_init(&stMd);
+    (void)dao_sb_appendf(&stHint,
+                         "dao --flow %s --role \xe6\x80\xbb\xe7\x9b\x91 judge "
+                         "batch_filter=unmatched_attr verdict=none dry_run=true",
+                         pcFlowLabel);
+
+    dao_jset_str(pstOut, "kind", "\xe5\x8d\xa1\xe5\xba\x93\xe4\xbd\x93\xe6\xa3\x80");
+    dao_jset_str(pstOut, "flow", pcFlowLabel);
+    dao_jset_str(pstOut, "verdict", pstSummary->acVerdict);
+    dao_jset_bool(pstOut, "early_exit_recommended", pstSummary->bEarlyExit);
+    dao_jset_int(pstOut, "actionable_total", (int64)pstSummary->uActionableTotal);
+    dao_jset_str(pstOut, "summary_line", pstSummary->acOneLiner);
+
+    dao_jset_int(pstCounts, "weak_or_declining", (int64)pstSummary->uWeakOrDeclining);
+    dao_jset_int(pstCounts, "high_na_clauses", (int64)pstSummary->uHighNaClauses);
+    dao_jset_int(pstCounts, "unused_active", (int64)pstSummary->uUnusedActive);
+    dao_jset_int(pstCounts, "trial_ready", (int64)pstSummary->uTrialReady);
+    dao_jset_int(pstCounts, "stale_judgments", (int64)pstSummary->uStaleJudgments);
+    (void)dao_json_obj_set(pstOut, "counts", pstCounts);
+    (void)dao_json_obj_set(pstOut, "weak_or_declining", pstWeakArr);
+    (void)dao_json_obj_set(pstOut, "high_na_clauses", pstNaArr);
+    (void)dao_json_obj_set(pstOut, "unused_active", pstUnusedArr);
+    (void)dao_json_obj_set(pstOut, "trial_ready", pstTrialArr);
+
+    dao_jset_int(pstStaleObj, "count", (int64)pstSummary->uStaleJudgments);
+    dao_jset_sv(pstStaleObj, "sample_ids", &stStaleSamples);
+    dao_jset_str(pstStaleObj, "cleanup_hint", stHint.pcData);
+    (void)dao_json_obj_set(pstOut, "stale_judgments", pstStaleObj);
+
+    (void)dao_sb_appendf(&stMd,
+                         "# \xe5\x8d\xa1\xe5\xba\x93\xe4\xbd\x93\xe6\xa3\x80 (%s)\n\n"
+                         "- verdict: %s (%s)\n"
+                         "- weak_or_declining: %zu\n"
+                         "- high_na_clauses: %zu\n"
+                         "- unused_active: %zu\n"
+                         "- trial_ready: %zu\n"
+                         "- stale_judgments: %zu\n",
+                         pcFlowLabel, pstSummary->acVerdict, pstSummary->acOneLiner,
+                         pstSummary->uWeakOrDeclining, pstSummary->uHighNaClauses,
+                         pstSummary->uUnusedActive, pstSummary->uTrialReady,
+                         pstSummary->uStaleJudgments);
+    if (pstSummary->uStaleJudgments > 0u)
+    {
+      (void)dao_sb_appendf(&stMd, "- cleanup_hint: `%s`\n", stHint.pcData);
+    }
+    dao_jset_str(pstOut, "markdown", stMd.pcData);
+    dao_sb_free(&stMd);
+    dao_sb_free(&stHint);
+    *ppstFullObj = pstOut;
+  }
+  dao_sv_free(&stStaleSamples);
+  return;
+}
+
+void dao_card_health_summary_from_state(dm_in const dao_lib_st *pstLib,
+                                        dm_in const dao_state_st *pstState,
+                                        dm_in const dao_config_st *pstCfg,
+                                        dm_in const dao_scores_st *pstScores,
+                                        dm_in const char *pcFlow,
+                                        dm_out dao_card_health_summary_st *pstOut)
+{
+  if (NULL == pstOut)
+  {
+    return;
+  }
+  dao__health_eval_core(pstLib, pstState, pstCfg, pstScores, pcFlow, pstOut, NULL);
+  return;
+}
+
+dao_err_code_et dao_card_health_probe(dm_in const char *pcRoot, dm_in const char *pcFlow,
+                                      dm_out dao_card_health_summary_st *pstOut,
+                                      dm_out dao_error_st *pstErr)
+{
+  dao_config_st stCfg;
+  dao_lib_st stLib;
+  dao_record_store_st stStore;
+  dao_event_list_st stEvs;
+  dao_load_report_st stRep;
+  dao_state_st stState;
+  dao_scores_st stScores;
+  dao_sb_st stRecDir;
+  dao_err_code_et eRc = DAO_ERR_OK;
+  bool_t bCfgOk = DM_FALSE;
+  bool_t bLibOk = DM_FALSE;
+  bool_t bStoreOk = DM_FALSE;
+  bool_t bEvsOk = DM_FALSE;
+  bool_t bStateOk = DM_FALSE;
+  bool_t bScoresOk = DM_FALSE;
+
+  if ((NULL == pcRoot) || (NULL == pstOut))
+  {
+    return dao_err_set(pstErr, DAO_ERR_ARGS, "card_health_probe requires root and output");
+  }
+  memset(pstOut, 0, sizeof(*pstOut));
+  memset(&stCfg, 0, sizeof(stCfg));
+  memset(&stLib, 0, sizeof(stLib));
+  memset(&stStore, 0, sizeof(stStore));
+  memset(&stEvs, 0, sizeof(stEvs));
+  memset(&stRep, 0, sizeof(stRep));
+  memset(&stState, 0, sizeof(stState));
+  memset(&stScores, 0, sizeof(stScores));
+  dao_sb_init(&stRecDir);
+
+  eRc = dao_config_load(pcRoot, pcFlow, &stCfg, pstErr);
+  if (DAO_ERR_OK == eRc)
+  {
+    bCfgOk = DM_TRUE;
+    dao_resolve_records_dir(pcRoot, &stCfg, pcFlow, &stRecDir);
+    eRc = dao_lib_load(pcRoot, pcFlow, &stLib, pstErr);
+  }
+  if (DAO_ERR_OK == eRc)
+  {
+    bLibOk = DM_TRUE;
+    eRc = dao_records_store_init(stRecDir.pcData, "probe", &stStore);
+  }
+  if (DAO_ERR_OK == eRc)
+  {
+    bStoreOk = DM_TRUE;
+    eRc = dao_records_load(&stStore, &stEvs, &stRep, pstErr);
+    bEvsOk = DM_TRUE;
+  }
+  if (DAO_ERR_OK == eRc)
+  {
+    eRc = dao_state_fold(&stEvs, &stState);
+    if (DAO_ERR_OK == eRc)
+    {
+      bStateOk = DM_TRUE;
+    }
+  }
+  if (DAO_ERR_OK == eRc)
+  {
+    eRc = dao_score_compute(&stLib, &stState, &stCfg, &stScores);
+    if (DAO_ERR_OK == eRc)
+    {
+      bScoresOk = DM_TRUE;
+    }
+  }
+  if (DAO_ERR_OK == eRc)
+  {
+    dao_card_health_summary_from_state(&stLib, &stState, &stCfg, &stScores, pcFlow, pstOut);
+  }
+
+  if (DM_TRUE == bScoresOk)
+  {
+    dao_scores_free(&stScores);
+  }
+  if (DM_TRUE == bStateOk)
+  {
+    dao_state_free(&stState);
+  }
+  if (DM_TRUE == bEvsOk)
+  {
+    dao_event_list_free(&stEvs);
+    dao_load_report_free(&stRep);
+  }
+  if (DM_TRUE == bStoreOk)
+  {
+    dao_records_store_free(&stStore);
+  }
+  if (DM_TRUE == bLibOk)
+  {
+    dao_lib_free(&stLib);
+  }
+  if (DM_TRUE == bCfgOk)
+  {
+    dao_config_free(&stCfg);
+  }
+  dao_sb_free(&stRecDir);
+  return eRc;
+}
+
+static dao_json_st *dao__report_card_health(dm_io dao_call_ctx_st *pstC)
+{
+  dao_card_health_summary_st stSummary;
+  dao_json_st *pstOut = NULL;
+  const dao_scores_st *pstScores = dao_cctx_scores(pstC);
+
+  dao__health_eval_core(pstC->pstLib, pstC->pstState, pstC->pstCfg, pstScores, pstC->pcFlow,
+                        &stSummary, &pstOut);
+  return pstOut;
+}
+
 static dao_err_code_et dao__eng_report_extra(dm_io dao_call_ctx_st *pstC, dm_in const char *pcKind,
                                              dm_in const char *pcEp, dm_out dao_json_st **ppstOut,
                                              dm_out dao_error_st *pstErr)
@@ -1359,6 +1783,12 @@ static dao_err_code_et dao__eng_report_extra(dm_io dao_call_ctx_st *pstC, dm_in 
       (0 == dao_strcasecmp(pcKind, "delivery_brief")))
   {
     return dao__report_delivery_brief(pstC, pcEp, ppstOut, pstErr);
+  }
+  if ((0 == strcmp(pcKind, "\xe5\x8d\xa1\xe5\xba\x93\xe4\xbd\x93\xe6\xa3\x80")) ||
+      (0 == dao_strcasecmp(pcKind, "card_health")) || (0 == dao_strcasecmp(pcKind, "meditate")))
+  {
+    *ppstOut = dao__report_card_health(pstC);
+    return DAO_ERR_OK;
   }
   return dao_err_set(pstErr, DAO_ERR_ARGS, "unknown report kind: %s", pcKind);
 }

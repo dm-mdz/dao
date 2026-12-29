@@ -12,8 +12,8 @@ preconditions:
   - 文档（dao-code doc）、测试例（dao-code tc）、问题单（dao-code tracker）统一三账可访问
   - 已明确本项目「分期归属边界」与「基线不可变」共识
 lifecycle: 在用
-version: 3
-derived_from: 多端桌面/移动研发项目三件套两级分期实践；项目级工程协作规范问题单铁律；v3 挂载 fa-code-branch-issue-merge 统一提单与 Git 分支合入门禁
+version: 4
+derived_from: 多端桌面/移动研发项目三件套两级分期实践；v3 挂载 fa-code-branch-issue-merge；v4（DAO-145）增轻量需求追踪链 RR→SR→AR→TC（small/hotfix 豁免）
 ---
 # dao-code-lifecycle 两级分期治理与文档测试先行
 
@@ -24,10 +24,11 @@ derived_from: 多端桌面/移动研发项目三件套两级分期实践；项�
 3. **测试例先 APPROVED 再执行，结果强留证**：仅评审通过（`APPROVED`）的测试用例允许拉入回归轮次；每条 `PASS`/`FAIL` 必须附实测证据，`FAIL` 必须挂接问题单编号，杜绝口头打勾。
 4. **复发单绝不去重吞单，必新开单 + 强关联 + 四要素**：同一问题再次复发时，**严禁**以「重复单」为由关闭吞并或仅在旧单下留言了事；必须**新建独立问题单**留存复发次数与现场证据，**强关联历史问题单号**，并在单据正文写清「复发四要素」（① 复发场景与触发条件；② 暴露哪一层技术或流程漏洞；③ 责任岗位/环节；④ 根治方案与回流 `dao` 卡动作）。
 5. **收官同步减熵**：每个分期收官必须核清当期 `OPEN` 单、未归档文档、失败用例，并将复发根因与过时规范同步回流进 `dao` 卡库。
+6. **轻量需求追踪链（`RR → SR → AR → TC → Commit`，`small`/`hotfix` 100% 豁免）**：中大型分期把用户原始需求（`RR`）拆为稳定短编号的系统规格（`SR-xx`）与模块/车厢分配需求（`AR-xx`），经 `dao-code tc`（`req_id`）与提交记录贯通成单一短链，防多车厢并行漏项。日常阶段严格沿用 `S0–S7` + 三锁点，**严禁引入平行 `TR/DCP` 阶段黑话**（IPD 映射仅作参考：`TR1–TR3`→`S0–S2`、`TR4`→`S2/S3`、`TR4A/SDV`→`S4/S5a`、`TR5/SIT`→`S5b`、`TR6/GA`→`S6`）。
 
 ## 执行清单
 
-1. 新建文档、用例或问题单前先锁定「项目 + 分期（stage_id）」，严守跨分期边界
+1. 新建文档、用例或问题单前先锁定「项目 + 分期（stage_id）」，中大型分期同步编 `SR-xx`/`AR-xx` 短编号（`small`/`hotfix` 豁免），严守跨分期边界
 2. 正式规格文档（SOW/PRD/HLD/LLD）完成划词评审、清零全部 OPEN 批注并归档只读基线后再全面编码
 3. 编写分期测试例并完成评审至 `APPROVED`，再建立回归轮次并强制逐条留存实测证据
 4. 提问题单前全量查询现存单据避免同轮次重提；若属历史已关问题的再次复发，必须**新开单 + 强关联原单 + 填齐四要素**
@@ -44,6 +45,7 @@ derived_from: 多端桌面/移动研发项目三件套两级分期实践；项�
 
 | 治理维度 | 唯一事实源工具 | 过关硬门禁 | 向下法卡 |
 | --- | --- | --- | --- |
+| 需求分层追踪链 | `fa-code-deep-analysis` + `dao-code tc` | 中大型编 `SR-xx`/`AR-xx` 贯通至 `TC`/`Commit`（`small`/`hotfix` 豁免） | `fa-code-deep-analysis` |
 | 需求与设计基线 | `dao-code doc` | 未闭批注 = 0 → `APPROVED` → 不可变 `ARCHIVED` 快照 | `fa-code-stage-doc` |
 | 回归测试与实证 | `dao-code tc` | 用例必须 `APPROVED` → 轮次执行强校验实测证据 → `FAIL` 挂单 | `fa-code-testcase-issue` |
 | 缺陷与复发根治 | `TRACKER_HUB_URL` / `dao-code tracker` | 按 `stage_id` 收敛；禁野生 md；复发必新开单 + 关联原单 + 四要素 | `fa-code-testcase-issue`、`fa-code-branch-issue-merge` |

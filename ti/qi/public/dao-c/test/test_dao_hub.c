@@ -1048,6 +1048,27 @@ static void test_t3_auth_and_whitelist(dm_in uint16 u16Port, dm_in const char *p
   CHECK(200 == dao__http_simple(u16Port, "GET", "/api/queue-all", pcFullTok, "director", NULL,
                                 &stBody),
         "T3: FULL token allows GET /api/queue-all");
+  CHECK(200 == dao__http_simple(u16Port, "POST", "/api/dao_queue", pcFullTok, "qc",
+                                "{\"all_flows\":true,\"section\":\"gaps\"}", &stBody),
+        "T3-DAO141: FULL token + qc allows POST /api/dao_queue section=gaps");
+  CHECK((NULL != stBody.pcData) && (NULL != strstr(stBody.pcData, "\"section\":\"gaps\"")) &&
+            (NULL == strstr(stBody.pcData, "\"total_drafts\"")),
+        "T3-DAO141: FULL token + qc dao_queue section=gaps omits total_drafts");
+  CHECK(403 == dao__http_simple(u16Port, "POST", "/api/dao_queue", pcFullTok, "qc",
+                                "{\"all_flows\":true}", &stBody),
+        "T3-DAO141: FULL token + qc blocks POST /api/dao_queue without section=gaps (403)");
+  CHECK(403 == dao__http_simple(u16Port, "POST", "/api/dao_queue", pcFullTok, "qc",
+                                "{\"section\":\"to_approve\"}", &stBody),
+        "T3-DAO141: FULL token + qc blocks POST /api/dao_queue section=to_approve (403)");
+  CHECK(403 == dao__http_simple(u16Port, "POST", "/api/dao_queue", pcFullTok, "qc",
+                                "{\"section\":\"gaps\",\"all\":true}", &stBody),
+        "T3-DAO141: FULL token + qc blocks POST /api/dao_queue all=true (403)");
+  CHECK(403 == dao__http_simple(u16Port, "POST", "/api/dao_queue", pcFullTok, "post",
+                                "{\"section\":\"gaps\"}", &stBody),
+        "T3-DAO141: FULL token + post blocks POST /api/dao_queue section=gaps (403)");
+  CHECK(403 == dao__http_simple(u16Port, "GET", "/api/queue-all", pcFullTok, "qc", NULL,
+                                &stBody),
+        "T3-DAO141: FULL token + qc keeps GET /api/queue-all blocked (403)");
   CHECK(200 == dao__http_simple(u16Port, "GET", "/api/whoami", pcFullTok, NULL, NULL, &stBody),
         "T3: FULL token allows GET /api/whoami");
   CHECK(200 == dao__http_simple(u16Port, "GET", "/api/wall", pcFullTok, NULL, NULL, &stBody),
@@ -1099,6 +1120,9 @@ static void test_t3_auth_and_whitelist(dm_in uint16 u16Port, dm_in const char *p
   CHECK(403 == dao__http_simple(u16Port, "POST", "/api/dao_queue", pcPropTok, "director", "{}",
                                 &stBody),
         "T3: PROPOSE token blocks POST /api/dao_queue (403)");
+  CHECK(403 == dao__http_simple(u16Port, "POST", "/api/dao_queue", pcPropTok, "qc",
+                                "{\"section\":\"gaps\"}", &stBody),
+        "T3-DAO141: PROPOSE token + qc still blocks POST /api/dao_queue section=gaps (403)");
   CHECK(403 == dao__http_simple(u16Port, "POST", "/api/dao_resolve_gap", pcPropTok, "director",
                                 "{}", &stBody),
         "T3: PROPOSE token blocks POST /api/dao_resolve_gap (403)");

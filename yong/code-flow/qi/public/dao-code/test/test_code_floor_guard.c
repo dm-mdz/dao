@@ -8,6 +8,7 @@
  */
 
 #include "dc_internal.h"
+#include "mod/code_floor_guard_priv.h"
 
 #include <dm/fs_util.h>
 #include <dm/mem.h>
@@ -1543,6 +1544,195 @@ static void test_cat7_foster_and_whitelist(void)
   return;
 }
 
+static void test_cat8_csec(dm_in const char *pcBin, dm_in const char *pcTmpDir)
+{
+  dc_fg_res_st stRes;
+  dc_error_st stErr;
+  bool_t bIsC = DM_FALSE;
+
+  /* 1. 路径资格：.c 为 C 实现，.h/.cpp 仅 8a，.py/.md/.txt 不参与 */
+  CHECK((DM_TRUE == dc_fg_csec_path_eligible("src/foo.c", &bIsC)) && (DM_TRUE == bIsC),
+        "cat8: .c eligible and is C impl");
+  CHECK((DM_TRUE == dc_fg_csec_path_eligible("include/foo.h", &bIsC)) && (DM_FALSE == bIsC),
+        "cat8: .h eligible and NOT C impl");
+  CHECK((DM_TRUE == dc_fg_csec_path_eligible("src/foo.cpp", &bIsC)) && (DM_FALSE == bIsC),
+        "cat8: .cpp eligible and NOT C impl");
+  CHECK(DM_FALSE == dc_fg_csec_path_eligible("scripts/foo.py", &bIsC),
+        "cat8: .py not eligible");
+  CHECK(DM_FALSE == dc_fg_csec_path_eligible("docs/readme.md", &bIsC),
+        "cat8: .md not eligible");
+
+  /* 2. Rule 8a 正报：gets / strcpy / sprintf / strcat / std::strcpy / #define 宏体，0 源码回显 */
+  {
+    const char *pcBad =
+        "diff --git a/src/bad.cpp b/src/bad.cpp\n"
+        "--- a/src/bad.cpp\n"
+        "+++ b/src/bad.cpp\n"
+        "@@ -10,0 +11,7 @@\n"
+        "+  gets(secret_buf_echo_token);\n"
+        "+  strcpy(dst, src);\n"
+        "+  sprintf(dst, \"%s\", src);\n"
+        "+  strcat(dst, src);\n"
+        "+  std::strcpy(dst, src);\n"
+        "+  ::gets(dst);\n"
+        "+#define BAD_CPY(a, b) strcpy((a), (b))\n";
+    dc_err_clear(&stErr);
+    CHECK(DC_ERR_OK == dc_floor_guard_scan_diff(pcBad, strlen(pcBad), DM_FALSE, &stRes, &stErr),
+          "cat8a: scan unsafe C APIs ok");
+    CHECK((DM_FALSE == stRes.bPass) && (7 == stRes.i64ErrorCount) && (0 == stRes.i64WarnCount),
+          "cat8a: all 7 unsafe API additions emit ERROR");
+    CHECK(DM_TRUE == dc__report_has_finding(stRes.pstReport, "c-security", "csec-unsafe-c-api",
+                                            "ERROR", 11, "gets("),
+          "cat8a: line 11 catches gets(");
+    CHECK(DM_TRUE == dc__report_has_finding(stRes.pstReport, "c-security", "csec-unsafe-c-api",
+                                            "ERROR", 17, "strcpy("),
+          "cat8a: line 17 catches #define macro body strcpy(");
+    {
+      dc_sb_st stJ;
+      dc_sb_init(&stJ);
+      (void)dc_json_serialize(stRes.pstReport, DM_FALSE, &stJ);
+      CHECK((NULL != stJ.pcData) && (NULL == strstr(stJ.pcData, "secret_buf_echo_token")),
+            "cat8a: JSON output has ZERO source code echo");
+      dc_sb_free(&stJ);
+    }
+    dc_fg_res_free(&stRes);
+  }
+
+  /* 3. Rule 8b 正报：.c 顶层 extern 函数声明 -> WARN（--strict 下阻断） */
+  {
+    const char *pcExt =
+        "diff --git a/src/impl.c b/src/impl.c\n"
+        "--- a/src/impl.c\n"
+        "+++ b/src/impl.c\n"
+        "@@ -1,0 +2,2 @@\n"
+        "+extern int helper_fn(int x);\n"
+        "+extern const char *other_fn(void);\n";
+    dc_err_clear(&stErr);
+    CHECK(DC_ERR_OK == dc_floor_guard_scan_diff(pcExt, strlen(pcExt), DM_FALSE, &stRes, &stErr),
+          "cat8b: scan .c extern func decls ok");
+    CHECK((DM_TRUE == stRes.bPass) && (DM_TRUE == stRes.bNeedsReview) &&
+              (0 == stRes.i64ErrorCount) && (2 == stRes.i64WarnCount),
+          "cat8b: default mode emits 2 WARN & needs_review");
+    CHECK(DM_TRUE == dc__report_has_finding(stRes.pstReport, "c-security",
+                                            "csec-c-file-extern-func", "WARN", 2, "extern"),
+          "cat8b: line 2 emits csec-c-file-extern-func WARN");
+    dc_fg_res_free(&stRes);
+
+    dc_err_clear(&stErr);
+    CHECK(DC_ERR_OK == dc_floor_guard_scan_diff(pcExt, strlen(pcExt), DM_TRUE, &stRes, &stErr),
+          "cat8b: strict mode scan ok");
+    CHECK((DM_FALSE == stRes.bPass) && (2 == stRes.i64WarnCount),
+          "cat8b: --strict turns WARN into FAIL");
+    dc_fg_res_free(&stRes);
+  }
+
+  /* 4. 全面防误报 + 存量棘轮（移除/注释/字符串/原始串/成员调用/安全替代/.h/extern C/extern inline/变量/函数指针） */
+  {
+    const char *pcClean =
+        "diff --git a/src/safe.c b/src/safe.c\n"
+        "--- a/src/safe.c\n"
+        "+++ b/src/safe.c\n"
+        "@@ -1,2 +1,18 @@\n"
+        "-  strcpy(old_dst, old_src);\n"
+        "-extern int legacy_fn(void);\n"
+        "+  strncpy(dst, src, sizeof(dst) - 1);\n"
+        "+  snprintf(dst, sizeof(dst), \"%s\", src);\n"
+        "+  strncat(dst, src, 4);\n"
+        "+  fgets(dst, (int)sizeof(dst), stdin);\n"
+        "+  my_strcpy(dst, src);\n"
+        "+  obj.sprintf(dst, \"%s\", src);\n"
+        "+  ptr->strcat(dst, src);\n"
+        "+  // strcpy(a, b); gets(a);\n"
+        "+  /* sprintf(a, b); */\n"
+        "+  /* multi-line start\n"
+        "+     strcpy(a, b);\n"
+        "+     strcat(a, b); */\n"
+        "+   * orphan block comment continuation strcpy(a, b)\n"
+        "+  const char *s = \"strcpy(a, b) \\\" sprintf(c, d)\";\n"
+        "+extern int g_global_counter;\n"
+        "+extern inline int fast_add(int a, int b) { return a + b; }\n"
+        "+extern int (*g_cb_ptr)(int x);\n"
+        "+extern int g_init = (1 + 2);\n"
+        "diff --git a/include/api.h b/include/api.h\n"
+        "--- a/include/api.h\n"
+        "+++ b/include/api.h\n"
+        "@@ -1,0 +2,3 @@\n"
+        "+extern int header_fn(int x);\n"
+        "+extern \"C\" int c_abi_fn(int x);\n"
+        "+#include \"strcpy(fake).h\"\n"
+        "diff --git a/src/raw.cpp b/src/raw.cpp\n"
+        "--- a/src/raw.cpp\n"
+        "+++ b/src/raw.cpp\n"
+        "@@ -1,0 +2,3 @@\n"
+        "+const char *r = R\"tag(strcpy(a, b); gets(x);)tag\";\n"
+        "+MyBuf::sprintf(dst, \"%s\", src);\n"
+        "+extern \"C\" void cpp_extern_c(void);\n";
+    dc_err_clear(&stErr);
+    CHECK(DC_ERR_OK == dc_floor_guard_scan_diff(pcClean, strlen(pcClean), DM_TRUE, &stRes, &stErr),
+          "cat8-clean: scan safe/exempt diff ok");
+    CHECK((DM_TRUE == stRes.bPass) && (0 == stRes.i64ErrorCount) && (0 == stRes.i64WarnCount),
+          "cat8-clean: 0 false positives across all exemptions & ratchet");
+    dc_fg_res_free(&stRes);
+  }
+
+  /* 5. 同行块注释结束后接真调用 & 跨 hunk 块注释复位 */
+  {
+    const char *pcEdge =
+        "diff --git a/src/edge.c b/src/edge.c\n"
+        "--- a/src/edge.c\n"
+        "+++ b/src/edge.c\n"
+        "@@ -5,0 +6,1 @@\n"
+        "+/* comment open without close\n"
+        "@@ -20,0 +22,1 @@\n"
+        "+/* done */ strcpy(dst, src);\n";
+    dc_err_clear(&stErr);
+    CHECK(DC_ERR_OK == dc_floor_guard_scan_diff(pcEdge, strlen(pcEdge), DM_FALSE, &stRes, &stErr),
+          "cat8-edge: cross-hunk & inline-after-comment scan ok");
+    CHECK((DM_FALSE == stRes.bPass) && (1 == stRes.i64ErrorCount) &&
+              (DM_TRUE == dc__report_has_finding(stRes.pstReport, "c-security",
+                                                 "csec-unsafe-c-api", "ERROR", 22, "strcpy(")),
+          "cat8-edge: cross-hunk resets block comment & catches trailing strcpy(");
+    dc_fg_res_free(&stRes);
+  }
+
+  /* 6. CLI --diff / --strict / --json 端到端 */
+  if ((NULL != pcBin) && ('\0' != pcBin[0]) && (NULL != pcTmpDir) && ('\0' != pcTmpDir[0]))
+  {
+    dc_sb_st stDiffPath;
+    dc_spawn_res_st stOut;
+    const char *pcWarnDiff =
+        "diff --git a/src/cli_ext.c b/src/cli_ext.c\n"
+        "--- a/src/cli_ext.c\n"
+        "+++ b/src/cli_ext.c\n"
+        "@@ -1,0 +2,1 @@\n"
+        "+extern void cli_ext_fn(void);\n";
+
+    dc_sb_init(&stDiffPath);
+    (void)dc_plat_path_join(&stDiffPath, pcTmpDir, "cat8_warn.diff");
+    CHECK(DM_OK == dm_fs_write_atomic(stDiffPath.pcData, pcWarnDiff, strlen(pcWarnDiff), 0644),
+          "cat8-cli: write warn diff ok");
+    {
+      const char *apcCmd[] = {pcBin, "floor-guard", "--diff", stDiffPath.pcData, "--json", NULL};
+      CHECK(DM_TRUE == dc__run_cmd_in(apcCmd, NULL, 5000u, &stOut), "cat8-cli: default spawn ok");
+      CHECK((0 == stOut.i64ExitCode) && (NULL != stOut.stStdout.pcData) &&
+                (NULL != strstr(stOut.stStdout.pcData, "csec-c-file-extern-func")),
+            "cat8-cli: default WARN exits 0 and reports csec-c-file-extern-func");
+      dc_spawn_res_free(&stOut);
+    }
+    {
+      const char *apcCmd[] = {pcBin, "floor-guard", "--diff", stDiffPath.pcData, "--strict",
+                              "--json", NULL};
+      CHECK(DM_TRUE == dc__run_cmd_in(apcCmd, NULL, 5000u, &stOut), "cat8-cli: strict spawn ok");
+      CHECK((1 == stOut.i64ExitCode) && (NULL != stOut.stStdout.pcData) &&
+                (NULL != strstr(stOut.stStdout.pcData, "csec-c-file-extern-func")),
+            "cat8-cli: --strict exits 1 on 8b WARN");
+      dc_spawn_res_free(&stOut);
+    }
+    dc_sb_free(&stDiffPath);
+  }
+  return;
+}
+
 static void check_slub_zero_leaks(void)
 {
   size_t uTags = dm_mem_tag_count();
@@ -1592,6 +1782,7 @@ int main(void)
   if (stTmp.uLen > 0u)
   {
     test_cat5_and_cli_modes(acBin, stTmp.pcData);
+    test_cat8_csec(acBin, stTmp.pcData);
     (void)dm_fs_rm_rf(stTmp.pcData);
   }
   dc_sb_free(&stTmp);

@@ -14,8 +14,8 @@ preconditions:
   - 达芬奇母版 tmp/<渲染名>.mov 或待审 MP4、分轨目录、剪辑表 edl_<ver>.json 已就绪
   - 已开 dao 任务，ffmpeg/ffprobe 与 gpu_python 可用
 lifecycle: 在用
-version: 12
-derived_from: qi-qa v11；v12（DAO-072）升级 cinematic_gate.py 至 v1.5.0，补齐 G4 相邻实拍四维跳色门禁与 G11 100% 全片逐帧流畅度扫描
+version: 13
+derived_from: qi-qa v12；明确 G4/G11 为客观卫生底线而非创作目标，严禁为刷指标硬塞机械压暗/淡化/变速损害情绪节奏，有意反差走显式豁免注记
 ---
 # qi-qa 技术质检与总门禁出证
 
@@ -23,7 +23,7 @@ derived_from: qi-qa v11；v12（DAO-072）升级 cinematic_gate.py 至 v1.5.0，
 
 1. **读真实导出、给确定性测量**：工具只测实际导出的音视频，所有阈值写入报告，改参数写理由绝不改测量结果。
 2. **三审分家**：基础机器测量（本卡）、零上下文跨镜盲审（`qi-qa-blind-continuity` / `shi-team-qc`）与创意自审（`fa-diagnosis`）物理分开，互不替代。
-3. **报警逐条有结论**：机器无报错不等于满分，须配合全模态分段直听与短段直看，有报警必须逐条写清「已修 / 有意设计 / 误报及理由」落盘 `production/报警逐条结论_v<N>.md`。
+3. **报警逐条有结论，门禁是底线不是刷分靶**：机器无报错不等于满分，须配合全模态分段直听与短段直看，有报警逐条写清「已修 / 有意设计 / 误报及理由」落盘 `production/报警逐条结论_v<N>.md`。**G4/G11 仅为防穿帮的客观卫生底线，绝非创作目标**——严禁为凑指标在成片硬塞无动机压黑、机械淡化或变速削平人声情绪与戏剧反差；确属有意冷暖/节奏反差的切点，走 `color_bridge_note` / `motion_exempt_note` 显式留痕豁免。
 
 ## 执行清单
 
@@ -89,4 +89,4 @@ derived_from: qi-qa v11；v12（DAO-072）升级 cinematic_gate.py 至 v1.5.0，
 ## 来源与继承
 
 - 挂在 `shu-quality-floor`、`shu-audio-fine-edit`、`shu-cut-continuity` 下，引用 `qi-qa-blind-continuity`、`qi-render-and-review`、`fa-diagnosis`、`shi-team-qc`。
-- v9（`DAO-044`）：补齐 `cinematic_gate.py`（`v1.4.0`）G11 流畅度与四边角 1:1 放大；v10（`DAO-067`）：统一切跨平台 `post.py` 封装入口并清私有工具参数名；v11（`DAO-069`）：同步 `review_package.py` `--review-project` 兼容说明与 `post.py` `-g 60 -keyint_min 60` / macOS `aac_at` 编码契约；v12（`DAO-072`）：升级 `cinematic_gate.py` 至 `v1.5.0`，补齐 G4 相邻实拍四维跳色与 G11 100% 全片逐帧流畅度硬门禁。
+- v9（`DAO-044`）：补齐 `cinematic_gate.py`（`v1.4.0`）G11 流畅度与四边角 1:1 放大；v10（`DAO-067`）：统一切跨平台 `post.py` 封装入口并清私有工具参数名；v11（`DAO-069`）：同步 `review_package.py` `--review-project` 兼容说明与 `post.py` `-g 60 -keyint_min 60` / macOS `aac_at` 编码契约；v12（`DAO-072`）：升级 `cinematic_gate.py` 至 `v1.5.0`，补齐 G4 相邻实拍四维跳色与 G11 100% 全片逐帧流畅度硬门禁；v13：明晰 G4/G11 为卫生底线而非刷分目标，严禁机械凑指标损害情绪节奏。

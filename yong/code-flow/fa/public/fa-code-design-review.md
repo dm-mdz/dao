@@ -15,8 +15,8 @@ preconditions:
   - 明确目标项目与公共底座（如 DM）仓库边界
   - 评审覆盖架构/主控、受影响模块视角与决策用户
 lifecycle: 在用
-version: 9
-derived_from: 继承 dao-code-arch；v8（DAO-105）行数/白名单改指 qi-code-build-gates 并齐口批次术语；v9（DAO-116）轻挂多端仓日常小中单 3 行多端齐口声明指针
+version: 11
+derived_from: 继承 dao-code-arch；v8–v10（DAO-105–145）；v11（DAO-147）零损合入原 shu-code-deep-module-simplify 深模块 4 试金石与双设计
 ---
 # fa-code-design-review 架构、本地 HTML 原型与底座归属评审法
 
@@ -30,6 +30,10 @@ derived_from: 继承 dao-code-arch；v8（DAO-105）行数/白名单改指 qi-co
 6. **99% 主路径排批 + 跨仓盘点**：99% 主路径真机可用前禁把 1% 重子系统排前批（核心延期须拍板）；新增工作台/插件/协议/工具先盘同工作区兄弟仓与现成工具链，有真产物禁另起炉灶或造假壳。
 7. **DFX 可维可测分级（华为 VRP / 华三 Comware）**：仅严卡高观测模块（状态机/硬件驱动/编解码/跨进程跨机协议/音视频管线/守护进程），摒弃按代码行数百分比一刀切；纯算法/格式转换/无状态工具严禁强塞 INFO，仅返精确错误码由上层限流记账；极小文案/配色改单免设计期 DFX 评审。
 8. **多端仓日常小中单 3 行多端齐口声明（`DAO-116`）**：多端仓（`≥ 2` 套独立端侧代码库）改动共享业务规则、过滤口径、状态机或共用交互的常规小中单，S2 详设必附 **3 行多端齐口声明**，严禁静默漏端标 `COMMITTED`（正本见 `shu-code-four-tables-parity`；纯后端或单端专属 OS 壳层 1 句标「单端专属」豁免）。
+9. **公共平台/框架接口层隔离与零调用方业务泄漏红线**：平台、框架或底座对外公开的 API/Schema/CLI 必须按**通用能力**抽象建模，**严禁嵌入单一调用方的私有业务场景、私有枚举或私有裁决字段**（单模块内部私有函数豁免）。正例 = 平台暴露通用 `POST /api/v1/ai/eval`（`{prompt,input,schema,timeout_ms}`）供多业务复用；反例 = 通用框架 API 写死某调用方专属审核枚举。
+10. **深模块 4 试金石、4 类依赖接缝与双设计（合入 `shu-code-deep-module-simplify`；保行为简化见 `fa-code-de-entropy-triage`）**：
+    - **4 试金石与 4 类依赖定接缝**：① **Deletion Test**（删后复杂度消失→透传壳内联；在多调用方炸开→保留深化）；② **Interface is Test Surface**（测试与调用方穿越同一外部接缝，总绕过接口测内部即切歪）；③ **1 vs 2 Adapter**（至少 2 个适配器如生产+测试/双后端才建抽象端口）；④ **Replace, Don't Layer**（深化合并后在深接口写行为测并删旧浅测）。深化按 4 类依赖选接缝：**In-process**（纯内存直合免适配）、**Local-substitutable**（本地替身如内存 FS/测试库，接缝留内部不外露）、**Remote but owned**（自有跨网，建 Port + 生产/内存双 Adapter）、**True external**（第三方不可控，依赖注入 Port + Mock）。
+    - **Design It Twice**：关键新接口必派 **`3+` 个独立零上下文视角并行**给极端差异设计（极简 1–3 入口 / 强扩展 / 极简默认调用方 / 端口适配器，禁单人随手写 2 变体凑数），按深度、局部性与调用/测试共缝位置对比择优或融合。
 
 ## 执行清单
 
@@ -57,15 +61,16 @@ derived_from: 继承 dao-code-arch；v8（DAO-105）行数/白名单改指 qi-co
 | 6. 事前质疑 | `fa-ti-adversarial-doubt` 5 步台账（`G-doubt-reconciled`） | 传 `CLAIM`/推理、跳复述、`Contest` 理解缺口或 `Doubt Theater` |
 | 7. 99% 排批 | 99% 高频主路径清单 + 批次顺序表 | 99% 主路径未端到端真机可用即排 1% 重子系统或未批核心延期 |
 | 8. 跨仓复用 | 同工作区兄弟仓与现成工具链盘点表 | 漏盘现成真产物另起炉灶或造静态假壳占位 |
-| 9. DFX 可维可测 | 高观测 L0–L3 分层表 + 双视图与退坡清单 | 黑盒 0 跃迁日志、热路径刷屏、凭据落盘、纯算法塞 INFO 或临时探针无退出条件 |
+| 9. 公共接口与完整 DFX | 零调用方私活声明 + 高观测 L0–L3 与 DFR/DFS/DFT/DFU 4 行表 | 公共 API 渗单一调用方私活、黑盒/热路径刷屏/凭据落盘、缺背压超时或 S2 信任边界 |
 
 ### 二、DFX 硬尺子（华为 VRP / 华三 Comware）与底座闭环
 
 - **唯一尺子（一次定界 + 两无红线）**：现网免重编凭运行日志 + 1 条只读诊断口 **1 分钟定界**到具体子模块与状态；**无日志风暴**（热路径严禁文本刷屏，异常走时间窗限流告警 + 停会话单行总账）与**零凭据落盘**。
 - **横向 L0–L3 性能成本分层**：**L0** 编译期剥离（`DEBUG_ASSERT`/`DM_MEM_DEBUG`/ASan/逐帧 `TRACE`，Release 零开销）；**L1** 热路径无锁原子计数（`atomic_fetch_add relaxed` 约 `1ns`/次，零锁零 I/O，停流总账或诊断口读）；**L2** 控制面状态跃迁 + 时间窗限流异常告警 + 停会话单行总账；**L3** 动态按需开关（`debugging`/`dynamic_debug`，默认关近似零开销且带自动超时关保护）。
 - **纵向命令双视图与退坡**：**常驻最小只读运维集**（`display`/`status`/`dump`，终身保留只读无副作用）与**导入期临时诊断口**（`diagnose`/`probe`，必须声明退出条件）分离。
+- **完整 DFX 4 行扩展（`medium`/`large` S2 必核，纯算法/极小文案改单免）**：① **DFR 可靠性**：有界队列、背压、显式超时、断连恢复与优雅降级；② **DFS 设计期安全**：S2 锁定信任边界、鉴权点与威胁模型（不拖到 S5b 红队返工）；③ **DFT 可测性**：S2 预埋可测接缝与只读探针，避免测试期被迫造假桩；④ **DFU 可升级性（按项目按需启用）**：仅存量线上项目声明升级迁移与回滚边界，全新/未上线项目标 `N/A`（见 `shu-code-protocol-contract`）。
 - **底座缺口四步闭环**：1. 需求评估（DM 三铁律：不碰托管面、三 OS 一致、不透明句柄）→ 2. 头文件契约（`.h` 参数 `≤ 5`、错误码完备）→ 3. 测试先行（跨平台单测 + `DM_MEM_DEBUG` 0 泄漏）→ 4. 审计后按 `VENDOR.txt` SHA-256 同步下游。
-- **向下路由**：对抗质疑 → `fa-ti-adversarial-doubt`；极简与 99/1 → `shu-code-minimal-highperf`；底座 → `shu-code-dm-foundation`；单真源换轨 → `shu-code-state-decouple`；5 档行数与白名单 → `qi-code-build-gates`；Worktree（已重挂至 `fa-code-wbs-concurrency`，本卡留 `uses:` 联动）→ `shu-code-worktree-merge`。
+- **向下路由**：质疑 `fa-ti-adversarial-doubt`；极简 `shu-code-minimal-highperf`；底座 `shu-code-dm-foundation`；单真源 `shu-code-state-decouple`；行数/白名单 `qi-code-build-gates`；Worktree `shu-code-worktree-merge`。
 
 ## 做到什么算好
 
@@ -81,4 +86,4 @@ derived_from: 继承 dao-code-arch；v8（DAO-105）行数/白名单改指 qi-co
 
 ## 来源与继承
 
-- 挂 `dao-code-arch`，联动 `fa-ti-adversarial-doubt`、`shu-code-dm-foundation`、`shu-code-state-decouple`、`shu-code-worktree-merge`（重挂至 `fa-code-wbs-concurrency`，本卡保留 `uses:`）、`shu-code-minimal-highperf`。
+- 挂 `dao-code-arch`，联动 `uses:` 全卡（`shu-code-worktree-merge` 已重挂 `fa-code-wbs-concurrency`）。

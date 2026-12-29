@@ -53,7 +53,9 @@ static bool_t dao__rw_path_is_abs(dm_in const char *pcP)
   return DM_FALSE;
 }
 
-static void dao__rw_norm_raw(dm_in const char *pcPath, dm_io dao_sb_st *pstOut)
+static dao_rw_oom_point_et s_eRwTestOomPoint = DAO_RW_OOM_NONE;
+
+static bool_t dao__rw_norm_raw(dm_in const char *pcPath, dm_io dao_sb_st *pstOut)
 {
   dao_sb_st stTmp;
   size_t uIdx = 0u;
@@ -63,7 +65,7 @@ static void dao__rw_norm_raw(dm_in const char *pcPath, dm_io dao_sb_st *pstOut)
   dao_sb_clear(pstOut);
   if ((NULL == pcPath) || ('\0' == pcPath[0]))
   {
-    return;
+    return DM_TRUE;
   }
   dao_sb_init(&stTmp);
   for (uIdx = 0u; '\0' != pcPath[uIdx]; uIdx++)
@@ -81,7 +83,13 @@ static void dao__rw_norm_raw(dm_in const char *pcPath, dm_io dao_sb_st *pstOut)
     {
       bPrevSlash = DM_FALSE;
     }
-    (void)dao_sb_append_ch(&stTmp, cCh);
+    if ((DAO_RW_OOM_PATH_NORM == s_eRwTestOomPoint) ||
+        (DAO_ERR_OK != dao_sb_append_ch(&stTmp, cCh)))
+    {
+      dao_sb_free(&stTmp);
+      dao_sb_clear(pstOut);
+      return DM_FALSE;
+    }
   }
   while ((uStart + 2u <= stTmp.uLen) && ('.' == stTmp.pcData[uStart]) &&
          ('/' == stTmp.pcData[uStart + 1u]))
@@ -101,51 +109,84 @@ static void dao__rw_norm_raw(dm_in const char *pcPath, dm_io dao_sb_st *pstOut)
     }
     if (uEnd > uStart)
     {
-      (void)dao_sb_append_n(pstOut, stTmp.pcData + uStart, uEnd - uStart);
+      if ((DAO_RW_OOM_PATH_NORM == s_eRwTestOomPoint) ||
+          (DAO_ERR_OK != dao_sb_append_n(pstOut, stTmp.pcData + uStart, uEnd - uStart)))
+      {
+        dao_sb_free(&stTmp);
+        dao_sb_clear(pstOut);
+        return DM_FALSE;
+      }
     }
   }
   dao_sb_free(&stTmp);
-  return;
+  return DM_TRUE;
 }
 
-static void dao__rw_strip_base(dm_io dao_sb_st *pstPath, dm_in const char *pcBase)
+static bool_t dao__rw_strip_base(dm_io dao_sb_st *pstPath, dm_in const char *pcBase)
 {
   dao_sb_st stBase;
 
   if ((NULL == pcBase) || ('\0' == pcBase[0]) || (0u == pstPath->uLen))
   {
-    return;
+    return DM_TRUE;
   }
   dao_sb_init(&stBase);
-  dao__rw_norm_raw(pcBase, &stBase);
+  if (DM_FALSE == dao__rw_norm_raw(pcBase, &stBase))
+  {
+    dao_sb_free(&stBase);
+    dao_sb_clear(pstPath);
+    return DM_FALSE;
+  }
   if ((stBase.uLen > 0u) && (pstPath->uLen > stBase.uLen + 1u) &&
       (0 == dao__rw_path_ncmp(pstPath->pcData, stBase.pcData, stBase.uLen)) &&
       ('/' == pstPath->pcData[stBase.uLen]))
   {
     dao_sb_st stRel;
     dao_sb_init(&stRel);
-    dao__rw_norm_raw(pstPath->pcData + stBase.uLen + 1u, &stRel);
+    if (DM_FALSE == dao__rw_norm_raw(pstPath->pcData + stBase.uLen + 1u, &stRel))
+    {
+      dao_sb_free(&stRel);
+      dao_sb_free(&stBase);
+      dao_sb_clear(pstPath);
+      return DM_FALSE;
+    }
     dao_sb_clear(pstPath);
-    (void)dao_sb_append_n(pstPath, stRel.pcData, stRel.uLen);
+    if ((DAO_RW_OOM_PATH_NORM == s_eRwTestOomPoint) ||
+        (DAO_ERR_OK != dao_sb_append_n(pstPath, stRel.pcData, stRel.uLen)))
+    {
+      dao_sb_free(&stRel);
+      dao_sb_free(&stBase);
+      dao_sb_clear(pstPath);
+      return DM_FALSE;
+    }
     dao_sb_free(&stRel);
   }
   dao_sb_free(&stBase);
-  return;
+  return DM_TRUE;
 }
 
-static void dao__rw_norm_path(dm_in const char *pcPath, dm_in const char *pcRoot,
-                              dm_in const char *pcWorkCwd, dm_io dao_sb_st *pstOut)
+static bool_t dao__rw_norm_path(dm_in const char *pcPath, dm_in const char *pcRoot,
+                                dm_in const char *pcWorkCwd, dm_io dao_sb_st *pstOut)
 {
-  dao__rw_norm_raw(pcPath, pstOut);
+  if (DM_FALSE == dao__rw_norm_raw(pcPath, pstOut))
+  {
+    return DM_FALSE;
+  }
   if ((NULL != pcWorkCwd) && ('\0' != pcWorkCwd[0]))
   {
-    dao__rw_strip_base(pstOut, pcWorkCwd);
+    if (DM_FALSE == dao__rw_strip_base(pstOut, pcWorkCwd))
+    {
+      return DM_FALSE;
+    }
   }
   if ((NULL != pcRoot) && ('\0' != pcRoot[0]))
   {
-    dao__rw_strip_base(pstOut, pcRoot);
+    if (DM_FALSE == dao__rw_strip_base(pstOut, pcRoot))
+    {
+      return DM_FALSE;
+    }
   }
-  return;
+  return DM_TRUE;
 }
 
 static bool_t dao__rw_path_equal(dm_in const char *pcA, dm_in const char *pcB)
@@ -229,18 +270,44 @@ static bool_t dao__rw_path_equal(dm_in const char *pcA, dm_in const char *pcB)
   return DM_FALSE;
 }
 
-static void dao__rw_sv_push_norm_uniq(dm_io dao_sv_st *pstSv, dm_in const char *pcRaw,
-                                      dm_in const char *pcRoot, dm_in const char *pcWorkCwd)
+void dao_rework_test_set_oom_point(dm_in dao_rw_oom_point_et ePoint)
+{
+  s_eRwTestOomPoint = ePoint;
+  return;
+}
+
+dao_rw_oom_point_et dao_rework_test_get_oom_point(void)
+{
+  return s_eRwTestOomPoint;
+}
+
+static dao_err_code_et dao__rw_sv_push_checked(dm_io dao_sv_st *pstSv, dm_in const char *pcVal,
+                                               dm_in dao_rw_oom_point_et ePoint)
+{
+  if ((DAO_RW_OOM_NONE != ePoint) && (ePoint == s_eRwTestOomPoint))
+  {
+    return DAO_ERR_IO;
+  }
+  return dao_sv_push(pstSv, pcVal);
+}
+
+static bool_t dao__rw_sv_push_norm_uniq(dm_io dao_sv_st *pstSv, dm_in const char *pcRaw,
+                                        dm_in const char *pcRoot, dm_in const char *pcWorkCwd)
 {
   dao_sb_st stNorm;
   size_t uIdx = 0u;
+  bool_t bOk = DM_TRUE;
 
   if ((NULL == pcRaw) || ('\0' == pcRaw[0]))
   {
-    return;
+    return DM_TRUE;
   }
   dao_sb_init(&stNorm);
-  dao__rw_norm_path(pcRaw, pcRoot, pcWorkCwd, &stNorm);
+  if (DM_FALSE == dao__rw_norm_path(pcRaw, pcRoot, pcWorkCwd, &stNorm))
+  {
+    dao_sb_free(&stNorm);
+    return DM_FALSE;
+  }
   if (stNorm.uLen > 0u)
   {
     bool_t bDup = DM_FALSE;
@@ -252,56 +319,70 @@ static void dao__rw_sv_push_norm_uniq(dm_io dao_sv_st *pstSv, dm_in const char *
         break;
       }
     }
-    if (DM_FALSE == bDup)
+    if ((DM_FALSE == bDup) &&
+        (DAO_ERR_OK != dao__rw_sv_push_checked(pstSv, stNorm.pcData, DAO_RW_OOM_OVERLAP_PUSH)))
     {
-      (void)dao_sv_push(pstSv, stNorm.pcData);
+      bOk = DM_FALSE;
     }
   }
   dao_sb_free(&stNorm);
-  return;
+  return bOk;
 }
 
-static void dao__rw_collect_sv(dm_in const dao_sv_st *pstSrc, dm_in const char *pcRoot,
-                               dm_in const char *pcWorkCwd, dm_io dao_sv_st *pstDst)
+static bool_t dao__rw_collect_sv(dm_in const dao_sv_st *pstSrc, dm_in const char *pcRoot,
+                                 dm_in const char *pcWorkCwd, dm_io dao_sv_st *pstDst)
 {
   size_t uIdx = 0u;
+  bool_t bOk = DM_TRUE;
 
   if (NULL == pstSrc)
   {
-    return;
+    return DM_TRUE;
   }
   for (uIdx = 0u; uIdx < pstSrc->uLen; uIdx++)
   {
-    dao__rw_sv_push_norm_uniq(pstDst, pstSrc->ppcItems[uIdx], pcRoot, pcWorkCwd);
+    if (DM_FALSE == dao__rw_sv_push_norm_uniq(pstDst, pstSrc->ppcItems[uIdx], pcRoot, pcWorkCwd))
+    {
+      bOk = DM_FALSE;
+    }
   }
-  return;
+  return bOk;
 }
 
-static void dao__rw_collect_task_paths(dm_in const dao_task_st *pstTask, dm_in bool_t bArts,
-                                       dm_in bool_t bOuts, dm_in const char *pcRoot,
-                                       dm_io dao_sv_st *pstDst)
+static bool_t dao__rw_collect_task_paths(dm_in const dao_task_st *pstTask, dm_in bool_t bArts,
+                                         dm_in bool_t bOuts, dm_in const char *pcRoot,
+                                         dm_io dao_sv_st *pstDst)
 {
   size_t uIdx = 0u;
+  bool_t bOk = DM_TRUE;
 
   if (NULL == pstTask)
   {
-    return;
+    return DM_TRUE;
   }
   if (DM_TRUE == bArts)
   {
     for (uIdx = 0u; uIdx < pstTask->stDesignArtifacts.uLen; uIdx++)
     {
-      dao__rw_sv_push_norm_uniq(pstDst, pstTask->stDesignArtifacts.ppcItems[uIdx], pcRoot, NULL);
+      if (DM_FALSE ==
+          dao__rw_sv_push_norm_uniq(pstDst, pstTask->stDesignArtifacts.ppcItems[uIdx], pcRoot, NULL))
+      {
+        bOk = DM_FALSE;
+      }
     }
   }
   if ((DM_TRUE == bOuts) && (DM_TRUE == pstTask->bHasFinish))
   {
     for (uIdx = 0u; uIdx < pstTask->stFinish.uOutputsLen; uIdx++)
     {
-      dao__rw_sv_push_norm_uniq(pstDst, pstTask->stFinish.pstOutputs[uIdx].pcPath, pcRoot, NULL);
+      if (DM_FALSE == dao__rw_sv_push_norm_uniq(pstDst, pstTask->stFinish.pstOutputs[uIdx].pcPath,
+                                                pcRoot, NULL))
+      {
+        bOk = DM_FALSE;
+      }
     }
   }
-  return;
+  return bOk;
 }
 
 static double dao__rw_overlap_coeff(dm_in const dao_sv_st *pstA, dm_in const dao_sv_st *pstB)
@@ -479,6 +560,7 @@ void dao_rework_parse_settled_tag(dm_in const char *pcContent,
                                   dm_out size_t *puOutTotalCount)
 {
   size_t uDirUnlock = 0u;
+  size_t uDirP0Unlock = 0u;
   size_t uBossUnlock = 0u;
   size_t uDirTol = 0u;
   size_t uBossTol = 0u;
@@ -488,16 +570,21 @@ void dao_rework_parse_settled_tag(dm_in const char *pcContent,
   if (NULL != pcContent)
   {
     uDirUnlock = dao__rw_count_substr(pcContent, "[director_r3_unlock]");
+    uDirP0Unlock = dao__rw_count_substr(pcContent, "[director_p0_new_root_unlock]");
     uBossUnlock = dao__rw_count_substr(pcContent, "[boss_escalation_approved]");
     uDirTol = dao__rw_count_substr(pcContent, "[tolerate_and_proceed]");
     uBossTol = dao__rw_count_substr(pcContent, "[boss_tolerate_and_proceed]");
   }
-  uTotal = uDirUnlock + uBossUnlock + uDirTol + uBossTol;
+  uTotal = uDirUnlock + uDirP0Unlock + uBossUnlock + uDirTol + uBossTol;
   if (1u == uTotal)
   {
     if (1u == uDirUnlock)
     {
       eTag = DAO_TAG_DIR_UNLOCK;
+    }
+    else if (1u == uDirP0Unlock)
+    {
+      eTag = DAO_TAG_DIR_P0_NEW_ROOT_UNLOCK;
     }
     else if (1u == uBossUnlock)
     {
@@ -583,14 +670,385 @@ bool_t dao_rework_boss_auth_ok(dm_in const dao_settled_st *pstS)
   return DM_TRUE;
 }
 
+static void *dao__rw_realloc_fails_checked(dm_in void *pOld, dm_in size_t uBytes)
+{
+  if (DAO_RW_OOM_FAILS_REALLOC == s_eRwTestOomPoint)
+  {
+    return NULL;
+  }
+  return dao_mem_realloc(pOld, uBytes, DAO_MEM_TAG_SERVICE);
+}
+
+static bool_t dao__rw_cp_is_space(dm_in uint32 u32Cp)
+{
+  return ((' ' == u32Cp) || ('\t' == u32Cp) || ('\r' == u32Cp) || ('\n' == u32Cp) ||
+          ('\v' == u32Cp) || ('\f' == u32Cp) || (0x00A0u == u32Cp) || (0x3000u == u32Cp))
+             ? DM_TRUE
+             : DM_FALSE;
+}
+
+static bool_t dao__rw_valid_root_cause_key(dm_in const char *pcRaw, dm_io dao_sb_st *pstNorm)
+{
+  static const char *const s_apcBan[] = {
+      "new",
+      "other",
+      "misc",
+      "bug",
+      "error",
+      "fail",
+      "issue",
+      "defect",
+      "unknown",
+      "none",
+      "n/a",
+      "na",
+      "null",
+      "tbd",
+      "todo",
+      "same",
+      "diff",
+      "different",
+      "distinct",
+      "p0",
+      "severe",
+      "\xe4\xb8\xa5\xe9\x87\x8d",
+      "\xe6\x96\xb0\xe9\x97\xae\xe9\xa2\x98",
+      "\xe6\x96\xb0\xe6\xa0\xb9\xe5\x9b\xa0",
+      "\xe4\xb8\x8d\xe5\x90\x8c",
+      "\xe5\x85\xb6\xe4\xbb\x96",
+      "\xe6\x9c\xaa\xe7\x9f\xa5",
+      "\xe6\x97\xa0",
+  };
+  size_t uRawLen = 0u;
+  size_t uPos = 0u;
+  size_t uSpanStart = 0u;
+  size_t uSpanEnd = 0u;
+  size_t uTrimmedCps = 0u;
+  size_t uPendingSpaceCps = 0u;
+  bool_t bHasNonSpace = DM_FALSE;
+  size_t uSpanLen = 0u;
+  size_t uIdx = 0u;
+
+  dao_sb_clear(pstNorm);
+  if ((NULL == pcRaw) || ('\0' == pcRaw[0]))
+  {
+    return DM_FALSE;
+  }
+  uRawLen = strlen(pcRaw);
+  while (uPos < uRawLen)
+  {
+    uint32 u32Cp = 0u;
+    size_t uStep = dao_utf8_decode(pcRaw + uPos, uRawLen - uPos, &u32Cp);
+    size_t uAdv = (uStep > 0u) ? uStep : 1u;
+    if (DM_TRUE == dao__rw_cp_is_space(u32Cp))
+    {
+      if (DM_TRUE == bHasNonSpace)
+      {
+        uPendingSpaceCps++;
+      }
+    }
+    else
+    {
+      if (DM_FALSE == bHasNonSpace)
+      {
+        bHasNonSpace = DM_TRUE;
+        uSpanStart = uPos;
+      }
+      uTrimmedCps += uPendingSpaceCps + 1u;
+      uPendingSpaceCps = 0u;
+      uSpanEnd = uPos + uAdv;
+    }
+    uPos += uAdv;
+  }
+  if ((DM_FALSE == bHasNonSpace) || (uSpanEnd <= uSpanStart))
+  {
+    return DM_FALSE;
+  }
+  uSpanLen = uSpanEnd - uSpanStart;
+  if ((uSpanLen > 128u) || (uTrimmedCps < 3u))
+  {
+    return DM_FALSE;
+  }
+  for (uIdx = 0u; uIdx < uSpanLen; uIdx++)
+  {
+    unsigned char ucCh = (unsigned char)pcRaw[uSpanStart + uIdx];
+    char cOut = ((ucCh >= 'A') && (ucCh <= 'Z')) ? (char)(ucCh + ('a' - 'A')) : (char)ucCh;
+    if (DAO_ERR_OK != dao_sb_append_ch(pstNorm, cOut))
+    {
+      dao_sb_clear(pstNorm);
+      return DM_FALSE;
+    }
+  }
+  for (uIdx = 0u; uIdx < (sizeof(s_apcBan) / sizeof(s_apcBan[0])); uIdx++)
+  {
+    if (0 == strcmp(pstNorm->pcData, s_apcBan[uIdx]))
+    {
+      dao_sb_clear(pstNorm);
+      return DM_FALSE;
+    }
+  }
+  return DM_TRUE;
+}
+
+static bool_t dao__rw_review_is_qc(dm_in const dao_review_st *pstRev)
+{
+  if ((NULL == pstRev) || (NULL == pstRev->pcSrc) || (0 != strcmp(pstRev->pcSrc, "qc")))
+  {
+    return DM_FALSE;
+  }
+  if ((DM_TRUE == pstRev->bHasActor) && (DAO_ROLE_QC != pstRev->stActor.eRole))
+  {
+    return DM_FALSE;
+  }
+  return DM_TRUE;
+}
+
+typedef struct dao__rw_task_p0_attest
+{
+  bool_t bHasP0Rev;
+  bool_t bAllP0RevQcPriorClosed;
+  bool_t bAllP0ItemsKeyed;
+  bool_t bAllFailRevQcPriorClosed;
+  bool_t bAllocFailed;
+  dao_sv_st stKeys;
+} dao__rw_task_p0_attest_st;
+
+static void dao__rw_task_p0_attest_init(dm_out dao__rw_task_p0_attest_st *pstA)
+{
+  memset(pstA, 0, sizeof(*pstA));
+  pstA->bAllP0RevQcPriorClosed = DM_TRUE;
+  pstA->bAllP0ItemsKeyed = DM_TRUE;
+  pstA->bAllFailRevQcPriorClosed = DM_TRUE;
+  dao_sv_init(&pstA->stKeys);
+  return;
+}
+
+static void dao__rw_task_p0_attest_free(dm_io dao__rw_task_p0_attest_st *pstA)
+{
+  dao_sv_free(&pstA->stKeys);
+  memset(pstA, 0, sizeof(*pstA));
+  return;
+}
+
+static void dao__rw_collect_task_p0_attest(dm_in const dao_call_ctx_st *pstC,
+                                           dm_in const char *pcTaskId, dm_in uint64 u64AfterSeq,
+                                           dm_in uint64 u64BeforeSeq,
+                                           dm_out dao__rw_task_p0_attest_st *pstOut)
+{
+  size_t uR = 0u;
+  dao_sb_st stNorm;
+
+  dao__rw_task_p0_attest_init(pstOut);
+  if ((NULL == pstC) || (NULL == pcTaskId) || ('\0' == pcTaskId[0]))
+  {
+    pstOut->bAllP0RevQcPriorClosed = DM_FALSE;
+    pstOut->bAllP0ItemsKeyed = DM_FALSE;
+    pstOut->bAllFailRevQcPriorClosed = DM_FALSE;
+    return;
+  }
+  dao_sb_init(&stNorm);
+  for (uR = 0u; uR < pstC->pstState->uReviewsLen; uR++)
+  {
+    const dao_review_st *pstRev = &pstC->pstState->pstReviews[uR];
+    dao_prob_level_et eLv = DAO_PROB_NONE;
+    bool_t bQcAttest = DM_FALSE;
+    size_t uP0Items = 0u;
+
+    if ((NULL == pstRev->pcTask) || (0 != strcmp(pstRev->pcTask, pcTaskId)) ||
+        (DM_TRUE == pstRev->bPass) || (pstRev->u64ReviewSeq <= u64AfterSeq) ||
+        (pstRev->u64ReviewSeq > u64BeforeSeq))
+    {
+      continue;
+    }
+    eLv = dao__rw_review_severity(pstRev, pstC->pstCfg);
+    if (eLv < DAO_PROB_MEDIUM)
+    {
+      continue;
+    }
+    if (DM_TRUE == pstRev->bExtraProblemsTruncated)
+    {
+      pstOut->bAllP0ItemsKeyed = DM_FALSE;
+      pstOut->bAllocFailed = DM_TRUE;
+    }
+    bQcAttest = ((DM_TRUE == pstRev->bPriorP0Closed) && (DM_TRUE == dao__rw_review_is_qc(pstRev)))
+                    ? DM_TRUE
+                    : DM_FALSE;
+    if (DM_FALSE == bQcAttest)
+    {
+      pstOut->bAllFailRevQcPriorClosed = DM_FALSE;
+    }
+    if (DAO_PROB_SEVERE != eLv)
+    {
+      continue;
+    }
+    pstOut->bHasP0Rev = DM_TRUE;
+    if (DM_FALSE == bQcAttest)
+    {
+      pstOut->bAllP0RevQcPriorClosed = DM_FALSE;
+    }
+    if (DM_TRUE == pstRev->bHasProblem)
+    {
+      dao_prob_level_et eItemLv =
+          dao_problem_effective_level(&pstRev->stProblem, pstRev->bSevere, pstC->pstCfg, NULL);
+      if (DAO_PROB_SEVERE == eItemLv)
+      {
+        uP0Items++;
+        if (DM_TRUE == dao__rw_valid_root_cause_key(pstRev->stProblem.pcRootCauseKey, &stNorm))
+        {
+          if ((DM_FALSE == dao_sv_contains(&pstOut->stKeys, stNorm.pcData)) &&
+              (DAO_ERR_OK !=
+               dao__rw_sv_push_checked(&pstOut->stKeys, stNorm.pcData, DAO_RW_OOM_KEY_INSERT)))
+          {
+            pstOut->bAllP0ItemsKeyed = DM_FALSE;
+            pstOut->bAllocFailed = DM_TRUE;
+          }
+        }
+        else
+        {
+          pstOut->bAllP0ItemsKeyed = DM_FALSE;
+        }
+      }
+    }
+    {
+      size_t uE = 0u;
+      for (uE = 0u; uE < pstRev->uExtraProblemsLen; uE++)
+      {
+        dao_prob_level_et eItemLv = dao_problem_effective_level(&pstRev->pstExtraProblems[uE],
+                                                                pstRev->bSevere, pstC->pstCfg, NULL);
+        if (DAO_PROB_SEVERE == eItemLv)
+        {
+          uP0Items++;
+          if (DM_TRUE ==
+              dao__rw_valid_root_cause_key(pstRev->pstExtraProblems[uE].pcRootCauseKey, &stNorm))
+          {
+            if ((DM_FALSE == dao_sv_contains(&pstOut->stKeys, stNorm.pcData)) &&
+                (DAO_ERR_OK !=
+                 dao__rw_sv_push_checked(&pstOut->stKeys, stNorm.pcData, DAO_RW_OOM_KEY_INSERT)))
+            {
+              pstOut->bAllP0ItemsKeyed = DM_FALSE;
+              pstOut->bAllocFailed = DM_TRUE;
+            }
+          }
+          else
+          {
+            pstOut->bAllP0ItemsKeyed = DM_FALSE;
+          }
+        }
+      }
+    }
+    if (0u == uP0Items)
+    {
+      pstOut->bAllP0ItemsKeyed = DM_FALSE;
+    }
+  }
+  dao_sb_free(&stNorm);
+  return;
+}
+
+static void dao__rw_merge_current_review_attest(dm_in const dao_call_ctx_st *pstC,
+                                                dm_in dao_prob_level_et eCurLv,
+                                                dm_in bool_t bCurSevere,
+                                                dm_in bool_t bCurPriorP0Closed,
+                                                dm_in const dao_json_st *pstCurNormProbs,
+                                                dm_io dao__rw_task_p0_attest_st *pstAtt)
+{
+  bool_t bQcAttest = DM_FALSE;
+  size_t uP0Items = 0u;
+  size_t uP = 0u;
+  size_t uCnt = ((NULL != pstCurNormProbs) && (DAO_JSON_ARR == pstCurNormProbs->eType))
+                    ? pstCurNormProbs->u.stArr.uLen
+                    : 0u;
+  dao_sb_st stNorm;
+
+  if ((NULL == pstC) || (NULL == pstAtt) || (eCurLv < DAO_PROB_MEDIUM))
+  {
+    return;
+  }
+  bQcAttest =
+      ((DM_TRUE == bCurPriorP0Closed) && (NULL != pstC->pstActor) &&
+       (DAO_ROLE_QC == pstC->pstActor->eRole))
+          ? DM_TRUE
+          : DM_FALSE;
+  if (DM_FALSE == bQcAttest)
+  {
+    pstAtt->bAllFailRevQcPriorClosed = DM_FALSE;
+  }
+  if (DAO_PROB_SEVERE != eCurLv)
+  {
+    return;
+  }
+  pstAtt->bHasP0Rev = DM_TRUE;
+  if (DM_FALSE == bQcAttest)
+  {
+    pstAtt->bAllP0RevQcPriorClosed = DM_FALSE;
+  }
+  dao_sb_init(&stNorm);
+  for (uP = 0u; uP < uCnt; uP++)
+  {
+    const dao_json_st *pstProb = pstCurNormProbs->u.stArr.ppstItems[uP];
+    dao_problem_report_st stTmp;
+    dao_prob_level_et eItemLv = DAO_PROB_NONE;
+    const dao_json_st *pstAns = NULL;
+
+    if ((NULL == pstProb) || (DAO_JSON_OBJ != pstProb->eType))
+    {
+      continue;
+    }
+    memset(&stTmp, 0, sizeof(stTmp));
+    stTmp.pcPhenomenon = (char *)dao_st_jstr(pstProb, "phenomenon");
+    stTmp.pcReason = (char *)dao_st_jstr(pstProb, "reason");
+    stTmp.pcLevel = (char *)dao_st_jstr(pstProb, "level");
+    stTmp.pcRootCauseKey = (char *)dao_st_jstr(pstProb, "root_cause_key");
+    pstAns = dao_json_obj_get(pstProb, "answers");
+    if ((NULL != pstAns) && (DAO_JSON_OBJ == pstAns->eType))
+    {
+      stTmp.bHasAnswers = DM_TRUE;
+      stTmp.stAns.pcVisible = (char *)dao_st_jstr(pstAns, "visible");
+      stTmp.stAns.pcScope = (char *)dao_st_jstr(pstAns, "scope");
+      stTmp.stAns.pcBottomLine = (char *)dao_st_jstr(pstAns, "bottom_line");
+      stTmp.stAns.bCardItself = dao_st_jbool(pstAns, "card_itself", DM_TRUE);
+    }
+    eItemLv = dao_problem_effective_level(&stTmp, bCurSevere, pstC->pstCfg, NULL);
+    if (DAO_PROB_SEVERE == eItemLv)
+    {
+      uP0Items++;
+      if (DM_TRUE == dao__rw_valid_root_cause_key(stTmp.pcRootCauseKey, &stNorm))
+      {
+        if ((DM_FALSE == dao_sv_contains(&pstAtt->stKeys, stNorm.pcData)) &&
+            (DAO_ERR_OK !=
+             dao__rw_sv_push_checked(&pstAtt->stKeys, stNorm.pcData, DAO_RW_OOM_KEY_INSERT)))
+        {
+          pstAtt->bAllP0ItemsKeyed = DM_FALSE;
+          pstAtt->bAllocFailed = DM_TRUE;
+        }
+      }
+      else
+      {
+        pstAtt->bAllP0ItemsKeyed = DM_FALSE;
+      }
+    }
+  }
+  if (0u == uP0Items)
+  {
+    pstAtt->bAllP0ItemsKeyed = DM_FALSE;
+  }
+  dao_sb_free(&stNorm);
+  return;
+}
+
 static dao_rw_act_et dao__rw_tier_action(dm_in const dao_config_st *pstCfg, dm_in uint32 u32Rounds,
                                          dm_in uint32 u32P0Rounds,
                                          dm_in dao_prob_level_et eLatestSev,
-                                         dm_in uint32 u32UnlocksUsed)
+                                         dm_in uint32 u32UnlocksUsed,
+                                         dm_in uint32 u32P0UnlocksUsed,
+                                         dm_in bool_t bP0DistinctRootQualified,
+                                         dm_in bool_t bAllocFailed)
 {
   uint32 u32Max = 0u;
   uint32 u32P0Max = 0u;
+  uint32 u32P0Ceil = 0u;
   uint32 u32DirMax = 0u;
+  uint32 u32DirP0Max = 0u;
 
   if (NULL == pstCfg)
   {
@@ -601,11 +1059,27 @@ static dao_rw_act_et dao__rw_tier_action(dm_in const dao_config_st *pstCfg, dm_i
   {
     return DAO_RW_ACT_ALLOW;
   }
+  if (DM_TRUE == bAllocFailed)
+  {
+    return DAO_RW_ACT_BOSS_ESCALATE;
+  }
   u32P0Max = (pstCfg->stGate.u32P0MaxReworkRounds > 0u) ? pstCfg->stGate.u32P0MaxReworkRounds
                                                         : u32Max;
+  u32P0Ceil = (pstCfg->stGate.u32P0HardCeilingRounds > u32P0Max)
+                  ? pstCfg->stGate.u32P0HardCeilingRounds
+                  : u32P0Max;
   u32DirMax = pstCfg->stGate.u32DirectorMaxUnlocks;
+  u32DirP0Max = pstCfg->stGate.u32DirectorMaxP0NewRootUnlocks;
   if (u32P0Rounds >= u32P0Max)
   {
+    uint32 u32P0Consumed = (u32P0Rounds > u32P0Max) ? (u32P0Rounds - u32P0Max) : 0u;
+    uint32 u32EffP0Unlocks =
+        (u32P0Consumed > u32P0UnlocksUsed) ? u32P0Consumed : u32P0UnlocksUsed;
+    if ((DM_TRUE == bP0DistinctRootQualified) && (u32DirP0Max > 0u) && (u32P0Ceil > u32P0Max) &&
+        (u32P0Rounds < u32P0Ceil) && (u32Rounds < u32P0Ceil) && (u32EffP0Unlocks < u32DirP0Max))
+    {
+      return DAO_RW_ACT_DIRECTOR_P0_UNLOCK;
+    }
     return DAO_RW_ACT_BOSS_ESCALATE;
   }
   if (u32Rounds >= u32Max)
@@ -668,6 +1142,16 @@ typedef struct dao__rw_fail_item
   dao_prob_level_et eSev;
 } dao__rw_fail_item_st;
 
+typedef struct dao__rw_pending_rev
+{
+  const char *pcTaskId;
+  uint64 u64ReviewSeq;
+  dao_prob_level_et eLv;
+  bool_t bSevere;
+  bool_t bPriorP0Closed;
+  const dao_json_st *pstNormProbs;
+} dao__rw_pending_rev_st;
+
 typedef struct dao__rw_filter
 {
   const char *pcEpisode;
@@ -684,6 +1168,7 @@ typedef struct dao__rw_filter
   const char *pcExcludeTaskId;
   uint64 u64BeforeSeq;
   uint64 u64ExternalResetSeq;
+  const dao__rw_pending_rev_st *pstPendingRev;
 } dao__rw_filter_st;
 
 typedef struct dao__rw_causal_res
@@ -691,22 +1176,42 @@ typedef struct dao__rw_causal_res
   uint32 u32Rounds;
   uint32 u32P0Rounds;
   uint32 u32DirectorUnlocksUsed;
+  uint32 u32DirectorP0UnlocksUsed;
   dao_prob_level_et eLatestSev;
   dao_prob_level_et eMaxSev;
+  uint64 u64ResetSeq;
   uint64 u64LastRoundFailSeq;
   uint64 u64LastP0RoundFailSeq;
   uint64 u64LatestFailSeq;
+  bool_t bPriorP0AllKeyed;
+  bool_t bCurRoundP0AllKeyed;
+  bool_t bCurRoundPriorClosed;
+  bool_t bCurRoundDisjoint;
+  bool_t bLatestNonP0PriorClosed;
+  bool_t bP0DistinctRootQualified;
+  bool_t bAllocFailed;
   dao_sv_st stFailedTasks;
   dao_sv_st stLockedOutputs;
   dao_sv_st stDirUnlockRefs;
+  dao_sv_st stDirP0UnlockRefs;
+  dao_sv_st stPriorP0Keys;
+  dao_sv_st stCurRoundP0Keys;
 } dao__rw_causal_res_st;
 
 static void dao__rw_causal_res_init(dm_out dao__rw_causal_res_st *pstR)
 {
   memset(pstR, 0, sizeof(*pstR));
+  pstR->bPriorP0AllKeyed = DM_TRUE;
+  pstR->bCurRoundP0AllKeyed = DM_TRUE;
+  pstR->bCurRoundPriorClosed = DM_TRUE;
+  pstR->bCurRoundDisjoint = DM_TRUE;
+  pstR->bLatestNonP0PriorClosed = DM_TRUE;
   dao_sv_init(&pstR->stFailedTasks);
   dao_sv_init(&pstR->stLockedOutputs);
   dao_sv_init(&pstR->stDirUnlockRefs);
+  dao_sv_init(&pstR->stDirP0UnlockRefs);
+  dao_sv_init(&pstR->stPriorP0Keys);
+  dao_sv_init(&pstR->stCurRoundP0Keys);
   return;
 }
 
@@ -715,6 +1220,9 @@ static void dao__rw_causal_res_free(dm_io dao__rw_causal_res_st *pstR)
   dao_sv_free(&pstR->stFailedTasks);
   dao_sv_free(&pstR->stLockedOutputs);
   dao_sv_free(&pstR->stDirUnlockRefs);
+  dao_sv_free(&pstR->stDirP0UnlockRefs);
+  dao_sv_free(&pstR->stPriorP0Keys);
+  dao_sv_free(&pstR->stCurRoundP0Keys);
   memset(pstR, 0, sizeof(*pstR));
   return;
 }
@@ -746,7 +1254,8 @@ static int dao__rw_cmp_fail_item(dm_in const void *pA, dm_in const void *pB)
 
 static bool_t dao__rw_task_matches_filter(dm_in const dao_call_ctx_st *pstC,
                                           dm_in const dao_task_st *pstT,
-                                          dm_in const dao__rw_filter_st *pstF)
+                                          dm_in const dao__rw_filter_st *pstF,
+                                          dm_io bool_t *pbAllocFailed)
 {
   bool_t bRootHit = DM_FALSE;
   bool_t bOvHit = DM_FALSE;
@@ -797,7 +1306,14 @@ static bool_t dao__rw_task_matches_filter(dm_in const dao_call_ctx_st *pstC,
       dao_sv_st stOldPaths;
       double dOv = 0.0;
       dao_sv_init(&stOldPaths);
-      dao__rw_collect_task_paths(pstT, pstF->bOldArts, pstF->bOldOuts, pstC->pcRoot, &stOldPaths);
+      if (DM_FALSE ==
+          dao__rw_collect_task_paths(pstT, pstF->bOldArts, pstF->bOldOuts, pstC->pcRoot, &stOldPaths))
+      {
+        if (NULL != pbAllocFailed)
+        {
+          *pbAllocFailed = DM_TRUE;
+        }
+      }
       dOv = dao__rw_overlap_coeff(pstF->pstTargetPaths, &stOldPaths);
       dao_sv_free(&stOldPaths);
       if (dOv >= (pstC->pstCfg->stGate.dReworkOverlapThreshold - 1e-9))
@@ -845,6 +1361,10 @@ static void dao__rw_eval_causal(dm_in const dao_call_ctx_st *pstC,
   {
     return;
   }
+  if (DM_TRUE == pstC->pstState->bReviewFoldTruncated)
+  {
+    pstOut->bAllocFailed = DM_TRUE;
+  }
   /* Pass 0: full-chain pass reset scan across ALL reviews of ALL matched tasks */
   u64ResetSeq = pstF->u64ExternalResetSeq;
   for (uIdx = 0u; uIdx < pstC->pstState->uTasksLen; uIdx++)
@@ -852,7 +1372,7 @@ static void dao__rw_eval_causal(dm_in const dao_call_ctx_st *pstC,
     const dao_task_st *pstT = &pstC->pstState->pstTasks[uIdx];
     size_t uR = 0u;
 
-    if (DM_FALSE == dao__rw_task_matches_filter(pstC, pstT, pstF))
+    if (DM_FALSE == dao__rw_task_matches_filter(pstC, pstT, pstF, &pstOut->bAllocFailed))
     {
       continue;
     }
@@ -867,6 +1387,7 @@ static void dao__rw_eval_causal(dm_in const dao_call_ctx_st *pstC,
       }
     }
   }
+  pstOut->u64ResetSeq = u64ResetSeq;
   /* Pass 1: collect unreset failures separating first causal seq vs latest freshness seq */
   for (uIdx = 0u; uIdx < pstC->pstState->uTasksLen; uIdx++)
   {
@@ -877,7 +1398,7 @@ static void dao__rw_eval_causal(dm_in const dao_call_ctx_st *pstC,
     uint64 u64LatestSeq = 0u;
     size_t uR = 0u;
 
-    if (DM_FALSE == dao__rw_task_matches_filter(pstC, pstT, pstF))
+    if (DM_FALSE == dao__rw_task_matches_filter(pstC, pstT, pstF, &pstOut->bAllocFailed))
     {
       continue;
     }
@@ -911,6 +1432,30 @@ static void dao__rw_eval_causal(dm_in const dao_call_ctx_st *pstC,
         u64CausalP0Seq = pstRev->u64ReviewSeq;
       }
     }
+    if ((NULL != pstF->pstPendingRev) && (NULL != pstF->pstPendingRev->pcTaskId) &&
+        (NULL != pstT->pcId) && (0 == strcmp(pstF->pstPendingRev->pcTaskId, pstT->pcId)) &&
+        (pstF->pstPendingRev->u64ReviewSeq > u64ResetSeq) &&
+        (pstF->pstPendingRev->u64ReviewSeq <= pstF->u64BeforeSeq))
+    {
+      dao_prob_level_et eLv = pstF->pstPendingRev->eLv;
+      uint64 u64PSeq = pstF->pstPendingRev->u64ReviewSeq;
+      if (eLv > eTaskSev)
+      {
+        eTaskSev = eLv;
+      }
+      if (u64PSeq > u64LatestSeq)
+      {
+        u64LatestSeq = u64PSeq;
+      }
+      if ((eLv >= DAO_PROB_MEDIUM) && ((0u == u64CausalSeq) || (u64PSeq < u64CausalSeq)))
+      {
+        u64CausalSeq = u64PSeq;
+      }
+      if ((DAO_PROB_SEVERE == eLv) && ((0u == u64CausalP0Seq) || (u64PSeq < u64CausalP0Seq)))
+      {
+        u64CausalP0Seq = u64PSeq;
+      }
+    }
     if (eTaskSev < DAO_PROB_MEDIUM)
     {
       continue;
@@ -918,10 +1463,11 @@ static void dao__rw_eval_causal(dm_in const dao_call_ctx_st *pstC,
     if (uFailsLen == uFailsCap)
     {
       size_t uNewCap = (0u == uFailsCap) ? 8u : (uFailsCap * 2u);
-      dao__rw_fail_item_st *pstNew = (dao__rw_fail_item_st *)dao_mem_realloc(
-          pstFails, uNewCap * sizeof(dao__rw_fail_item_st), DAO_MEM_TAG_SERVICE);
+      dao__rw_fail_item_st *pstNew = (dao__rw_fail_item_st *)dao__rw_realloc_fails_checked(
+          pstFails, uNewCap * sizeof(dao__rw_fail_item_st));
       if (NULL == pstNew)
       {
+        pstOut->bAllocFailed = DM_TRUE;
         break;
       }
       pstFails = pstNew;
@@ -936,6 +1482,12 @@ static void dao__rw_eval_causal(dm_in const dao_call_ctx_st *pstC,
   }
   if (0u == uFailsLen)
   {
+    if (DM_TRUE == pstOut->bAllocFailed)
+    {
+      pstOut->bPriorP0AllKeyed = DM_FALSE;
+      pstOut->bCurRoundP0AllKeyed = DM_FALSE;
+      pstOut->bP0DistinctRootQualified = DM_FALSE;
+    }
     dao_mem_free(pstFails);
     return;
   }
@@ -949,17 +1501,36 @@ static void dao__rw_eval_causal(dm_in const dao_call_ctx_st *pstC,
     dao_prob_level_et eSev = pstFails[uIdx].eSev;
     bool_t bReworkEarlier = dao__rw_rework_in_earlier(pstFails, uIdx, pstT->pcReworkOf);
 
+    dao__rw_task_p0_attest_st stAtt;
+    dao__rw_collect_task_p0_attest(pstC, pstT->pcId, u64ResetSeq, pstF->u64BeforeSeq, &stAtt);
+    if ((NULL != pstF->pstPendingRev) && (NULL != pstF->pstPendingRev->pcTaskId) &&
+        (NULL != pstT->pcId) && (0 == strcmp(pstF->pstPendingRev->pcTaskId, pstT->pcId)) &&
+        (pstF->pstPendingRev->u64ReviewSeq > u64ResetSeq) &&
+        (pstF->pstPendingRev->u64ReviewSeq <= pstF->u64BeforeSeq))
+    {
+      dao__rw_merge_current_review_attest(pstC, pstF->pstPendingRev->eLv,
+                                          pstF->pstPendingRev->bSevere,
+                                          pstF->pstPendingRev->bPriorP0Closed,
+                                          pstF->pstPendingRev->pstNormProbs, &stAtt);
+    }
+    if (DM_TRUE == stAtt.bAllocFailed)
+    {
+      pstOut->bAllocFailed = DM_TRUE;
+    }
+
     if (0u == pstOut->u32Rounds)
     {
       pstOut->u32Rounds = 1u;
       pstOut->u64LastRoundFailSeq = u64CSeq;
       pstOut->eLatestSev = eSev;
+      pstOut->bLatestNonP0PriorClosed = stAtt.bAllFailRevQcPriorClosed;
     }
     else if ((pstT->u64StartSeq > pstOut->u64LastRoundFailSeq) || (DM_TRUE == bReworkEarlier))
     {
       pstOut->u32Rounds++;
       pstOut->u64LastRoundFailSeq = u64CSeq;
       pstOut->eLatestSev = eSev;
+      pstOut->bLatestNonP0PriorClosed = stAtt.bAllFailRevQcPriorClosed;
     }
     else
     {
@@ -971,6 +1542,10 @@ static void dao__rw_eval_causal(dm_in const dao_call_ctx_st *pstC,
       {
         pstOut->eLatestSev = eSev;
       }
+      if (DM_FALSE == stAtt.bAllFailRevQcPriorClosed)
+      {
+        pstOut->bLatestNonP0PriorClosed = DM_FALSE;
+      }
     }
     if (eSev > pstOut->eMaxSev)
     {
@@ -979,23 +1554,72 @@ static void dao__rw_eval_causal(dm_in const dao_call_ctx_st *pstC,
     if (DAO_PROB_SEVERE == eSev)
     {
       uint64 u64EffP0Seq = (u64P0Seq > 0u) ? u64P0Seq : u64CSeq;
+      size_t uK = 0u;
       if (0u == pstOut->u32P0Rounds)
       {
         pstOut->u32P0Rounds = 1u;
         pstOut->u64LastP0RoundFailSeq = u64EffP0Seq;
+        pstOut->bCurRoundP0AllKeyed = DM_TRUE;
+        pstOut->bCurRoundPriorClosed = DM_TRUE;
+        pstOut->bCurRoundDisjoint = DM_TRUE;
       }
       else if ((pstT->u64StartSeq > pstOut->u64LastP0RoundFailSeq) || (DM_TRUE == bReworkEarlier))
       {
+        for (uK = 0u; uK < pstOut->stCurRoundP0Keys.uLen; uK++)
+        {
+          if ((DM_FALSE == dao_sv_contains(&pstOut->stPriorP0Keys,
+                                           pstOut->stCurRoundP0Keys.ppcItems[uK])) &&
+              (DAO_ERR_OK != dao__rw_sv_push_checked(&pstOut->stPriorP0Keys,
+                                                     pstOut->stCurRoundP0Keys.ppcItems[uK],
+                                                     DAO_RW_OOM_PRIOR_MERGE)))
+          {
+            pstOut->bAllocFailed = DM_TRUE;
+            pstOut->bPriorP0AllKeyed = DM_FALSE;
+            pstOut->bCurRoundDisjoint = DM_FALSE;
+          }
+        }
+        dao_sv_free(&pstOut->stCurRoundP0Keys);
+        dao_sv_init(&pstOut->stCurRoundP0Keys);
+        if (DM_FALSE == pstOut->bCurRoundP0AllKeyed)
+        {
+          pstOut->bPriorP0AllKeyed = DM_FALSE;
+        }
         pstOut->u32P0Rounds++;
         pstOut->u64LastP0RoundFailSeq = u64EffP0Seq;
+        pstOut->bCurRoundP0AllKeyed = DM_TRUE;
+        pstOut->bCurRoundPriorClosed = DM_TRUE;
+        pstOut->bCurRoundDisjoint = DM_TRUE;
       }
       else if (u64EffP0Seq > pstOut->u64LastP0RoundFailSeq)
       {
         pstOut->u64LastP0RoundFailSeq = u64EffP0Seq;
       }
+      if ((DM_FALSE == stAtt.bHasP0Rev) || (DM_FALSE == stAtt.bAllP0ItemsKeyed))
+      {
+        pstOut->bCurRoundP0AllKeyed = DM_FALSE;
+      }
+      if (DM_FALSE == stAtt.bAllP0RevQcPriorClosed)
+      {
+        pstOut->bCurRoundPriorClosed = DM_FALSE;
+      }
+      for (uK = 0u; uK < stAtt.stKeys.uLen; uK++)
+      {
+        if (DM_TRUE == dao_sv_contains(&pstOut->stPriorP0Keys, stAtt.stKeys.ppcItems[uK]))
+        {
+          pstOut->bCurRoundDisjoint = DM_FALSE;
+        }
+        if ((DM_FALSE == dao_sv_contains(&pstOut->stCurRoundP0Keys, stAtt.stKeys.ppcItems[uK])) &&
+            (DAO_ERR_OK != dao__rw_sv_push_checked(&pstOut->stCurRoundP0Keys,
+                                                   stAtt.stKeys.ppcItems[uK],
+                                                   DAO_RW_OOM_KEY_INSERT)))
+        {
+          pstOut->bAllocFailed = DM_TRUE;
+          pstOut->bCurRoundP0AllKeyed = DM_FALSE;
+        }
+      }
     }
-    if ((NULL != pstT->pcEscalationRef) && ('\0' != pstT->pcEscalationRef[0]) &&
-        (DM_FALSE == dao_sv_contains(&pstOut->stDirUnlockRefs, pstT->pcEscalationRef)))
+    dao__rw_task_p0_attest_free(&stAtt);
+    if ((NULL != pstT->pcEscalationRef) && ('\0' != pstT->pcEscalationRef[0]))
     {
       const dao_settled_st *pstS = dao_state_find_settled(pstC->pstState, pstT->pcEscalationRef);
       if (NULL != pstS)
@@ -1003,10 +1627,23 @@ static void dao__rw_eval_causal(dm_in const dao_call_ctx_st *pstC,
         dao_settled_tag_et eTag = DAO_TAG_NONE;
         size_t uTagCnt = 0u;
         dao_rework_parse_settled_tag(pstS->pcContent, &eTag, &uTagCnt);
-        if ((1u == uTagCnt) && (DAO_TAG_DIR_UNLOCK == eTag))
+        if ((1u == uTagCnt) && (DAO_TAG_DIR_UNLOCK == eTag) &&
+            (DM_FALSE == dao_sv_contains(&pstOut->stDirUnlockRefs, pstT->pcEscalationRef)))
         {
-          (void)dao_sv_push(&pstOut->stDirUnlockRefs, pstT->pcEscalationRef);
+          if (DAO_ERR_OK != dao_sv_push(&pstOut->stDirUnlockRefs, pstT->pcEscalationRef))
+          {
+            pstOut->bAllocFailed = DM_TRUE;
+          }
           pstOut->u32DirectorUnlocksUsed = (uint32)pstOut->stDirUnlockRefs.uLen;
+        }
+        else if ((1u == uTagCnt) && (DAO_TAG_DIR_P0_NEW_ROOT_UNLOCK == eTag) &&
+                 (DM_FALSE == dao_sv_contains(&pstOut->stDirP0UnlockRefs, pstT->pcEscalationRef)))
+        {
+          if (DAO_ERR_OK != dao_sv_push(&pstOut->stDirP0UnlockRefs, pstT->pcEscalationRef))
+          {
+            pstOut->bAllocFailed = DM_TRUE;
+          }
+          pstOut->u32DirectorP0UnlocksUsed = (uint32)pstOut->stDirP0UnlockRefs.uLen;
         }
       }
     }
@@ -1016,17 +1653,47 @@ static void dao__rw_eval_causal(dm_in const dao_call_ctx_st *pstC,
     }
     if ((NULL != pstT->pcId) && (DM_FALSE == dao_sv_contains(&pstOut->stFailedTasks, pstT->pcId)))
     {
-      (void)dao_sv_push(&pstOut->stFailedTasks, pstT->pcId);
+      if (DAO_ERR_OK != dao_sv_push(&pstOut->stFailedTasks, pstT->pcId))
+      {
+        pstOut->bAllocFailed = DM_TRUE;
+      }
     }
     if (DM_TRUE == pstT->bHasFinish)
     {
       size_t uO = 0u;
       for (uO = 0u; uO < pstT->stFinish.uOutputsLen; uO++)
       {
-        dao__rw_sv_push_norm_uniq(&pstOut->stLockedOutputs, pstT->stFinish.pstOutputs[uO].pcPath,
-                                  pstC->pcRoot, NULL);
+        if (DM_FALSE == dao__rw_sv_push_norm_uniq(&pstOut->stLockedOutputs,
+                                                  pstT->stFinish.pstOutputs[uO].pcPath,
+                                                  pstC->pcRoot, NULL))
+        {
+          pstOut->bAllocFailed = DM_TRUE;
+        }
       }
     }
+  }
+  if (DM_TRUE == pstOut->bAllocFailed)
+  {
+    pstOut->bPriorP0AllKeyed = DM_FALSE;
+    pstOut->bCurRoundP0AllKeyed = DM_FALSE;
+    pstOut->bP0DistinctRootQualified = DM_FALSE;
+  }
+  else if (DAO_PROB_SEVERE == pstOut->eLatestSev)
+  {
+    pstOut->bP0DistinctRootQualified =
+        ((pstOut->u32P0Rounds >= 2u) && (DM_TRUE == pstOut->bPriorP0AllKeyed) &&
+         (DM_TRUE == pstOut->bCurRoundP0AllKeyed) && (DM_TRUE == pstOut->bCurRoundPriorClosed) &&
+         (DM_TRUE == pstOut->bCurRoundDisjoint))
+            ? DM_TRUE
+            : DM_FALSE;
+  }
+  else if (pstOut->u32P0Rounds >= 2u)
+  {
+    pstOut->bP0DistinctRootQualified =
+        ((DM_TRUE == pstOut->bPriorP0AllKeyed) && (DM_TRUE == pstOut->bCurRoundP0AllKeyed) &&
+         (DM_TRUE == pstOut->bLatestNonP0PriorClosed))
+            ? DM_TRUE
+            : DM_FALSE;
   }
   dao_mem_free(pstFails);
   return;
@@ -1093,7 +1760,8 @@ static dao_err_code_et dao__rw_validate_escalation_ref(dm_in const dao_call_ctx_
                       pcEscRef);
     return DAO_ERR_GATE;
   }
-  if (pstC->pstCfg->stGate.u32DirectorMaxUnlocks > 0u)
+  if ((pstC->pstCfg->stGate.u32DirectorMaxUnlocks > 0u) ||
+      (pstC->pstCfg->stGate.u32DirectorMaxP0NewRootUnlocks > 0u))
   {
     dao_settled_tag_et eTag = DAO_TAG_NONE;
     size_t uTagCnt = 0u;
@@ -1131,13 +1799,31 @@ static dao_err_code_et dao__rw_validate_escalation_ref(dm_in const dao_call_ctx_
           pcEscRef);
       return DAO_ERR_GATE;
     }
+    if (DAO_RW_ACT_DIRECTOR_P0_UNLOCK == eNeededAct)
+    {
+      if (DAO_TAG_DIR_P0_NEW_ROOT_UNLOCK == eTag)
+      {
+        return DAO_ERR_OK;
+      }
+      if ((DAO_TAG_BOSS_UNLOCK == eTag) && (DM_TRUE == dao_rework_boss_auth_ok(pstS)))
+      {
+        return DAO_ERR_OK;
+      }
+      (void)dao_err_set(
+          pstErr, DAO_ERR_GATE,
+          "ESCALATION_REF_INVALID: DIRECTOR_TRIAGE_REQUIRED (P0 distinct root cause) needs "
+          "[director_p0_new_root_unlock] or [boss_escalation_approved] with user approval in "
+          "settled '%s'",
+          pcEscRef);
+      return DAO_ERR_GATE;
+    }
     if (DAO_RW_ACT_BOSS_ESCALATE == eNeededAct)
     {
-      if (DAO_TAG_DIR_UNLOCK == eTag)
+      if ((DAO_TAG_DIR_UNLOCK == eTag) || (DAO_TAG_DIR_P0_NEW_ROOT_UNLOCK == eTag))
       {
         (void)dao_err_set(pstErr, DAO_ERR_GATE,
                           "ESCALATION_REF_FORBIDDEN: BOSS_ESCALATION_REQUIRED rejects "
-                          "[director_r3_unlock] in settled '%s'",
+                          "director-only unlock tag in settled '%s'",
                           pcEscRef);
         return DAO_ERR_GATE;
       }
@@ -1243,7 +1929,15 @@ static void dao__rw_set_limit_err(dm_in const dao_call_ctx_st *pstC, dm_in dao_r
                                   dm_out dao_error_st *pstErr)
 {
   uint32 u32Max = pstC->pstCfg->stGate.u32MaxReworkRounds;
+  uint32 u32P0Max = (pstC->pstCfg->stGate.u32P0MaxReworkRounds > 0u)
+                        ? pstC->pstCfg->stGate.u32P0MaxReworkRounds
+                        : u32Max;
+  uint32 u32P0Ceil = (pstC->pstCfg->stGate.u32P0HardCeilingRounds > u32P0Max)
+                         ? pstC->pstCfg->stGate.u32P0HardCeilingRounds
+                         : u32P0Max;
   uint32 u32DirMax = pstC->pstCfg->stGate.u32DirectorMaxUnlocks;
+  uint32 u32DirP0Max = pstC->pstCfg->stGate.u32DirectorMaxP0NewRootUnlocks;
+  bool_t bHasDirMode = ((u32DirMax > 0u) || (u32DirP0Max > 0u)) ? DM_TRUE : DM_FALSE;
   const char *pcRetryVerb = (DM_TRUE == bIsFinish) ? "finish" : "start-task";
   dao_sb_st stIds;
   dao_sb_st stHint;
@@ -1252,73 +1946,128 @@ static void dao__rw_set_limit_err(dm_in const dao_call_ctx_st *pstC, dm_in dao_r
   dao_sb_init(&stHint);
   dao__rw_join_sv(&pstRes->stFailedTasks, &stIds);
 
-  if ((DAO_RW_ACT_DIRECTOR_TRIAGE == eAct) && (u32DirMax > 0u))
+  if ((DAO_RW_ACT_DIRECTOR_P0_UNLOCK == eAct) && (u32DirP0Max > 0u))
   {
     if (DM_TRUE == bIsExplicitStart)
     {
       (void)dao_err_set(
           pstErr, DAO_ERR_GATE,
-          "[REWORK_LIMIT_REACHED] DIRECTOR_TRIAGE_REQUIRED: reached %u/%u rounds "
-          "(rework_of=%s, failed=%s); Director must issue [director_r3_unlock] or "
-          "[tolerate_and_proceed]",
-          (unsigned)pstRes->u32Rounds, (unsigned)u32Max,
+          "[REWORK_LIMIT_REACHED] DIRECTOR_TRIAGE_REQUIRED (P0_DISTINCT_ROOT_CAUSE): reached "
+          "%u/%u P0 rounds (hard ceiling %u, rework_of=%s, failed=%s); prior P0 verified closed "
+          "by QA — Director may issue [director_p0_new_root_unlock] to repair (P0_TOLERANCE_FORBIDDEN)",
+          (unsigned)pstRes->u32P0Rounds, (unsigned)u32P0Max, (unsigned)u32P0Ceil,
           (NULL != pcReworkOf) ? pcReworkOf : "", stIds.pcData);
+    }
+    else if (DM_TRUE == bIsFinish)
+    {
+      (void)dao_err_set(
+          pstErr, DAO_ERR_GATE,
+          "REWORK_LIMIT_BYPASS: DIRECTOR_TRIAGE_REQUIRED (P0_DISTINCT_ROOT_CAUSE): finish outputs "
+          "overlap circuit-broken chain (%u/%u P0 rounds, hard ceiling %u, failed=%s); Director "
+          "may issue [director_p0_new_root_unlock] to repair (P0_TOLERANCE_FORBIDDEN)",
+          (unsigned)pstRes->u32P0Rounds, (unsigned)u32P0Max, (unsigned)u32P0Ceil, stIds.pcData);
+    }
+    else
+    {
+      (void)dao_err_set(
+          pstErr, DAO_ERR_GATE,
+          "REWORK_LIMIT_BYPASS: DIRECTOR_TRIAGE_REQUIRED (P0_DISTINCT_ROOT_CAUSE, %u/%u P0 rounds, "
+          "hard ceiling %u, same-actor design_artifacts overlap failed chain %s without "
+          "rework_of); Director may issue [director_p0_new_root_unlock] to repair "
+          "(P0_TOLERANCE_FORBIDDEN)",
+          (unsigned)pstRes->u32P0Rounds, (unsigned)u32P0Max, (unsigned)u32P0Ceil, stIds.pcData);
+    }
+    (void)dao_sb_appendf(
+        &stHint,
+        "DIRECTOR_TRIAGE_REQUIRED (P0 distinct root cause, repair-only): run: dao --role "
+        "\xe6\x80\xbb\xe7\x9b\x91 settled action=\xe8\xae\xb0\xe5\xbd\x95 scope=\xe6\x9c\xac\xe6\x9c\x9f "
+        "scope_value=<ep> content='[director_p0_new_root_unlock] <reason>' quote='<reason>' and "
+        "retry %s with escalation_ref=<S-id> (P0 tolerance is forbidden)",
+        pcRetryVerb);
+    dao_err_set_hint(pstErr, stHint.pcData);
+  }
+  else if ((DAO_RW_ACT_DIRECTOR_TRIAGE == eAct) && (u32DirMax > 0u))
+  {
+    bool_t bNoTol = (DAO_PROB_SEVERE == pstRes->eMaxSev) ? DM_TRUE : DM_FALSE;
+    const char *pcActDesc = (DM_TRUE == bNoTol)
+                                ? "[director_r3_unlock] (unreset P0 on chain: P0_TOLERANCE_FORBIDDEN)"
+                                : "[director_r3_unlock] or [tolerate_and_proceed]";
+    if (DM_TRUE == bIsExplicitStart)
+    {
+      (void)dao_err_set(
+          pstErr, DAO_ERR_GATE,
+          "[REWORK_LIMIT_REACHED] DIRECTOR_TRIAGE_REQUIRED: reached %u/%u rounds "
+          "(rework_of=%s, failed=%s); Director must issue %s",
+          (unsigned)pstRes->u32Rounds, (unsigned)u32Max,
+          (NULL != pcReworkOf) ? pcReworkOf : "", stIds.pcData, pcActDesc);
     }
     else if (DM_TRUE == bIsFinish)
     {
       (void)dao_err_set(
           pstErr, DAO_ERR_GATE,
           "REWORK_LIMIT_BYPASS: DIRECTOR_TRIAGE_REQUIRED: finish outputs overlap circuit-broken "
-          "chain (%u/%u rounds, failed=%s); Director must issue [director_r3_unlock] or "
-          "[tolerate_and_proceed]",
-          (unsigned)pstRes->u32Rounds, (unsigned)u32Max, stIds.pcData);
+          "chain (%u/%u rounds, failed=%s); Director must issue %s",
+          (unsigned)pstRes->u32Rounds, (unsigned)u32Max, stIds.pcData, pcActDesc);
     }
     else
     {
       (void)dao_err_set(
           pstErr, DAO_ERR_GATE,
           "REWORK_LIMIT_BYPASS: DIRECTOR_TRIAGE_REQUIRED (%u/%u rounds, same-actor "
-          "design_artifacts overlap failed chain %s without rework_of); Director must issue "
-          "[director_r3_unlock] or [tolerate_and_proceed]",
-          (unsigned)pstRes->u32Rounds, (unsigned)u32Max, stIds.pcData);
+          "design_artifacts overlap failed chain %s without rework_of); Director must issue %s",
+          (unsigned)pstRes->u32Rounds, (unsigned)u32Max, stIds.pcData, pcActDesc);
     }
-    (void)dao_sb_appendf(
-        &stHint,
-        "DIRECTOR_TRIAGE_REQUIRED: run: dao --role \xe6\x80\xbb\xe7\x9b\x91 settled "
-        "action=\xe8\xae\xb0\xe5\xbd\x95 scope=\xe6\x9c\xac\xe6\x9c\x9f scope_value=<ep> "
-        "content='[director_r3_unlock] <reason>' quote='<reason>' and retry %s with "
-        "escalation_ref=<S-id> (or record '[tolerate_and_proceed] task=<T> <reason>' and run "
-        "review tolerance_ref=<S-id>)",
-        pcRetryVerb);
+    if (DM_TRUE == bNoTol)
+    {
+      (void)dao_sb_appendf(
+          &stHint,
+          "DIRECTOR_TRIAGE_REQUIRED (repair-only, unreset P0 on chain): run: dao --role "
+          "\xe6\x80\xbb\xe7\x9b\x91 settled action=\xe8\xae\xb0\xe5\xbd\x95 scope=\xe6\x9c\xac\xe6\x9c\x9f "
+          "scope_value=<ep> content='[director_r3_unlock] <reason>' quote='<reason>' and retry %s "
+          "with escalation_ref=<S-id> (P0 tolerance is forbidden)",
+          pcRetryVerb);
+    }
+    else
+    {
+      (void)dao_sb_appendf(
+          &stHint,
+          "DIRECTOR_TRIAGE_REQUIRED: run: dao --role \xe6\x80\xbb\xe7\x9b\x91 settled "
+          "action=\xe8\xae\xb0\xe5\xbd\x95 scope=\xe6\x9c\xac\xe6\x9c\x9f scope_value=<ep> "
+          "content='[director_r3_unlock] <reason>' quote='<reason>' and retry %s with "
+          "escalation_ref=<S-id> (or record '[tolerate_and_proceed] task=<T> <reason>' and run "
+          "review tolerance_ref=<S-id>)",
+          pcRetryVerb);
+    }
     dao_err_set_hint(pstErr, stHint.pcData);
   }
-  else if (u32DirMax > 0u)
+  else if (DM_TRUE == bHasDirMode)
   {
+    const char *pcOomTag = (DM_TRUE == pstRes->bAllocFailed) ? " [OOM_FAIL_CLOSED]" : "";
     if (DM_TRUE == bIsExplicitStart)
     {
       (void)dao_err_set(
           pstErr, DAO_ERR_GATE,
-          "[REWORK_LIMIT_REACHED] BOSS_ESCALATION_REQUIRED: reached %u/%u rounds "
+          "[REWORK_LIMIT_REACHED] BOSS_ESCALATION_REQUIRED%s: reached %u/%u rounds "
           "(rework_of=%s, failed=%s); present A/B/C decision to user",
-          (unsigned)pstRes->u32Rounds, (unsigned)u32Max,
+          pcOomTag, (unsigned)pstRes->u32Rounds, (unsigned)u32Max,
           (NULL != pcReworkOf) ? pcReworkOf : "", stIds.pcData);
     }
     else if (DM_TRUE == bIsFinish)
     {
       (void)dao_err_set(
           pstErr, DAO_ERR_GATE,
-          "REWORK_LIMIT_BYPASS: BOSS_ESCALATION_REQUIRED: finish outputs overlap circuit-broken "
+          "REWORK_LIMIT_BYPASS: BOSS_ESCALATION_REQUIRED%s: finish outputs overlap circuit-broken "
           "chain (%u/%u rounds, failed=%s); present A/B/C decision to user",
-          (unsigned)pstRes->u32Rounds, (unsigned)u32Max, stIds.pcData);
+          pcOomTag, (unsigned)pstRes->u32Rounds, (unsigned)u32Max, stIds.pcData);
     }
     else
     {
       (void)dao_err_set(
           pstErr, DAO_ERR_GATE,
-          "REWORK_LIMIT_BYPASS: BOSS_ESCALATION_REQUIRED (%u/%u rounds, same-actor "
+          "REWORK_LIMIT_BYPASS: BOSS_ESCALATION_REQUIRED%s (%u/%u rounds, same-actor "
           "design_artifacts overlap failed chain %s without rework_of); present A/B/C decision to "
           "user",
-          (unsigned)pstRes->u32Rounds, (unsigned)u32Max, stIds.pcData);
+          pcOomTag, (unsigned)pstRes->u32Rounds, (unsigned)u32Max, stIds.pcData);
     }
     (void)dao_sb_appendf(
         &stHint,
@@ -1393,24 +2142,36 @@ static dao_err_code_et dao__rw_check_start_explicit(dm_in const dao_call_ctx_st 
   {
     return DAO_ERR_OK;
   }
-  dao_sv_init(&stFromPaths);
-  dao__rw_collect_task_paths(pstFrom, DM_TRUE, DM_TRUE, pstC->pcRoot, &stFromPaths);
-  memset(&stF, 0, sizeof(stF));
-  stF.pcEpisode = pstFrom->pcEpisode;
-  stF.pcStage = pstFrom->pcStage;
-  stF.pcRootId = dao__rw_root_id(pstC->pstState, pstFrom);
-  stF.bMatchOverlap = (stFromPaths.uLen > 0u) ? DM_TRUE : DM_FALSE;
-  stF.bUnionRootOrOverlap = DM_TRUE;
-  stF.bOldArts = DM_TRUE;
-  stF.bOldOuts = DM_TRUE;
-  stF.pstTargetPaths = &stFromPaths;
-  stF.u64BeforeSeq = UINT64_MAX;
-  dao__rw_causal_res_init(&stRes);
-  dao__rw_eval_causal(pstC, &stF, &stRes);
-  dao_sv_free(&stFromPaths);
+  {
+    bool_t bCollectOom = DM_FALSE;
+    dao_sv_init(&stFromPaths);
+    if (DM_FALSE ==
+        dao__rw_collect_task_paths(pstFrom, DM_TRUE, DM_TRUE, pstC->pcRoot, &stFromPaths))
+    {
+      bCollectOom = DM_TRUE;
+    }
+    memset(&stF, 0, sizeof(stF));
+    stF.pcEpisode = pstFrom->pcEpisode;
+    stF.pcStage = pstFrom->pcStage;
+    stF.pcRootId = dao__rw_root_id(pstC->pstState, pstFrom);
+    stF.bMatchOverlap = (stFromPaths.uLen > 0u) ? DM_TRUE : DM_FALSE;
+    stF.bUnionRootOrOverlap = DM_TRUE;
+    stF.bOldArts = DM_TRUE;
+    stF.bOldOuts = DM_TRUE;
+    stF.pstTargetPaths = &stFromPaths;
+    stF.u64BeforeSeq = UINT64_MAX;
+    dao__rw_causal_res_init(&stRes);
+    dao__rw_eval_causal(pstC, &stF, &stRes);
+    if (DM_TRUE == bCollectOom)
+    {
+      stRes.bAllocFailed = DM_TRUE;
+    }
+    dao_sv_free(&stFromPaths);
+  }
 
   eAct = dao__rw_tier_action(pstC->pstCfg, stRes.u32Rounds, stRes.u32P0Rounds, stRes.eLatestSev,
-                             stRes.u32DirectorUnlocksUsed);
+                             stRes.u32DirectorUnlocksUsed, stRes.u32DirectorP0UnlocksUsed,
+                             stRes.bP0DistinctRootQualified, stRes.bAllocFailed);
   if (DAO_RW_ACT_ALLOW != eAct)
   {
     if ((NULL != pstReq->pcEscalationRef) && ('\0' != pstReq->pcEscalationRef[0]))
@@ -1442,7 +2203,17 @@ static dao_err_code_et dao__rw_check_start_implicit_arts(
   dao_err_code_et eRc = DAO_ERR_OK;
 
   dao_sv_init(&stNewArts);
-  dao__rw_collect_sv(pstReq->pstDesignArtifacts, pstC->pcRoot, pstReq->pcWorkCwd, &stNewArts);
+  if (DM_FALSE ==
+      dao__rw_collect_sv(pstReq->pstDesignArtifacts, pstC->pcRoot, pstReq->pcWorkCwd, &stNewArts))
+  {
+    dao_sv_free(&stNewArts);
+    dao__rw_causal_res_init(&stSame);
+    stSame.bAllocFailed = DM_TRUE;
+    dao__rw_set_limit_err(pstC, DAO_RW_ACT_BOSS_ESCALATE, DM_FALSE, DM_FALSE, NULL, &stSame,
+                          pstErr);
+    dao__rw_causal_res_free(&stSame);
+    return DAO_ERR_GATE;
+  }
   if (0u == stNewArts.uLen)
   {
     dao_sv_free(&stNewArts);
@@ -1463,7 +2234,9 @@ static dao_err_code_et dao__rw_check_start_implicit_arts(
   dao__rw_eval_causal(pstC, &stF, &stSame);
 
   eSameAct = dao__rw_tier_action(pstC->pstCfg, stSame.u32Rounds, stSame.u32P0Rounds,
-                                 stSame.eLatestSev, stSame.u32DirectorUnlocksUsed);
+                                 stSame.eLatestSev, stSame.u32DirectorUnlocksUsed,
+                                 stSame.u32DirectorP0UnlocksUsed, stSame.bP0DistinctRootQualified,
+                                 stSame.bAllocFailed);
   if (DAO_RW_ACT_ALLOW != eSameAct)
   {
     if ((NULL != pstReq->pcEscalationRef) && ('\0' != pstReq->pcEscalationRef[0]))
@@ -1512,7 +2285,9 @@ static dao_err_code_et dao__rw_check_start_implicit_arts(
   dao__rw_causal_res_init(&stCross);
   dao__rw_eval_causal(pstC, &stF, &stCross);
   eCrossAct = dao__rw_tier_action(pstC->pstCfg, stCross.u32Rounds, stCross.u32P0Rounds,
-                                  stCross.eLatestSev, stCross.u32DirectorUnlocksUsed);
+                                  stCross.eLatestSev, stCross.u32DirectorUnlocksUsed,
+                                  stCross.u32DirectorP0UnlocksUsed,
+                                  stCross.bP0DistinctRootQualified, stCross.bAllocFailed);
   if (DAO_RW_ACT_ALLOW != eCrossAct)
   {
     bool_t bEscOk = DM_FALSE;
@@ -1575,24 +2350,36 @@ static void dao__rw_check_start_implicit_empty(dm_in const dao_call_ctx_st *pstC
     {
       continue;
     }
-    dao_sv_init(&stSeedOuts);
-    dao__rw_collect_task_paths(pstSeed, DM_FALSE, DM_TRUE, pstC->pcRoot, &stSeedOuts);
-    memset(&stF, 0, sizeof(stF));
-    stF.pcEpisode = pstReq->pcEpisode;
-    stF.pcStage = pstReq->pcEffStage;
-    stF.pcActorName = pstC->pstActor->pcName;
-    stF.bSameActorOnly = DM_TRUE;
-    stF.bMatchOverlap = DM_TRUE;
-    stF.bOldArts = DM_FALSE;
-    stF.bOldOuts = DM_TRUE;
-    stF.pstTargetPaths = &stSeedOuts;
-    stF.u64BeforeSeq = UINT64_MAX;
-    dao__rw_causal_res_init(&stRes);
-    dao__rw_eval_causal(pstC, &stF, &stRes);
-    dao_sv_free(&stSeedOuts);
+    {
+      bool_t bSeedOom = DM_FALSE;
+      dao_sv_init(&stSeedOuts);
+      if (DM_FALSE ==
+          dao__rw_collect_task_paths(pstSeed, DM_FALSE, DM_TRUE, pstC->pcRoot, &stSeedOuts))
+      {
+        bSeedOom = DM_TRUE;
+      }
+      memset(&stF, 0, sizeof(stF));
+      stF.pcEpisode = pstReq->pcEpisode;
+      stF.pcStage = pstReq->pcEffStage;
+      stF.pcActorName = pstC->pstActor->pcName;
+      stF.bSameActorOnly = DM_TRUE;
+      stF.bMatchOverlap = DM_TRUE;
+      stF.bOldArts = DM_FALSE;
+      stF.bOldOuts = DM_TRUE;
+      stF.pstTargetPaths = &stSeedOuts;
+      stF.u64BeforeSeq = UINT64_MAX;
+      dao__rw_causal_res_init(&stRes);
+      dao__rw_eval_causal(pstC, &stF, &stRes);
+      if (DM_TRUE == bSeedOom)
+      {
+        stRes.bAllocFailed = DM_TRUE;
+      }
+      dao_sv_free(&stSeedOuts);
+    }
 
     eAct = dao__rw_tier_action(pstC->pstCfg, stRes.u32Rounds, stRes.u32P0Rounds, stRes.eLatestSev,
-                               stRes.u32DirectorUnlocksUsed);
+                               stRes.u32DirectorUnlocksUsed, stRes.u32DirectorP0UnlocksUsed,
+                               stRes.bP0DistinctRootQualified, stRes.bAllocFailed);
     if (DAO_RW_ACT_ALLOW != eAct)
     {
       bool_t bEscOk = DM_FALSE;
@@ -1634,6 +2421,18 @@ dao_err_code_et dao_rework_check_start(dm_in const dao_call_ctx_st *pstC,
   if ((NULL == pstC) || (NULL == pstReq) || (0u == pstC->pstCfg->stGate.u32MaxReworkRounds))
   {
     return DAO_ERR_OK;
+  }
+  if (DM_TRUE == pstC->pstState->bReviewFoldTruncated)
+  {
+    dao__rw_causal_res_st stOomRes;
+    dao__rw_causal_res_init(&stOomRes);
+    stOomRes.bAllocFailed = DM_TRUE;
+    dao__rw_set_limit_err(pstC, DAO_RW_ACT_BOSS_ESCALATE,
+                          (NULL != pstReq->pstReworkFrom) ? DM_TRUE : DM_FALSE, DM_FALSE,
+                          (NULL != pstReq->pstReworkFrom) ? pstReq->pstReworkFrom->pcId : NULL,
+                          &stOomRes, pstErr);
+    dao__rw_causal_res_free(&stOomRes);
+    return DAO_ERR_GATE;
   }
   if (NULL != pstReq->pstReworkFrom)
   {
@@ -1695,10 +2494,26 @@ dao_err_code_et dao_rework_check_finish(dm_in const dao_call_ctx_st *pstC,
   {
     return DAO_ERR_OK;
   }
+  if (DM_TRUE == pstC->pstState->bReviewFoldTruncated)
+  {
+    dao__rw_causal_res_init(&stRes);
+    stRes.bAllocFailed = DM_TRUE;
+    dao__rw_set_limit_err(pstC, DAO_RW_ACT_BOSS_ESCALATE, DM_FALSE, DM_TRUE, NULL, &stRes, pstErr);
+    dao__rw_causal_res_free(&stRes);
+    return DAO_ERR_GATE;
+  }
   pcEffEsc = ((NULL != pcEscalationRef) && ('\0' != pcEscalationRef[0])) ? pcEscalationRef
                                                                          : pstTask->pcEscalationRef;
   dao_sv_init(&stNewOuts);
-  dao__rw_collect_sv(pstOutPaths, pstC->pcRoot, NULL, &stNewOuts);
+  if (DM_FALSE == dao__rw_collect_sv(pstOutPaths, pstC->pcRoot, NULL, &stNewOuts))
+  {
+    dao_sv_free(&stNewOuts);
+    dao__rw_causal_res_init(&stRes);
+    stRes.bAllocFailed = DM_TRUE;
+    dao__rw_set_limit_err(pstC, DAO_RW_ACT_BOSS_ESCALATE, DM_FALSE, DM_TRUE, NULL, &stRes, pstErr);
+    dao__rw_causal_res_free(&stRes);
+    return DAO_ERR_GATE;
+  }
   if (0u == stNewOuts.uLen)
   {
     dao_sv_free(&stNewOuts);
@@ -1720,7 +2535,9 @@ dao_err_code_et dao_rework_check_finish(dm_in const dao_call_ctx_st *pstC,
 
   {
     dao_rw_act_et eAct = dao__rw_tier_action(pstC->pstCfg, stRes.u32Rounds, stRes.u32P0Rounds,
-                                             stRes.eLatestSev, stRes.u32DirectorUnlocksUsed);
+                                             stRes.eLatestSev, stRes.u32DirectorUnlocksUsed,
+                                             stRes.u32DirectorP0UnlocksUsed,
+                                             stRes.bP0DistinctRootQualified, stRes.bAllocFailed);
     if (DAO_RW_ACT_ALLOW != eAct)
     {
       if ((NULL != pcEffEsc) && ('\0' != pcEffEsc[0]))
@@ -1769,28 +2586,39 @@ void dao_rework_eval_task_action(dm_in const dao_call_ctx_st *pstC,
   {
     return;
   }
-  dao_sv_init(&stCurPaths);
-  dao__rw_collect_task_paths(pstTask, DM_TRUE, DM_TRUE, pstC->pcRoot, &stCurPaths);
-  memset(&stF, 0, sizeof(stF));
-  stF.pcEpisode = pstTask->pcEpisode;
-  stF.pcStage = pstTask->pcStage;
-  stF.pcRootId = dao__rw_root_id(pstC->pstState, pstTask);
-  stF.bMatchOverlap = (stCurPaths.uLen > 0u) ? DM_TRUE : DM_FALSE;
-  stF.bUnionRootOrOverlap = DM_TRUE;
-  stF.bOldArts = DM_TRUE;
-  stF.bOldOuts = DM_TRUE;
-  stF.pstTargetPaths = &stCurPaths;
-  stF.pcExcludeTaskId = NULL;
-  stF.u64BeforeSeq = UINT64_MAX;
+  {
+    bool_t bCollectOom = DM_FALSE;
+    dao_sv_init(&stCurPaths);
+    if (DM_FALSE ==
+        dao__rw_collect_task_paths(pstTask, DM_TRUE, DM_TRUE, pstC->pcRoot, &stCurPaths))
+    {
+      bCollectOom = DM_TRUE;
+    }
+    memset(&stF, 0, sizeof(stF));
+    stF.pcEpisode = pstTask->pcEpisode;
+    stF.pcStage = pstTask->pcStage;
+    stF.pcRootId = dao__rw_root_id(pstC->pstState, pstTask);
+    stF.bMatchOverlap = (stCurPaths.uLen > 0u) ? DM_TRUE : DM_FALSE;
+    stF.bUnionRootOrOverlap = DM_TRUE;
+    stF.bOldArts = DM_TRUE;
+    stF.bOldOuts = DM_TRUE;
+    stF.pstTargetPaths = &stCurPaths;
+    stF.pcExcludeTaskId = NULL;
+    stF.u64BeforeSeq = UINT64_MAX;
 
-  dao__rw_causal_res_init(&stRes);
-  dao__rw_eval_causal(pstC, &stF, &stRes);
+    dao__rw_causal_res_init(&stRes);
+    dao__rw_eval_causal(pstC, &stF, &stRes);
+    if (DM_TRUE == bCollectOom)
+    {
+      stRes.bAllocFailed = DM_TRUE;
+    }
+  }
 
   /* Pass 1: find latest clean non-tolerated pass=true across all matched tasks */
   for (uT = 0u; uT < pstC->pstState->uTasksLen; uT++)
   {
     const dao_task_st *pstT = &pstC->pstState->pstTasks[uT];
-    if (DM_FALSE == dao__rw_task_matches_filter(pstC, pstT, &stF))
+    if (DM_FALSE == dao__rw_task_matches_filter(pstC, pstT, &stF, &stRes.bAllocFailed))
     {
       continue;
     }
@@ -1809,7 +2637,7 @@ void dao_rework_eval_task_action(dm_in const dao_call_ctx_st *pstC,
   for (uT = 0u; (DM_FALSE == bHasP0) && (uT < pstC->pstState->uTasksLen); uT++)
   {
     const dao_task_st *pstT = &pstC->pstState->pstTasks[uT];
-    if (DM_FALSE == dao__rw_task_matches_filter(pstC, pstT, &stF))
+    if (DM_FALSE == dao__rw_task_matches_filter(pstC, pstT, &stF, &stRes.bAllocFailed))
     {
       continue;
     }
@@ -1825,10 +2653,16 @@ void dao_rework_eval_task_action(dm_in const dao_call_ctx_st *pstC,
       }
     }
   }
+  if (DM_TRUE == stRes.bAllocFailed)
+  {
+    bHasP0 = DM_TRUE;
+  }
   if (NULL != peOutAct)
   {
     *peOutAct = dao__rw_tier_action(pstC->pstCfg, stRes.u32Rounds, stRes.u32P0Rounds,
-                                    stRes.eLatestSev, stRes.u32DirectorUnlocksUsed);
+                                    stRes.eLatestSev, stRes.u32DirectorUnlocksUsed,
+                                    stRes.u32DirectorP0UnlocksUsed,
+                                    stRes.bP0DistinctRootQualified, stRes.bAllocFailed);
   }
   if (NULL != pu32OutRounds)
   {
@@ -1981,22 +2815,16 @@ dao_json_st *dao_rework_collect_tolerated_debts_json(dm_in const dao_state_st *p
 
 void dao_rework_attach_review_breaker(dm_in const dao_call_ctx_st *pstC,
                                       dm_in const dao_task_st *pstTask,
-                                      dm_in dao_prob_level_et eCurLv,
+                                      dm_in dao_prob_level_et eCurLv, dm_in bool_t bCurSevere,
+                                      dm_in bool_t bCurPriorP0Closed,
+                                      dm_in const dao_json_st *pstCurNormProbs,
                                       dm_io dao_json_st *pstOut)
 {
   uint32 u32Max = 0u;
   dao_sv_st stCurPaths;
   dao__rw_filter_st stF;
-  dao__rw_causal_res_st stPrior;
-  dao_prob_level_et ePrevOnCur = DAO_PROB_NONE;
-  dao_prob_level_et eCurEffLv = eCurLv;
-  dao_prob_level_et eLatestSev = eCurLv;
-  uint32 u32Rounds = 0u;
-  uint32 u32P0Rounds = 0u;
-  uint32 u32UnlocksUsed = 0u;
-  uint64 u64CurPassSeq = 0u;
-  size_t uRevIdx = 0u;
-  bool_t bReworkInPrior = DM_FALSE;
+  dao__rw_pending_rev_st stPending;
+  dao__rw_causal_res_st stRes;
   dao_rw_act_et eAct = DAO_RW_ACT_ALLOW;
 
   if ((NULL == pstC) || (NULL == pstTask) || (NULL == pstOut) || (eCurLv < DAO_PROB_MEDIUM))
@@ -2008,127 +2836,148 @@ void dao_rework_attach_review_breaker(dm_in const dao_call_ctx_st *pstC,
   {
     return;
   }
-  /* Scan current task's own reviews for latest pass=true reset before excluding it from stPrior */
-  for (uRevIdx = 0u; uRevIdx < pstC->pstState->uReviewsLen; uRevIdx++)
   {
-    const dao_review_st *pstRev = &pstC->pstState->pstReviews[uRevIdx];
-    if ((NULL != pstRev->pcTask) && (0 == strcmp(pstRev->pcTask, pstTask->pcId)) &&
-        (DM_TRUE == pstRev->bPass) && (pstRev->u64ReviewSeq > u64CurPassSeq))
+    bool_t bCollectOom = DM_FALSE;
+    dao_sv_init(&stCurPaths);
+    if (DM_FALSE ==
+        dao__rw_collect_task_paths(pstTask, DM_TRUE, DM_TRUE, pstC->pcRoot, &stCurPaths))
     {
-      u64CurPassSeq = pstRev->u64ReviewSeq;
+      bCollectOom = DM_TRUE;
     }
-  }
-  ePrevOnCur = dao__rw_task_unreset_max_severity(pstC->pstState, pstTask->pcId, u64CurPassSeq,
-                                                 UINT64_MAX, pstC->pstCfg);
-  if (ePrevOnCur > eCurEffLv)
-  {
-    eCurEffLv = ePrevOnCur;
-  }
-  dao_sv_init(&stCurPaths);
-  dao__rw_collect_task_paths(pstTask, DM_TRUE, DM_TRUE, pstC->pcRoot, &stCurPaths);
-  memset(&stF, 0, sizeof(stF));
-  stF.pcEpisode = pstTask->pcEpisode;
-  stF.pcStage = pstTask->pcStage;
-  stF.pcRootId = dao__rw_root_id(pstC->pstState, pstTask);
-  stF.bMatchOverlap = (stCurPaths.uLen > 0u) ? DM_TRUE : DM_FALSE;
-  stF.bUnionRootOrOverlap = DM_TRUE;
-  stF.bOldArts = DM_TRUE;
-  stF.bOldOuts = DM_TRUE;
-  stF.pstTargetPaths = &stCurPaths;
-  stF.pcExcludeTaskId = pstTask->pcId;
-  stF.u64BeforeSeq = UINT64_MAX;
-  stF.u64ExternalResetSeq = u64CurPassSeq;
+    memset(&stPending, 0, sizeof(stPending));
+    stPending.pcTaskId = pstTask->pcId;
+    stPending.u64ReviewSeq = (uint64)pstC->pstState->uEvents + 1u;
+    stPending.eLv = eCurLv;
+    stPending.bSevere = bCurSevere;
+    stPending.bPriorP0Closed = bCurPriorP0Closed;
+    stPending.pstNormProbs = pstCurNormProbs;
 
-  dao__rw_causal_res_init(&stPrior);
-  dao__rw_eval_causal(pstC, &stF, &stPrior);
-  dao_sv_free(&stCurPaths);
+    memset(&stF, 0, sizeof(stF));
+    stF.pcEpisode = pstTask->pcEpisode;
+    stF.pcStage = pstTask->pcStage;
+    stF.pcRootId = dao__rw_root_id(pstC->pstState, pstTask);
+    stF.bMatchOverlap = (stCurPaths.uLen > 0u) ? DM_TRUE : DM_FALSE;
+    stF.bUnionRootOrOverlap = DM_TRUE;
+    stF.bOldArts = DM_TRUE;
+    stF.bOldOuts = DM_TRUE;
+    stF.pstTargetPaths = &stCurPaths;
+    stF.pcExcludeTaskId = NULL;
+    stF.u64BeforeSeq = UINT64_MAX;
+    stF.pstPendingRev = &stPending;
 
-  if ((NULL != pstTask->pcReworkOf) && ('\0' != pstTask->pcReworkOf[0]))
-  {
-    bReworkInPrior = dao_sv_contains(&stPrior.stFailedTasks, pstTask->pcReworkOf);
-  }
-  if ((0u == stPrior.u32Rounds) || (pstTask->u64StartSeq > stPrior.u64LastRoundFailSeq) ||
-      (DM_TRUE == bReworkInPrior))
-  {
-    u32Rounds = stPrior.u32Rounds + 1u;
-    eLatestSev = eCurEffLv;
-  }
-  else
-  {
-    u32Rounds = stPrior.u32Rounds;
-    eLatestSev = (eCurEffLv > stPrior.eLatestSev) ? eCurEffLv : stPrior.eLatestSev;
-  }
-  u32P0Rounds = stPrior.u32P0Rounds;
-  if (DAO_PROB_SEVERE == eCurEffLv)
-  {
-    if ((0u == stPrior.u32P0Rounds) || (pstTask->u64StartSeq > stPrior.u64LastP0RoundFailSeq) ||
-        (DM_TRUE == bReworkInPrior))
+    dao__rw_causal_res_init(&stRes);
+    dao__rw_eval_causal(pstC, &stF, &stRes);
+    if (DM_TRUE == bCollectOom)
     {
-      u32P0Rounds = stPrior.u32P0Rounds + 1u;
+      stRes.bAllocFailed = DM_TRUE;
     }
+    dao_sv_free(&stCurPaths);
   }
-  u32UnlocksUsed = stPrior.u32DirectorUnlocksUsed;
-  if ((NULL != pstTask->pcEscalationRef) && ('\0' != pstTask->pcEscalationRef[0]) &&
-      (DM_FALSE == dao_sv_contains(&stPrior.stDirUnlockRefs, pstTask->pcEscalationRef)))
-  {
-    const dao_settled_st *pstS = dao_state_find_settled(pstC->pstState, pstTask->pcEscalationRef);
-    if (NULL != pstS)
-    {
-      dao_settled_tag_et eTag = DAO_TAG_NONE;
-      size_t uTagCnt = 0u;
-      dao_rework_parse_settled_tag(pstS->pcContent, &eTag, &uTagCnt);
-      if ((1u == uTagCnt) && (DAO_TAG_DIR_UNLOCK == eTag))
-      {
-        u32UnlocksUsed++;
-      }
-    }
-  }
-  eAct = dao__rw_tier_action(pstC->pstCfg, u32Rounds, u32P0Rounds, eLatestSev, u32UnlocksUsed);
+
+  eAct = dao__rw_tier_action(pstC->pstCfg, stRes.u32Rounds, stRes.u32P0Rounds, stRes.eLatestSev,
+                             stRes.u32DirectorUnlocksUsed, stRes.u32DirectorP0UnlocksUsed,
+                             stRes.bP0DistinctRootQualified, stRes.bAllocFailed);
   if (DAO_RW_ACT_ALLOW == eAct)
   {
-    if ((2u == u32Rounds) && (u32Max >= 3u))
+    if ((2u == stRes.u32Rounds) && (u32Max >= 3u))
     {
       dao_json_st *pstAdv = dao_json_new_obj();
       dao_jset_int(pstAdv, "rounds", 2);
       dao_jset_int(pstAdv, "max_rounds", (int64)u32Max);
       dao_jset_int(pstAdv, "director_triage_at", (int64)u32Max);
-      dao_jset_str(pstAdv, "severity", dao_prob_level_zh(eLatestSev));
-      dao_jset_str(pstAdv, "hint",
-                   "R2 failed; R3 rework allowed, or Director may issue [tolerate_and_proceed] "
-                   "early if non-P0");
+      dao_jset_str(pstAdv, "severity", dao_prob_level_zh(stRes.eLatestSev));
+      dao_jset_str(
+          pstAdv, "hint",
+          (DAO_PROB_SEVERE == stRes.eMaxSev)
+              ? "R2 failed; R3 rework allowed (unreset P0 on chain: P0_TOLERANCE_FORBIDDEN)"
+              : "R2 failed; R3 rework allowed, or Director may issue [tolerate_and_proceed] "
+                "early if non-P0");
       (void)dao_json_obj_set(pstOut, "rework_advisory", pstAdv);
     }
   }
   else
   {
     dao_json_st *pstBrk = dao_json_new_obj();
+    uint32 u32P0Max = (pstC->pstCfg->stGate.u32P0MaxReworkRounds > 0u)
+                          ? pstC->pstCfg->stGate.u32P0MaxReworkRounds
+                          : u32Max;
+    uint32 u32P0Ceil = (pstC->pstCfg->stGate.u32P0HardCeilingRounds > u32P0Max)
+                           ? pstC->pstCfg->stGate.u32P0HardCeilingRounds
+                           : u32P0Max;
     if ((NULL != pstTask->pcId) &&
-        (DM_FALSE == dao_sv_contains(&stPrior.stFailedTasks, pstTask->pcId)))
+        (DM_FALSE == dao_sv_contains(&stRes.stFailedTasks, pstTask->pcId)))
     {
-      (void)dao_sv_push(&stPrior.stFailedTasks, pstTask->pcId);
+      (void)dao_sv_push(&stRes.stFailedTasks, pstTask->pcId);
     }
     dao_jset_bool(pstBrk, "tripped", DM_TRUE);
-    dao_jset_int(pstBrk, "rounds", (int64)u32Rounds);
+    dao_jset_int(pstBrk, "rounds", (int64)stRes.u32Rounds);
     dao_jset_int(pstBrk, "max_rounds", (int64)u32Max);
+    if (stRes.u32P0Rounds > 0u)
+    {
+      dao_jset_int(pstBrk, "p0_rounds", (int64)stRes.u32P0Rounds);
+      dao_jset_int(pstBrk, "p0_hard_ceiling_rounds", (int64)u32P0Ceil);
+    }
     dao_jset_opt_str(pstBrk, "episode", pstTask->pcEpisode);
     dao_jset_opt_str(pstBrk, "stage", pstTask->pcStage);
-    dao_jset_sv(pstBrk, "failed_tasks", &stPrior.stFailedTasks);
-    if (DAO_RW_ACT_DIRECTOR_TRIAGE == eAct)
+    dao_jset_sv(pstBrk, "failed_tasks", &stRes.stFailedTasks);
+    if (DAO_RW_ACT_DIRECTOR_P0_UNLOCK == eAct)
+    {
+      dao_json_st *pstAllow = dao_json_new_arr();
+      (void)dao_json_arr_push(pstAllow, dao_json_new_str("director_p0_new_root_unlock"));
+      dao_jset_str(pstBrk, "action_required", "DIRECTOR_TRIAGE_REQUIRED");
+      dao_jset_str(pstBrk, "triage_reason", "P0_DISTINCT_ROOT_CAUSE");
+      dao_jset_bool(pstBrk, "prior_p0_closed", DM_TRUE);
+      dao_jset_bool(pstBrk, "tolerance_forbidden", DM_TRUE);
+      (void)dao_json_obj_set(pstBrk, "allowed_actions", pstAllow);
+    }
+    else if (DAO_RW_ACT_DIRECTOR_TRIAGE == eAct)
     {
       dao_json_st *pstAllow = dao_json_new_arr();
       (void)dao_json_arr_push(pstAllow, dao_json_new_str("director_r3_unlock"));
-      (void)dao_json_arr_push(pstAllow, dao_json_new_str("tolerate_and_proceed"));
+      if (DAO_PROB_SEVERE != stRes.eMaxSev)
+      {
+        (void)dao_json_arr_push(pstAllow, dao_json_new_str("tolerate_and_proceed"));
+      }
+      else
+      {
+        dao_jset_bool(pstBrk, "tolerance_forbidden", DM_TRUE);
+      }
       dao_jset_str(pstBrk, "action_required", "DIRECTOR_TRIAGE_REQUIRED");
       (void)dao_json_obj_set(pstBrk, "allowed_actions", pstAllow);
     }
     else
     {
+      bool_t bLegacyMode = ((0u == pstC->pstCfg->stGate.u32DirectorMaxUnlocks) &&
+                            (0u == pstC->pstCfg->stGate.u32DirectorMaxP0NewRootUnlocks))
+                               ? DM_TRUE
+                               : DM_FALSE;
       dao_jset_str(pstBrk, "action_required",
-                   (0u == pstC->pstCfg->stGate.u32DirectorMaxUnlocks) ? "STOP_AND_ESCALATE_ABC"
-                                                                      : "BOSS_ESCALATION_REQUIRED");
+                   (DM_TRUE == bLegacyMode) ? "STOP_AND_ESCALATE_ABC"
+                                            : "BOSS_ESCALATION_REQUIRED");
+      if (DM_TRUE == stRes.bAllocFailed)
+      {
+        dao_jset_str(pstBrk, "breaker_reason", "OOM_FAIL_CLOSED");
+        dao_jset_bool(pstBrk, "tolerance_forbidden", DM_TRUE);
+      }
+      else if (stRes.u32P0Rounds >= u32P0Max)
+      {
+        const char *pcReason = "P0_SAME_OR_UNATTESTED_ROOT_CAUSE";
+        if ((u32P0Ceil > u32P0Max) &&
+            ((stRes.u32P0Rounds >= u32P0Ceil) || (stRes.u32Rounds >= u32P0Ceil)))
+        {
+          pcReason = "P0_HARD_CEILING_REACHED";
+        }
+        else if ((DM_TRUE == stRes.bP0DistinctRootQualified) &&
+                 (pstC->pstCfg->stGate.u32DirectorMaxP0NewRootUnlocks > 0u))
+        {
+          pcReason = "P0_UNLOCK_BUDGET_EXHAUSTED";
+        }
+        dao_jset_str(pstBrk, "breaker_reason", pcReason);
+        dao_jset_bool(pstBrk, "tolerance_forbidden", DM_TRUE);
+      }
     }
     (void)dao_json_obj_set(pstOut, "rework_circuit_breaker", pstBrk);
   }
-  dao__rw_causal_res_free(&stPrior);
+  dao__rw_causal_res_free(&stRes);
   return;
 }

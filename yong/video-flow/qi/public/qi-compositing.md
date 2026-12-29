@@ -14,16 +14,16 @@ preconditions:
   - gpu_python 环境和 SAM2.1 本地权重就绪；显卡空闲（配音没在跑）
   - 做视效时 AE 已装好
 lifecycle: 在用
-version: 3
-derived_from: qi-compositing v2；波 B 精炼冗余历史说明并规范 8 段顺序（0 命令/参数丢失）
+version: 4
+derived_from: qi-compositing v3；沉淀内容寻址持久遮罩缓存（source_sha256+model_id、SHA-256 回读与原子硬链复用）契约
 ---
 # qi-compositing 抠像分层与视效
 
-> 主持人关键词抠像分层（C 做法，S7 必做）已稳定在用；人物层存共用素材复用、B-roll 分层仍**待试**。
+> 主持人关键词抠像分层（C 做法，S7 必做）与内容寻址遮罩缓存已稳定在用；B-roll 复杂动态分层按需单抠。
 
 ## 原则
 
-只叠一层留在主线工具；真正需要多层合成、跟踪、擦除时在 AE 做成片段进达芬奇；原片字幕和台标默认裁掉，裁切丢主体才擦除；主持人关键词分层以 `matte.py` + `KW_LAYOUT=C kwsub.py` 走 C 做法。
+只叠一层留在主线工具；真正需要多层合成、跟踪、擦除时在 AE 做成片段进达芬奇；原片字幕和台标默认裁掉，裁切丢主体才擦除；主持人关键词分层以 `matte.py` + `KW_LAYOUT=C kwsub.py` 走 C 做法，共用素材遮罩优先命中内容寻址持久缓存（`${RUNTIME_ROOT}/tools/vtools_v1/matte_cache.py`）避免每期重抠。
 
 ## 执行清单
 
@@ -77,9 +77,11 @@ KW_LAYOUT=C gpu_python tools_root/hfz45/kwsub.py <工程> <ver>
    - 只做全景/中景（近景跳过）；换机位/主持人需重给人物框；每帧仅留最大块，手离身时可能丢手须抽帧看。
    - `matte.py` 读 `paths.py`（`ffmpeg_dir`、`runtime_root`），权重默认在 `runtime_root/gpu-tools/models/hf`；`kwsub` 字体/坐标写死见 `qi-text-motion`。
 
-### 三、备选待试路线：人物层存共用素材单独加轨
+### 三、内容寻址持久遮罩缓存（`${RUNTIME_ROOT}/tools/vtools_v1/matte_cache.py`）
 
-按 A-roll 动作库一次抠好 ProRes 4444 透明人物层存栏目共用素材复用；取源按 `conform.py` 同入点/缩放/补帧逐帧对齐；时间线叠放 `V1 原画面 → V2 关键词 → 新增轨人物层`（需改 `xmlgrade.py` 加轨，仅在重叠镜头加）；B-roll 分层按需单抠。
+- **缓存键与存储**：以 `source_sha256 + model_id + 规范化参数` 生成内容寻址键，持久落盘于 `${LOCAL_WORK_ROOT}/cache/mattes/`（或频道配置 `matte.cache_dir` 注入目录，零硬编码路径），存 `meta.json` 与 `matte.gray`。
+- **回读校验与原子复用**：命中缓存时校验 `matte.gray` SHA-256 后直接原子硬链/物化至当期工作目录，免重复跑 SAM2.1；未命中时原子写入临时目录再重命名提交，防半成品污染缓存；若画面施加推摇，须按 `qi-camera-move` 对 RGB 与 `.gray` 遮罩套同一仿射矩阵。
+- **可选加轨路线**：固定背景动作库亦支持一次性导出透明人物层，按 `conform.py` 同入点/缩放/补帧逐帧对齐后叠放 `V1 原画面 → V2 关键词 → 新增轨人物层`，B-roll 分层按需单抠。
 
 ### 四、视效、检查与已知坑
 
@@ -102,4 +104,4 @@ KW_LAYOUT=C gpu_python tools_root/hfz45/kwsub.py <工程> <ver>
 
 ## 来源与继承
 
-- 挂在 `shu-motion-compositing` 下；继承 2.0 `compositing` 与 `matte.py`/`kwsub.py` C 做法；v3 精炼冗余历史叙述并排齐 8 段顺序（0 命令/参数丢失）。
+- 挂在 `shu-motion-compositing` 下；继承 2.0 `compositing` 与 `matte.py`/`kwsub.py` C 做法；v3 精炼冗余历史叙述并排齐 8 段顺序（0 命令/参数丢失）；v4 沉淀 `matte_cache.py` 内容寻址持久遮罩缓存契约。

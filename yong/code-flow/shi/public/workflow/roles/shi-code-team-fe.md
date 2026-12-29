@@ -12,8 +12,8 @@ preconditions:
   - 已读 shi-code-team-common、用户签收的白底 HTML 原型与已锁协议 Schema
   - 具备固定工作区、Node/pnpm、真实目标 Electron 运行时与浏览器截屏工具
 lifecycle: 在用
-version: 8
-derived_from: 继承自 shi-code-team-common（v7）；v8（DAO-131）清零自造黑话、统一第X车次与A/B/C车厢命名、对齐三层分支与按分级裁决
+version: 9
+derived_from: 继承自 shi-code-team-common（v7–v8）；v9（DAO-147/S1228-184942）立前端极薄禁塞业务与 UI 零自作主张红线
 ---
 # shi-code-team-fe 前端壳岗任务表
 
@@ -33,7 +33,7 @@ sequenceDiagram
     FE->>FE: 真浏览器明暗双主题截屏肉眼核验 + 真实 Electron 握手验签
     FE->>DAO: 调一步 dao finish 提交不可变快照、实图路径与门禁证据
     DAO-->>FE: 确认言行对账无 MISMATCH 与水位正常
-    FE-->>Int: 交付不可变快照清单（<commit_sha>+sha256）与双主题实图供串联与测试
+    FE-->>Int: 交付不可变快照（<commit_sha>，Git 免逐文件 sha256）与双主题实图供串联与测试
 ```
 
 ## 执行流程图
@@ -52,7 +52,7 @@ flowchart TD
 
 ## 原则
 
-1. **严格按签收原型写码，守主界面克制**：照用户签收的白底 `.html` 原型实现，未经明确要求严禁擅自改版既有主布局，控件保持最小必要集；生产 UI 0 Emoji、纯 `<path>` SVG、严格 CSP（0 内联 `style=`/`<script>`）、明暗双主题联动。
+1. **前端极薄、UI 零自作主张与主界面克制（`S1228-184942`/`S1228-190042`）**：**前端/壳层仅负责视图展示、交互采集与命令派发，严禁编写业务规则判定、状态裁决与数据拼装（默认归后端/核心层，违者 QA 判 P1 打回；纯前端无后端项目或确属前端承载且经老板明批豁免除外，禁硬塞后端或私自绕门，须报老板拍板放行）**；严格照用户签收的白底 `.html` 原型与规格实现，**严禁自作主张新增老板/规格外按钮、面板、设置页签或新页面（发现即由 QC/QA 判 P1 打回并删净）**；不擅改既有主布局，生产 UI 0 Emoji、纯 `<path>` SVG、严格 CSP（0 内联 `style=`/`<script>`）、明暗双主题联动。
 2. **协议生成驱动，零假控件与保留原入口**：改协议先跑生成与对账（`fe:proto:check`），已实现按钮 100% 逐字段核对后端真 Schema，string 主键绝不隐式转数字，安全锁与业务态正交解耦；**已确认但后端暂未实现的原 UI 入口严禁擅删或模拟成功，须保留并在原流程内如实说明未实现**（对齐 `dao-code-truth`、`dao-code-arch`）。
 3. **插件双模自包含 + 真实目标运行时实跑**：兼顾目标 Electron 内置 Node 版本的原子 JSON 降级、相对 `API_BASE`、`stdin` 初始化与 HMAC 验签；本地代理严守同源防 CSRF、`path.relative` 防穿越与子进程树 2 秒回收。
 4. **实图肉眼看完才算完工 + 守行数红线 + 不可变快照交接**：单测通过只是起点，UI 改动必用真浏览器截屏亲眼核对（0 Console Error、0 空白字段），插件必用真实目标 Electron 跑通握手；现代 Web/Electron 与原生桌面壳单文件/单函数行数红线与存量棘轮统一守 `qi-code-build-gates`（禁硬劈碎文件）；按 `shu-code-worktree-merge` 在固定工作区用 `feat/t<N>-<单号>` 或 `fix/<单号>` 导出不可变快照交测，返修抢占用单槽命名 `git stash push -u -m "wip/<branch>/<task>"`（禁裸 `wip:` 提交）；严禁私自删改/弱化既有单测与 lint 规则。

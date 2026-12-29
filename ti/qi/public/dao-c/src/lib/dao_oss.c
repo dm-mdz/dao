@@ -7,7 +7,7 @@
  ******************************************************************************
  */
 
-#include "dao_internal.h"
+#include "lib/dao_oss_internal.h"
 
 #include <dm.h>
 #include <dm/fs_util.h>
@@ -16,6 +16,63 @@
 #include <string.h> /* memchr / memcmp / strcmp / strlen / strncmp / strrchr / strstr */
 
 #define DAO__OSS_MAX_DEPTH 64u
+
+const char *dao_oss_layout_name(dm_in dao_oss_layout_et eLayout)
+{
+  if (DAO_OSS_LAYOUT_V5 == eLayout)
+  {
+    return "v5";
+  }
+  if (DAO_OSS_LAYOUT_GENERIC_DAO == eLayout)
+  {
+    return "generic-dao";
+  }
+  return "external";
+}
+
+dao_oss_layout_et dao_oss_detect_layout(dm_in const char *pcRoot)
+{
+  static const char *const s_apcDaoLayers[] = {"dao", "fa", "shu", "qi", "shi"};
+  dao_sb_st stPath;
+  dao_sb_st stSub;
+  size_t uIdx = 0u;
+  dao_oss_layout_et eLayout = DAO_OSS_LAYOUT_EXTERNAL;
+
+  if ((NULL == pcRoot) || ('\0' == pcRoot[0]))
+  {
+    return DAO_OSS_LAYOUT_EXTERNAL;
+  }
+  dao_sb_init(&stPath);
+  dao_sb_init(&stSub);
+
+  /* V5 严格要求存在非软链 ti/ 目录与常规文件 ti/config.toml（不再认裸 ti/ 或 yong/） */
+  if ((DAO_ERR_OK == dao_plat_path_join(&stPath, pcRoot, "ti")) &&
+      (DM_TRUE == dao_plat_path_is_dir(stPath.pcData)) &&
+      (DM_FALSE == dao_plat_path_is_symlink(stPath.pcData)) &&
+      (DAO_ERR_OK == dao_plat_path_join(&stSub, pcRoot, "ti/config.toml")) &&
+      (DM_TRUE == dao_plat_path_is_file(stSub.pcData)))
+  {
+    eLayout = DAO_OSS_LAYOUT_V5;
+  }
+  else if ((DAO_ERR_OK == dao_plat_path_join(&stPath, pcRoot, "config.toml")) &&
+           (DM_TRUE == dao_plat_path_is_file(stPath.pcData)))
+  {
+    for (uIdx = 0u; uIdx < (sizeof(s_apcDaoLayers) / sizeof(s_apcDaoLayers[0])); uIdx++)
+    {
+      if ((DAO_ERR_OK == dao_plat_path_join(&stSub, pcRoot, s_apcDaoLayers[uIdx])) &&
+          (DM_TRUE == dao_plat_path_is_dir(stSub.pcData)) &&
+          (DM_FALSE == dao_plat_path_is_symlink(stSub.pcData)))
+      {
+        eLayout = DAO_OSS_LAYOUT_GENERIC_DAO;
+        break;
+      }
+    }
+  }
+
+  dao_sb_free(&stSub);
+  dao_sb_free(&stPath);
+  return eLayout;
+}
 
 static bool_t dao__oss_is_id_ch(dm_in unsigned char u8Ch)
 {
@@ -97,10 +154,11 @@ static void dao__oss_add_finding(dm_io dao_oss_report_st *pstRep,
   return;
 }
 
-static bool_t dao__oss_is_excluded_seg(dm_in const char *pcSeg)
+static bool_t dao__oss_is_excluded_seg_ex(dm_in const char *pcSeg, dm_in bool_t bIsExternal)
 {
   static const char *const s_apcEx[] = {".git",  ".dao",         ".venv",       "target",
                                         "build", "node_modules", "__pycache__", "dist"};
+  static const char *const s_apcExtEx[] = {".dart_tool", ".gradle", ".idea", ".vscode", "out"};
   size_t uIdx = 0u;
 
   if ((0 == dao_strncasecmp(pcSeg, "_backup", 7u)) || (0 == dao_strncasecmp(pcSeg, "build-", 6u)))
@@ -114,7 +172,56 @@ static bool_t dao__oss_is_excluded_seg(dm_in const char *pcSeg)
       return DM_TRUE;
     }
   }
+  if (DM_TRUE == bIsExternal)
+  {
+    for (uIdx = 0u; uIdx < (sizeof(s_apcExtEx) / sizeof(s_apcExtEx[0])); uIdx++)
+    {
+      if (0 == dao_strcasecmp(pcSeg, s_apcExtEx[uIdx]))
+      {
+        return DM_TRUE;
+      }
+    }
+  }
   return DM_FALSE;
+}
+
+static bool_t dao__oss_is_excluded_seg(dm_in const char *pcSeg)
+{
+  return dao__oss_is_excluded_seg_ex(pcSeg, DM_FALSE);
+}
+
+static void dao__oss_norm_rel_pattern(dm_in const char *pcIn, dm_out dao_sb_st *pstOut)
+{
+  const char *pcCur = pcIn;
+
+  dao_sb_clear(pstOut);
+  if (NULL == pcCur)
+  {
+    return;
+  }
+  while (('\0' != *pcCur) && (('/' == *pcCur) || ('\\' == *pcCur)))
+  {
+    pcCur++;
+  }
+  while (('.' == pcCur[0]) && (('/' == pcCur[1]) || ('\\' == pcCur[1])))
+  {
+    pcCur += 2u;
+    while (('/' == *pcCur) || ('\\' == *pcCur))
+    {
+      pcCur++;
+    }
+  }
+  (void)dao_sb_append(pstOut, pcCur);
+  if (NULL == pstOut->pcData)
+  {
+    return;
+  }
+  dao_path_norm_slashes(pstOut->pcData);
+  while ((pstOut->uLen > 0u) && ('/' == pstOut->pcData[pstOut->uLen - 1u]))
+  {
+    pstOut->pcData[--pstOut->uLen] = '\0';
+  }
+  return;
 }
 
 static void dao__oss_split_parts(dm_in const char *pcRel, dm_out dao_sv_st *pstParts)
@@ -158,21 +265,77 @@ static bool_t dao__oss_is_fixtures(dm_in const dao_sv_st *pstParts)
   return DM_FALSE;
 }
 
-static bool_t dao__oss_is_excluded(dm_in const dao_sv_st *pstParts)
+static bool_t dao__oss_matches_custom_excludes(dm_in const char *pcRel,
+                                               dm_in const dao_sv_st *pstParts,
+                                               dm_in const dao_sv_st *pstExcludes)
+{
+  dao_sb_st stRelNorm;
+  dao_sb_st stPat;
+  size_t uIdx = 0u;
+  bool_t bHit = DM_FALSE;
+
+  if ((NULL == pstExcludes) || (0u == pstExcludes->uLen))
+  {
+    return DM_FALSE;
+  }
+  dao_sb_init(&stRelNorm);
+  dao_sb_init(&stPat);
+  dao__oss_norm_rel_pattern(pcRel, &stRelNorm);
+  for (uIdx = 0u; uIdx < pstExcludes->uLen; uIdx++)
+  {
+    dao__oss_norm_rel_pattern(pstExcludes->ppcItems[uIdx], &stPat);
+    if (0u == stPat.uLen)
+    {
+      continue;
+    }
+    if (NULL == strchr(stPat.pcData, '/'))
+    {
+      if (DM_TRUE == dao__oss_sv_contains_ci(pstParts, stPat.pcData))
+      {
+        bHit = DM_TRUE;
+        break;
+      }
+    }
+    else if ((stRelNorm.uLen >= stPat.uLen) &&
+             (0 == dao_strncasecmp(stRelNorm.pcData, stPat.pcData, stPat.uLen)) &&
+             (('\0' == stRelNorm.pcData[stPat.uLen]) || ('/' == stRelNorm.pcData[stPat.uLen])))
+    {
+      bHit = DM_TRUE;
+      break;
+    }
+  }
+  dao_sb_free(&stPat);
+  dao_sb_free(&stRelNorm);
+  return bHit;
+}
+
+static bool_t dao__oss_is_excluded_ex(dm_in const char *pcRel, dm_in const dao_sv_st *pstParts,
+                                      dm_in bool_t bIsExternal,
+                                      dm_in const dao_sv_st *pstExcludes)
 {
   size_t uIdx = 0u;
 
   for (uIdx = 0u; uIdx < pstParts->uLen; uIdx++)
   {
-    if (DM_TRUE == dao__oss_is_excluded_seg(pstParts->ppcItems[uIdx]))
+    if (DM_TRUE == dao__oss_is_excluded_seg_ex(pstParts->ppcItems[uIdx], bIsExternal))
     {
       return DM_TRUE;
     }
   }
-  return dao__oss_is_fixtures(pstParts);
+  if (DM_TRUE == dao__oss_is_fixtures(pstParts))
+  {
+    return DM_TRUE;
+  }
+  return dao__oss_matches_custom_excludes(pcRel, pstParts, pstExcludes);
 }
 
-static const char *dao__oss_isolated_cat(dm_in const dao_sv_st *pstParts)
+static bool_t dao__oss_is_excluded(dm_in const dao_sv_st *pstParts)
+{
+  return dao__oss_is_excluded_ex("", pstParts, DM_FALSE, NULL);
+}
+
+static const char *dao__oss_isolated_cat_ex(dm_in const dao_sv_st *pstParts,
+                                            dm_in bool_t bIsExternal)
 {
   size_t uIdx = 0u;
 
@@ -186,7 +349,7 @@ static const char *dao__oss_isolated_cat(dm_in const dao_sv_st *pstParts)
     {
       return "protected/";
     }
-    if (0 == dao_strcasecmp(pstParts->ppcItems[uIdx], "tmp"))
+    if ((DM_FALSE == bIsExternal) && (0 == dao_strcasecmp(pstParts->ppcItems[uIdx], "tmp")))
     {
       return "private/";
     }
@@ -195,23 +358,26 @@ static const char *dao__oss_isolated_cat(dm_in const dao_sv_st *pstParts)
       return "private/";
     }
   }
-  if ((pstParts->uLen >= 1u) && (0 == dao_strcasecmp(pstParts->ppcItems[0], "lib")))
+  if (DM_FALSE == bIsExternal)
   {
-    return "lib/";
-  }
-  if ((pstParts->uLen >= 1u) && (0 == dao_strcasecmp(pstParts->ppcItems[0], "project")))
-  {
-    return "project/";
-  }
-  if ((pstParts->uLen >= 3u) && (0 == dao_strcasecmp(pstParts->ppcItems[0], "yong")))
-  {
-    if (0 == dao_strcasecmp(pstParts->ppcItems[2], "lib"))
+    if ((pstParts->uLen >= 1u) && (0 == dao_strcasecmp(pstParts->ppcItems[0], "lib")))
     {
       return "lib/";
     }
-    if (0 == dao_strcasecmp(pstParts->ppcItems[2], "project"))
+    if ((pstParts->uLen >= 1u) && (0 == dao_strcasecmp(pstParts->ppcItems[0], "project")))
     {
       return "project/";
+    }
+    if ((pstParts->uLen >= 3u) && (0 == dao_strcasecmp(pstParts->ppcItems[0], "yong")))
+    {
+      if (0 == dao_strcasecmp(pstParts->ppcItems[2], "lib"))
+      {
+        return "lib/";
+      }
+      if (0 == dao_strcasecmp(pstParts->ppcItems[2], "project"))
+      {
+        return "project/";
+      }
     }
   }
   for (uIdx = 0u; uIdx + 1u < pstParts->uLen; uIdx++)
@@ -225,14 +391,66 @@ static const char *dao__oss_isolated_cat(dm_in const dao_sv_st *pstParts)
   return NULL;
 }
 
+static const char *dao__oss_isolated_cat(dm_in const dao_sv_st *pstParts)
+{
+  return dao__oss_isolated_cat_ex(pstParts, DM_FALSE);
+}
+
+static const char *dao__oss_basename(dm_in const char *pcPath)
+{
+  const char *pcSlash = NULL;
+
+  if (NULL == pcPath)
+  {
+    return "";
+  }
+  pcSlash = dao_path_last_sep(pcPath);
+  return (NULL != pcSlash) ? (pcSlash + 1u) : pcPath;
+}
+
+static bool_t dao__oss_is_secret_filename(dm_in const char *pcRel)
+{
+  const char *pcBase = dao__oss_basename(pcRel);
+  size_t uLen = strlen(pcBase);
+
+  if (0u == uLen)
+  {
+    return DM_FALSE;
+  }
+  if (0 == dao_strcasecmp(pcBase, ".env"))
+  {
+    return DM_TRUE;
+  }
+  if (0 == dao_strncasecmp(pcBase, ".env.", 5u))
+  {
+    if (0 == dao_strcasecmp(pcBase, ".env.example"))
+    {
+      return DM_FALSE;
+    }
+    return DM_TRUE;
+  }
+  if ((0 == dao_strcasecmp(pcBase, "id_rsa")) || (0 == dao_strcasecmp(pcBase, "id_ed25519")))
+  {
+    return DM_TRUE;
+  }
+  if (((uLen > 4u) && (0 == dao_strcasecmp(pcBase + uLen - 4u, ".pem"))) ||
+      ((uLen > 4u) && (0 == dao_strcasecmp(pcBase + uLen - 4u, ".key"))) ||
+      ((uLen > 4u) && (0 == dao_strcasecmp(pcBase + uLen - 4u, ".p12"))))
+  {
+    return DM_TRUE;
+  }
+  return DM_FALSE;
+}
+
 static bool_t dao__oss_is_binary_ext(dm_in const char *pcPath)
 {
   static const char *const s_apcExts[] = {
-      ".png",  ".jpg",   ".jpeg", ".gif", ".webp", ".ico",    ".icns", ".bmp",  ".tiff",
-      ".woff", ".woff2", ".ttf",  ".otf", ".eot",  ".mp3",    ".wav",  ".flac", ".aac",
-      ".m4a",  ".ogg",   ".mp4",  ".mov", ".mkv",  ".avi",    ".webm", ".zip",  ".tar",
-      ".gz",   ".bz2",   ".xz",   ".7z",  ".pdf",  ".sqlite", ".db",   ".exe",  ".dll",
-      ".so",   ".dylib", ".bin",  ".pyc", ".o",    ".a"};
+      ".png",  ".jpg",   ".jpeg", ".gif",   ".webp",  ".ico",         ".icns", ".bmp",  ".tiff",
+      ".woff", ".woff2", ".ttf",  ".otf",   ".eot",   ".mp3",         ".wav",  ".flac", ".aac",
+      ".m4a",  ".ogg",   ".mp4",  ".mov",   ".mkv",   ".avi",         ".webm", ".zip",  ".tar",
+      ".gz",   ".bz2",   ".xz",   ".7z",    ".pdf",   ".sqlite",      ".db",   ".exe",  ".dll",
+      ".so",   ".dylib", ".bin",  ".pyc",   ".o",     ".a",           ".wasm", ".lib",  ".obj",
+      ".pdb",  ".pch",   ".res",  ".jar",   ".class", ".onnx",        ".gguf", ".safetensors"};
   size_t uLen = strlen(pcPath);
   size_t uIdx = 0u;
 
@@ -527,9 +745,10 @@ static void dao__oss_walk_nonpub(dm_in const char *pcRoot, dm_in const char *pcR
   return;
 }
 
-static void dao__oss_collect_tree(dm_in const char *pcRoot, dm_in const char *pcRel,
-                                  dm_in bool_t bRequirePub, dm_io dao_sv_st *pstFiles,
-                                  dm_in size_t uDepth)
+static void dao__oss_collect_tree_ex(dm_in const char *pcRoot, dm_in const char *pcRel,
+                                     dm_in bool_t bRequirePub, dm_in bool_t bIsExternal,
+                                     dm_in const dao_sv_st *pstExcludes, dm_io dao_sv_st *pstFiles,
+                                     dm_in size_t uDepth)
 {
   dao_sb_st stFull;
   dao_sb_st stSub;
@@ -567,8 +786,8 @@ static void dao__oss_collect_tree(dm_in const char *pcRoot, dm_in const char *pc
     int iType = stEnts.pstItems[uIdx].iType;
     (void)dao_plat_path_join(&stSub, pcRel, stEnts.pstItems[uIdx].pcName);
     dao__oss_split_parts(stSub.pcData, &stParts);
-    bExcl = dao__oss_is_excluded(&stParts);
-    pcIso = dao__oss_isolated_cat(&stParts);
+    bExcl = dao__oss_is_excluded_ex(stSub.pcData, &stParts, bIsExternal, pstExcludes);
+    pcIso = dao__oss_isolated_cat_ex(&stParts, bIsExternal);
     dao_sv_free(&stParts);
     if (DM_TRUE == bExcl)
     {
@@ -584,11 +803,17 @@ static void dao__oss_collect_tree(dm_in const char *pcRoot, dm_in const char *pc
     }
     if (DAO_DIRENT_DIR == iType)
     {
-      if (((DM_FALSE == bInPub) || (DM_FALSE == bRequirePub)) && (NULL != pcIso))
+      if (NULL != pcIso)
       {
+        if ((DM_TRUE == bIsExternal) && (DM_FALSE == dao_sv_contains(pstFiles, stSub.pcData)))
+        {
+          /* 外部仓遇 private/protected/data/records 须硬拦 isolated-leak，不静默放过 */
+          (void)dao_sv_push(pstFiles, stSub.pcData);
+        }
         continue;
       }
-      dao__oss_collect_tree(pcRoot, stSub.pcData, bRequirePub, pstFiles, uDepth + 1u);
+      dao__oss_collect_tree_ex(pcRoot, stSub.pcData, bRequirePub, bIsExternal, pstExcludes,
+                               pstFiles, uDepth + 1u);
     }
     else if ((DAO_DIRENT_FILE == iType) && (DM_TRUE == bInPub))
     {
@@ -601,6 +826,89 @@ static void dao__oss_collect_tree(dm_in const char *pcRoot, dm_in const char *pc
   dao_sb_free(&stSub);
   dao__oss_ents_free(&stEnts);
   dao_sb_free(&stFull);
+  return;
+}
+
+static void dao__oss_collect_tree(dm_in const char *pcRoot, dm_in const char *pcRel,
+                                  dm_in bool_t bRequirePub, dm_io dao_sv_st *pstFiles,
+                                  dm_in size_t uDepth)
+{
+  dao__oss_collect_tree_ex(pcRoot, pcRel, bRequirePub, DM_FALSE, NULL, pstFiles, uDepth);
+  return;
+}
+
+static void dao__oss_collect_external(dm_in const char *pcRoot,
+                                      dm_in const dao_oss_check_opt_st *pstOpt,
+                                      dm_io dao_sv_st *pstFiles)
+{
+  const dao_sv_st *pstExcludes = (NULL != pstOpt) ? pstOpt->pstExcludes : NULL;
+  const dao_sv_st *pstIncludes = (NULL != pstOpt) ? pstOpt->pstIncludes : NULL;
+
+  if ((NULL == pstIncludes) || (0u == pstIncludes->uLen))
+  {
+    dao__oss_collect_tree_ex(pcRoot, "", DM_FALSE, DM_TRUE, pstExcludes, pstFiles, 0u);
+    return;
+  }
+  {
+    dao_sb_st stRel;
+    dao_sb_st stFull;
+    size_t uIdx = 0u;
+
+    dao_sb_init(&stRel);
+    dao_sb_init(&stFull);
+    for (uIdx = 0u; uIdx < pstIncludes->uLen; uIdx++)
+    {
+      dao_sv_st stParts;
+      bool_t bExcl = DM_FALSE;
+      const char *pcIso = NULL;
+
+      dao__oss_norm_rel_pattern(pstIncludes->ppcItems[uIdx], &stRel);
+      if ((0u == stRel.uLen) || (0 == strcmp(stRel.pcData, ".")))
+      {
+        dao__oss_collect_tree_ex(pcRoot, "", DM_FALSE, DM_TRUE, pstExcludes, pstFiles, 0u);
+        continue;
+      }
+      (void)dao_plat_path_join(&stFull, pcRoot, stRel.pcData);
+      if (DM_TRUE == dao_plat_path_is_symlink(stFull.pcData))
+      {
+        if (DM_FALSE == dao_sv_contains(pstFiles, stRel.pcData))
+        {
+          (void)dao_sv_push(pstFiles, stRel.pcData);
+        }
+        continue;
+      }
+      dao__oss_split_parts(stRel.pcData, &stParts);
+      bExcl = dao__oss_is_excluded_ex(stRel.pcData, &stParts, DM_TRUE, pstExcludes);
+      pcIso = dao__oss_isolated_cat_ex(&stParts, DM_TRUE);
+      dao_sv_free(&stParts);
+      if (DM_TRUE == bExcl)
+      {
+        continue;
+      }
+      if (NULL != pcIso)
+      {
+        if (DM_FALSE == dao_sv_contains(pstFiles, stRel.pcData))
+        {
+          (void)dao_sv_push(pstFiles, stRel.pcData);
+        }
+        continue;
+      }
+      if (DM_TRUE == dao_plat_path_is_dir(stFull.pcData))
+      {
+        dao__oss_collect_tree_ex(pcRoot, stRel.pcData, DM_FALSE, DM_TRUE, pstExcludes, pstFiles,
+                                 0u);
+      }
+      else if (DM_TRUE == dao_plat_path_is_file(stFull.pcData))
+      {
+        if (DM_FALSE == dao_sv_contains(pstFiles, stRel.pcData))
+        {
+          (void)dao_sv_push(pstFiles, stRel.pcData);
+        }
+      }
+    }
+    dao_sb_free(&stFull);
+    dao_sb_free(&stRel);
+  }
   return;
 }
 
@@ -754,7 +1062,13 @@ typedef struct dao__scan_ctx
   const char *pcRoot;
   const dao_kvlist_st *pstNonpub;
   const dao_sv_st *pstPrivTerms;
+  const dao_sv_st *pstSkipTermsPaths;
   dao_oss_report_st *pstRep;
+  bool_t bIsExternal;
+  size_t uMaxFileBytes;
+  size_t uTextFilesScanned;
+  size_t uBinarySkipped;
+  size_t uOversizeSkipped;
 } dao__scan_ctx_st;
 
 static void dao__oss_scan_nonpub_line(dm_in const dao__scan_ctx_st *pstCtx, dm_in const char *pcRel,
@@ -894,7 +1208,109 @@ static void dao__oss_scan_lines(dm_in const dao__scan_ctx_st *pstCtx, dm_in cons
   return;
 }
 
-static void dao__oss_scan_file(dm_in const dao__scan_ctx_st *pstCtx, dm_in const char *pcRel)
+static dao_err_code_et dao__oss_load_terms_toml(dm_in const char *pcPath, dm_in bool_t bExplicit,
+                                                dm_io dao_sv_st *pstOutTerms,
+                                                dm_io dao_sv_st *pstLoadedRealpaths,
+                                                dm_out dao_error_st *pstErr)
+{
+  char *pcRaw = NULL;
+  size_t uRawLen = 0u;
+  dao_json_st *pstDoc = NULL;
+  const dao_json_st *pstTerms = NULL;
+  dao_error_st stParseErr;
+  dao_sb_st stReal;
+  size_t uIdx = 0u;
+
+  if ((NULL == pcPath) || ('\0' == pcPath[0]))
+  {
+    return DAO_ERR_OK;
+  }
+  if (DM_FALSE == dao_plat_path_is_file(pcPath))
+  {
+    if (DM_TRUE == bExplicit)
+    {
+      return dao_err_set(pstErr, DAO_ERR_NOT_FOUND, "terms file not found: %s", pcPath);
+    }
+    return DAO_ERR_OK;
+  }
+  if (DM_OK != dm_fs_read_file(pcPath, DAO_OSS_DEFAULT_EXT_MAX_FILE_BYTES, &pcRaw, &uRawLen))
+  {
+    if (DM_TRUE == bExplicit)
+    {
+      return dao_err_set(pstErr, DAO_ERR_IO, "failed to read terms file: %s", pcPath);
+    }
+    return DAO_ERR_OK;
+  }
+  dao_err_clear(&stParseErr);
+  if (DAO_ERR_OK != dao_toml_parse(pcRaw, &pstDoc, &stParseErr))
+  {
+    dm_free(pcRaw);
+    return dao_err_set(pstErr, DAO_ERR_ARGS, "failed to parse terms file %s: %s", pcPath,
+                       stParseErr.acMessage);
+  }
+  dm_free(pcRaw);
+
+  pstTerms = dao_json_obj_get(pstDoc, "terms");
+  if ((NULL != pstTerms) && (DAO_JSON_ARR == pstTerms->eType))
+  {
+    for (uIdx = 0u; uIdx < pstTerms->u.stArr.uLen; uIdx++)
+    {
+      const dao_json_st *pstIt = pstTerms->u.stArr.ppstItems[uIdx];
+      if ((NULL != pstIt) && (DAO_JSON_STR == pstIt->eType) && ('\0' != pstIt->u.pcStr[0]) &&
+          (DM_FALSE == dao_sv_contains(pstOutTerms, pstIt->u.pcStr)))
+      {
+        (void)dao_sv_push(pstOutTerms, pstIt->u.pcStr);
+      }
+    }
+  }
+  dao_json_free(pstDoc);
+
+  if (NULL != pstLoadedRealpaths)
+  {
+    dao_sb_init(&stReal);
+    if (DAO_ERR_OK == dao_plat_path_realpath(pcPath, &stReal))
+    {
+      dao_path_norm_slashes(stReal.pcData);
+      if (DM_FALSE == dao_sv_contains(pstLoadedRealpaths, stReal.pcData))
+      {
+        (void)dao_sv_push(pstLoadedRealpaths, stReal.pcData);
+      }
+    }
+    dao_sb_free(&stReal);
+  }
+  return DAO_ERR_OK;
+}
+
+static bool_t dao__oss_is_loaded_terms_file(dm_in const char *pcFull,
+                                            dm_in const dao_sv_st *pstSkipTermsPaths)
+{
+  dao_sb_st stReal;
+  size_t uIdx = 0u;
+  bool_t bHit = DM_FALSE;
+
+  if ((NULL == pstSkipTermsPaths) || (0u == pstSkipTermsPaths->uLen))
+  {
+    return DM_FALSE;
+  }
+  dao_sb_init(&stReal);
+  if (DAO_ERR_OK == dao_plat_path_realpath(pcFull, &stReal))
+  {
+    dao_path_norm_slashes(stReal.pcData);
+    for (uIdx = 0u; uIdx < pstSkipTermsPaths->uLen; uIdx++)
+    {
+      if (0 == dao_plat_path_ncmp(stReal.pcData, pstSkipTermsPaths->ppcItems[uIdx],
+                                  strlen(pstSkipTermsPaths->ppcItems[uIdx]) + 1u))
+      {
+        bHit = DM_TRUE;
+        break;
+      }
+    }
+  }
+  dao_sb_free(&stReal);
+  return bHit;
+}
+
+static void dao__oss_scan_file(dm_io dao__scan_ctx_st *pstCtx, dm_in const char *pcRel)
 {
   dao_sv_st stParts;
   const char *pcIso = NULL;
@@ -908,7 +1324,7 @@ static void dao__oss_scan_file(dm_in const dao__scan_ctx_st *pstCtx, dm_in const
     dao_sv_free(&stParts);
     return;
   }
-  pcIso = dao__oss_isolated_cat(&stParts);
+  pcIso = dao__oss_isolated_cat_ex(&stParts, pstCtx->bIsExternal);
   dao_sv_free(&stParts);
   if (NULL != pcIso)
   {
@@ -935,12 +1351,45 @@ static void dao__oss_scan_file(dm_in const dao__scan_ctx_st *pstCtx, dm_in const
     dao_sb_free(&stFull);
     return;
   }
+  if (DM_TRUE == pstCtx->bIsExternal)
+  {
+    if (DM_TRUE == dao__oss_is_secret_filename(pcRel))
+    {
+      dao__finding_arg_st stArg = {pcRel, 0u, "secret-file", "forbidden-secret-file",
+                                   dao__oss_basename(pcRel)};
+      dao__oss_add_finding(pstCtx->pstRep, &stArg);
+      dao_sb_free(&stFull);
+      return;
+    }
+    if ((0 == dao_strcasecmp(dao__oss_basename(pcRel), ".dao-oss-terms.toml")) ||
+        (DM_TRUE == dao__oss_is_loaded_terms_file(stFull.pcData, pstCtx->pstSkipTermsPaths)))
+    {
+      dao_sb_free(&stFull);
+      return;
+    }
+  }
   if (DM_TRUE == dao__oss_is_binary_ext(stFull.pcData))
   {
+    pstCtx->uBinarySkipped++;
     dao_sb_free(&stFull);
     return;
   }
-  if (DM_OK != dm_fs_read_file(stFull.pcData, 0u, &pcBuf, &uLen))
+  if (pstCtx->uMaxFileBytes > 0u)
+  {
+    int64 i64Mt = 0;
+    uint64 u64Sz = 0u;
+    if ((DM_TRUE == dao_plat_file_mtime_size(stFull.pcData, &i64Mt, &u64Sz)) &&
+        (u64Sz > (uint64)pstCtx->uMaxFileBytes))
+    {
+      dao__finding_arg_st stArg = {pcRel, 0u, "read-error", "file-too-large",
+                                   "file exceeds max-file-bytes"};
+      dao__oss_add_finding(pstCtx->pstRep, &stArg);
+      pstCtx->uOversizeSkipped++;
+      dao_sb_free(&stFull);
+      return;
+    }
+  }
+  if (DM_OK != dm_fs_read_file(stFull.pcData, pstCtx->uMaxFileBytes, &pcBuf, &uLen))
   {
     dao__finding_arg_st stArg = {pcRel, 0u, "read-error", "io-error", "failed to read file"};
     dao__oss_add_finding(pstCtx->pstRep, &stArg);
@@ -948,8 +1397,9 @@ static void dao__oss_scan_file(dm_in const dao__scan_ctx_st *pstCtx, dm_in const
     return;
   }
   dao_sb_free(&stFull);
+  pstCtx->uTextFilesScanned++;
 
-  if (NULL != memchr(pcBuf, '\0', uLen))
+  if ((NULL != pcBuf) && (uLen > 0u) && (NULL != memchr(pcBuf, '\0', uLen)))
   {
     dao__finding_arg_st stArg = {pcRel, 0u, "encoding-error", "nul-byte-in-text",
                                  "NUL byte detected"};
@@ -957,32 +1407,46 @@ static void dao__oss_scan_file(dm_in const dao__scan_ctx_st *pstCtx, dm_in const
     dm_free(pcBuf);
     return;
   }
-  if (DM_FALSE == dao_utf8_valid(pcBuf, uLen))
+  if ((NULL != pcBuf) && (uLen > 0u) && (DM_FALSE == dao_utf8_valid(pcBuf, uLen)))
   {
     dao__finding_arg_st stArg = {pcRel, 0u, "encoding-error", "non-utf8-text", "non UTF-8 text"};
     dao__oss_add_finding(pstCtx->pstRep, &stArg);
     dm_free(pcBuf);
     return;
   }
-  dao__oss_scan_lines(pstCtx, pcRel, pcBuf);
-  dm_free(pcBuf);
+  if (NULL != pcBuf)
+  {
+    dao__oss_scan_lines(pstCtx, pcRel, pcBuf);
+    dm_free(pcBuf);
+  }
   return;
 }
 
-dao_err_code_et dao_oss_check(dm_in const char *pcRoot, dm_in bool_t bIncludeTop,
-                              dm_out dao_oss_report_st *pstOut, dm_out dao_error_st *pstErr)
+dao_err_code_et dao_oss_check_ex(dm_in const char *pcRoot,
+                                 dm_in const dao_oss_check_opt_st *pstOpt,
+                                 dm_out dao_oss_report_st *pstOut,
+                                 dm_out dao_oss_ext_meta_st *pstMeta,
+                                 dm_out dao_error_st *pstErr)
 {
   dao_sb_st stReal;
   dao_sb_st stTmp;
   dao_kvlist_st stNonpub;
   dao_sv_st stPrivTerms;
+  dao_sv_st stSkipTerms;
   dao_sv_st stFiles;
   dao__scan_ctx_st stCtx;
+  dao_oss_layout_et eLayout = DAO_OSS_LAYOUT_EXTERNAL;
+  bool_t bIncludeTop = (NULL != pstOpt) ? pstOpt->bIncludeTop : DM_TRUE;
   bool_t bHasTi = DM_FALSE;
   bool_t bHasYong = DM_FALSE;
+  dao_err_code_et eRc = DAO_ERR_OK;
   size_t uIdx = 0u;
 
   memset(pstOut, 0, sizeof(*pstOut));
+  if (NULL != pstMeta)
+  {
+    memset(pstMeta, 0, sizeof(*pstMeta));
+  }
   dao_sb_init(&stReal);
   dao_sb_init(&stTmp);
   if ((DAO_ERR_OK != dao_plat_path_realpath(pcRoot, &stReal)) ||
@@ -994,6 +1458,9 @@ dao_err_code_et dao_oss_check(dm_in const char *pcRoot, dm_in bool_t bIncludeTop
                        (NULL != pcRoot) ? pcRoot : "");
   }
   pstOut->pcRoot = dao_strdup_tag(stReal.pcData, DAO_MEM_TAG_CARD);
+  eLayout = dao_oss_detect_layout(stReal.pcData);
+  pstOut->bIsV5 = (DAO_OSS_LAYOUT_V5 == eLayout) ? DM_TRUE : DM_FALSE;
+
   bHasTi = ((DAO_ERR_OK == dao_plat_path_join(&stTmp, stReal.pcData, "ti")) &&
             (DM_TRUE == dao_plat_path_is_dir(stTmp.pcData)))
                ? DM_TRUE
@@ -1002,65 +1469,136 @@ dao_err_code_et dao_oss_check(dm_in const char *pcRoot, dm_in bool_t bIncludeTop
               (DM_TRUE == dao_plat_path_is_dir(stTmp.pcData)))
                  ? DM_TRUE
                  : DM_FALSE;
-  pstOut->bIsV5 = ((DM_TRUE == bHasTi) || (DM_TRUE == bHasYong)) ? DM_TRUE : DM_FALSE;
 
-  if (DM_TRUE == pstOut->bIsV5)
+  dao_kv_init(&stNonpub);
+  dao_sv_init(&stPrivTerms);
+  dao_sv_init(&stSkipTerms);
+  dao_sv_init(&stFiles);
+
+  if (DAO_OSS_LAYOUT_V5 == eLayout)
   {
     if (DM_TRUE == bHasTi)
     {
       dao__oss_walk_isolated(stReal.pcData, "ti", pstOut, 0u);
-    }
-    if (DM_TRUE == bHasYong)
-    {
-      dao__oss_walk_isolated(stReal.pcData, "yong", pstOut, 0u);
-    }
-  }
-  else
-  {
-    dao__oss_walk_isolated(stReal.pcData, "", pstOut, 0u);
-  }
-
-  dao_kv_init(&stNonpub);
-  if (DM_TRUE == pstOut->bIsV5)
-  {
-    if (DM_TRUE == bHasTi)
-    {
       dao__oss_walk_nonpub(stReal.pcData, "ti", &stNonpub, 0u);
     }
     if (DM_TRUE == bHasYong)
     {
+      dao__oss_walk_isolated(stReal.pcData, "yong", pstOut, 0u);
       dao__oss_walk_nonpub(stReal.pcData, "yong", &stNonpub, 0u);
     }
+    (void)dao_scan_load_all_private_terms(stReal.pcData, &stPrivTerms);
+  }
+  else if (DAO_OSS_LAYOUT_GENERIC_DAO == eLayout)
+  {
+    dao__oss_walk_isolated(stReal.pcData, "", pstOut, 0u);
+    dao__oss_walk_nonpub(stReal.pcData, "", &stNonpub, 0u);
+    (void)dao_scan_load_all_private_terms(stReal.pcData, &stPrivTerms);
   }
   else
   {
-    dao__oss_walk_nonpub(stReal.pcData, "", &stNonpub, 0u);
+    /* EXTERNAL 模式：自动加载目标仓 .dao-oss-terms.toml（若存在） */
+    if (DAO_ERR_OK == dao_plat_path_join(&stTmp, stReal.pcData, ".dao-oss-terms.toml"))
+    {
+      eRc = dao__oss_load_terms_toml(stTmp.pcData, DM_FALSE, &stPrivTerms, &stSkipTerms, pstErr);
+      if (DAO_ERR_OK != eRc)
+      {
+        goto cleanup;
+      }
+    }
   }
-  pstOut->uNonpublicIndexed = stNonpub.uLen;
 
-  dao_sv_init(&stPrivTerms);
-  (void)dao_scan_load_all_private_terms(stReal.pcData, &stPrivTerms);
+  /* 任意模式均支持显式 --terms-file 叠加加载 */
+  if ((NULL != pstOpt) && (NULL != pstOpt->pstTermsFiles))
+  {
+    for (uIdx = 0u; uIdx < pstOpt->pstTermsFiles->uLen; uIdx++)
+    {
+      eRc = dao__oss_load_terms_toml(pstOpt->pstTermsFiles->ppcItems[uIdx], DM_TRUE, &stPrivTerms,
+                                     &stSkipTerms, pstErr);
+      if (DAO_ERR_OK != eRc)
+      {
+        goto cleanup;
+      }
+    }
+  }
+
+  pstOut->uNonpublicIndexed = stNonpub.uLen;
   pstOut->uPrivateTermsLoaded = stPrivTerms.uLen;
 
-  dao_sv_init(&stFiles);
-  dao__oss_collect_whitelist(stReal.pcData, pstOut->bIsV5, bIncludeTop, &stFiles);
-  pstOut->uFilesScanned = stFiles.uLen;
+  if (DAO_OSS_LAYOUT_EXTERNAL == eLayout)
+  {
+    dao__oss_collect_external(stReal.pcData, pstOpt, &stFiles);
+  }
+  else
+  {
+    dao__oss_collect_whitelist(stReal.pcData, pstOut->bIsV5, bIncludeTop, &stFiles);
+  }
 
+  memset(&stCtx, 0, sizeof(stCtx));
   stCtx.pcRoot = stReal.pcData;
-  stCtx.pstNonpub = &stNonpub;
+  stCtx.pstNonpub = (DAO_OSS_LAYOUT_EXTERNAL == eLayout) ? NULL : &stNonpub;
   stCtx.pstPrivTerms = &stPrivTerms;
+  stCtx.pstSkipTermsPaths = &stSkipTerms;
   stCtx.pstRep = pstOut;
+  stCtx.bIsExternal = (DAO_OSS_LAYOUT_EXTERNAL == eLayout) ? DM_TRUE : DM_FALSE;
+  if ((NULL != pstOpt) && (pstOpt->uMaxFileBytes > 0u))
+  {
+    stCtx.uMaxFileBytes = pstOpt->uMaxFileBytes;
+  }
+  else if (DAO_OSS_LAYOUT_EXTERNAL == eLayout)
+  {
+    stCtx.uMaxFileBytes = DAO_OSS_DEFAULT_EXT_MAX_FILE_BYTES;
+  }
+
   for (uIdx = 0u; uIdx < stFiles.uLen; uIdx++)
   {
     dao__oss_scan_file(&stCtx, stFiles.ppcItems[uIdx]);
   }
 
+  if (DAO_OSS_LAYOUT_EXTERNAL == eLayout)
+  {
+    pstOut->uFilesScanned = stCtx.uTextFilesScanned;
+    if (0u == pstOut->uFilesScanned)
+    {
+      dao__finding_arg_st stArg = {".", 0u, "empty-scan-tree", "empty-scan-tree",
+                                   "0 scannable text files found in target directory"};
+      dao__oss_add_finding(pstOut, &stArg);
+    }
+  }
+  else
+  {
+    pstOut->uFilesScanned = stFiles.uLen;
+  }
+
+  if (NULL != pstMeta)
+  {
+    pstMeta->eLayout = eLayout;
+    pstMeta->uBinarySkipped = stCtx.uBinarySkipped;
+    pstMeta->uOversizeSkipped = stCtx.uOversizeSkipped;
+  }
+
+cleanup:
+  if (DAO_ERR_OK != eRc)
+  {
+    dao_oss_report_free(pstOut);
+  }
   dao_sv_free(&stFiles);
+  dao_sv_free(&stSkipTerms);
   dao_sv_free(&stPrivTerms);
   dao_kv_free(&stNonpub);
   dao_sb_free(&stTmp);
   dao_sb_free(&stReal);
-  return DAO_ERR_OK;
+  return eRc;
+}
+
+dao_err_code_et dao_oss_check(dm_in const char *pcRoot, dm_in bool_t bIncludeTop,
+                              dm_out dao_oss_report_st *pstOut, dm_out dao_error_st *pstErr)
+{
+  dao_oss_check_opt_st stOpt;
+
+  memset(&stOpt, 0, sizeof(stOpt));
+  stOpt.bIncludeTop = bIncludeTop;
+  return dao_oss_check_ex(pcRoot, &stOpt, pstOut, NULL, pstErr);
 }
 
 static void dao__norm_path_for_cmp(dm_in const char *pcIn, dm_out dao_sb_st *pstOut)
@@ -1268,6 +1806,14 @@ dao_err_code_et dao_oss_export(dm_in const char *pcRoot, dm_in const char *pcDes
   {
     eRc = dao_err_set(pstErr, DAO_ERR_NOT_FOUND, "source root not found: %s",
                       (NULL != pcRoot) ? pcRoot : "");
+    goto fail;
+  }
+  if (DAO_OSS_LAYOUT_EXTERNAL == dao_oss_detect_layout(stSrc.pcData))
+  {
+    eRc = dao_err_set(
+        pstErr, DAO_ERR_ARGS,
+        "oss-export only supports dao repos (v5/generic-dao); refusing external repo: %s",
+        stSrc.pcData);
     goto fail;
   }
   if ((DAO_ERR_OK != dao_plat_path_realpath(pcDestDir, &stDst)) || (0u == stDst.uLen))

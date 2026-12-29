@@ -13,8 +13,8 @@ preconditions:
   - 仓库用 Git / 私有 Git 远端并已装 .githooks/{commit-msg,pre-push}
   - 各岗用专属角色账号建单流转
 lifecycle: 在用
-version: 10
-derived_from: 统一提单与 Git 分支合入规范；v8–v9（DAO-105/122）；v10（DAO-129）对齐三层分支（main/trunk/proj/<name>）、两类小修、锁 2 保护 proj/* 与单向前同步
+version: 11
+derived_from: 统一提单与 Git 分支合入规范；v10（DAO-129）三层分支与锁 2；v11（DAO-142）补引擎 4 项机械硬拦与 commit-msg 左移查单正本
 ---
 # fa-code-branch-issue-merge 权威提单、分支演进与 Commit/合入硬门禁法
 
@@ -36,7 +36,7 @@ derived_from: 统一提单与 Git 分支合入规范；v8–v9（DAO-105/122）�
 2. 升级/修 Bug/发版前按原则 6 轻扫涉及模块运行日志与总账（豁免项明标）
 3. 合入前补齐 5 项资料（PRD/SOW/HLD/LLD/TC）与 `Docs-Map` 映射
 4. 测试期一题一单建 `bug` 单（分支内测填 `branch` 与 `parent_issue_key`，复发补四要素）
-5. 交测/合入前二次拉最新目标主干 `origin/<integration_branch>`（项目 `proj/<name>`、日常小修 `trunk`）过 `dao-code verify --require-ancestor origin/<integration_branch> --max-worktrees <K>`，按模板提交，`submit_dev` 回填 `root_cause`/`commit_sha`/`dev_evidence` 推 `REPORTER_VERIFY`，**须独立 QC 复测通过 + 独立 QA 审核通过双关全过**才推 `READY_TO_COMMIT`（获授权才可按单写合流队列合推 `<integration_branch>`），封版合 `main` 后推 `COMMITTED`
+5. 交测/合入前二次拉最新目标主干 `origin/<integration_branch>`（项目 `proj/<name>`、日常小修 `trunk`）过 `dao-code verify --require-ancestor origin/<integration_branch> --max-worktrees <5|7>`，按模板提交，`submit_dev` 回填 `root_cause`/`commit_sha`/`dev_evidence` 推 `REPORTER_VERIFY`，**须独立 QC 复测通过 + 独立 QA 审核通过双关全过**才推 `READY_TO_COMMIT`（获授权才可按单写合流队列合推 `<integration_branch>`），封版合 `main` 后推 `COMMITTED`
 6. 验收前独立 QA 全量过筛
 
 ## AI 做不到的
@@ -77,9 +77,16 @@ Reporter-Verify: <提单人复测结论与证据，或待复测>
 ```
 
 3. **Git Hook 硬门禁**（模板见 `yong/code-flow/qi/public/githooks/`）：
-   - `commit-msg`：放行 `Merge `/`Revert `；硬检 `[PROJ-NUM]` 及非空 `Issue:`/`Summary:`/`Verify:`（缺项非 0 拒）；缺 `Branch:` 告警放行。
+   - `commit-msg`：放行 `Merge `/`Revert `；硬检 `[PROJ-NUM]` 及非空 `Issue:`/`Summary:`/`Verify:`（缺项非 0 拒）；缺 `Branch:` 告警放行；格式通过后动态发现 `TRACKER_HUB_URL`（`env` → `git config dao.trackerHubUrl` → `dao vars`，纯本机/`DAO_HOOK_INTERNAL=1`/`DAO_SKIP_TRACKER_COMMIT=1` 跳过），对真实单号发 `1.5s` 超时 `GET /api/issues/<KEY>`，`404`/`ok:false` 首条提交即拒（不可达告警放行，`DAO_STRICT_COMMIT=1` 硬拒）。
    - `pre-push`：验非 Merge/Revert 带 `[PROJ-NUM]`，`TRACKER_HUB_URL` 可达时验单号存在（不可达告警，`DAO_STRICT_PUSH=1` 强拦）。
    - 安装：`bash <DAO_ROOT>/yong/code-flow/qi/public/githooks/install-hooks.sh <target_repo>`（设 `core.hooksPath .githooks`）。
+
+### 三、引擎 4 项机械硬拦截摘要（`DAO-142`，完整配置与 7 类阴阳豁免正本见 `qi-code-build-gates` 做法·五）
+
+- **配置归属**：仅在 `yong/code-flow/config.toml` `[gate]` 启用（`ti` 与非研发流默认全关 `0/false`）。
+- **Gate 1–2（按车次共享区 `5/7`/单共享支/车厢/水位）**：施工车厢 `<=5`（Boss `S-*` 升 `9`）`[GATE1_ACTIVE_CARRIAGE_CAP]`、1 车次 1 共享 worktree 上限 `1+3/5+1=5/7`（禁按人/单/返修/SHA，不硬死 `<=5`）且 `prunable==0` `[GATE1_WORKTREE_QUOTA]`、1 项目 1 共享支（未合 `proj/*`/`*-int` `<=1`）`[GATE1_INTEGRATION_BRANCH_CAP]`（第 2 条 P0 `[GATE_P0_WIP_EXCEEDED]`）；外部过 S5a 未出包满 `3`（明批 `5`）拦开新车 `[GATE2_RC_CUT_WATERGATE]`。
+- **Gate 3–4（左移查单/积压/清理）**：`start-task`（`1500ms`）+ `commit-msg`（`1.5s`）左移查 Tracker，拒假单 `[GATE3_TRACKER_ISSUE_NOT_FOUND]` 及 S5a 返修无单/滞留 `NEW`（`[GATE3_REWORK_MISSING_TRACKER_KEY]`/`[GATE3_TRACKER_STATUS_STILL_NEW]`，离线告警、`DAO_STRICT_TRACKER=1` 报 `[GATE3_TRACKER_UNREACHABLE]`）；同 `episode` S5a 未合积压 `>=2` 拦开新支 `[GATE4_S5A_MERGE_BACKLOG]`，合流/发版/清理 `finish` 硬验清理 `[GATE4_WORKTREE_CLEANUP_INCOMPLETE]`。
+- **防误杀底线与正反例**：只读/设计/QA/QC、非 Git、合流消债（`S5b`/`S6`/`S7`/`U5`）、`rework_of` 与首条 P0（`WIP<=1`）按 `qi-code-build-gates` 7 类阴阳豁免表放行，不卡死离线或只读任务。**正** = 满 3 车触 `[GATE2_RC_CUT_WATERGATE]` 先开 `S5b` 出包并 `worktree remove && prune` 过 Gate 4b 再开第 4 车；**反** = 本地堆 6 条未合 `*-int` 与僵尸 worktree 或用未建单的假号写码提交。
 
 ## 做到什么算好
 
@@ -97,4 +104,4 @@ Reporter-Verify: <提单人复测结论与证据，或待复测>
 
 ## 来源与继承
 
-- 挂 `dao-code-lifecycle`，联动 `fa-code-batch-train`、`shu-code-worktree-merge`、`shu-code-tc-tracker` 与 `yong/code-flow/qi/public/githooks/`；v8–v10（DAO-105–129）对齐三层分支 `main`/`trunk`/`proj/<name>`、两类小修与锁 2 保护 `proj/*`。
+- 挂 `dao-code-lifecycle`，联动 `fa-code-batch-train`、`shu-code-worktree-merge`、`shu-code-tc-tracker` 与 `yong/code-flow/qi/public/githooks/`；v8–v11（DAO-105–142）对齐三层分支与引擎 4 项机械硬拦。

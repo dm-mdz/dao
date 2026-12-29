@@ -14,8 +14,8 @@ preconditions:
   - 具备单向白名单导出脚本、dao oss-check 与仓外独立编译环境
   - 许可策略、商标保留与公网推送放行权已与用户对齐
 lifecycle: 在用
-version: 1
-derived_from: 基于跨平台双仓桌面/移动客户端连续 4 波开源实战闭环提炼
+version: 3
+derived_from: 基于跨平台双仓开源实战闭环；v2（DAO-145）补入仓第三方依赖许可防传染与锁文件精确哈希固定规则
 ---
 # fa-code-oss-release 跨平台开源发布、双许可防套皮、确定性脱敏与 R1 零证书 CI/草稿发版法
 
@@ -27,15 +27,17 @@ derived_from: 基于跨平台双仓桌面/移动客户端连续 4 波开源实�
 4. **日常 CI 与发版解耦 + R1 零证书草稿发版**：① `ci.yml` 全程 `permissions: contents: read`、**全文 0 `secrets.`、0 `pull_request_target`、仅用官方核心 Actions（0 三方 Marketplace Action）**；`ctest` 按 `test/` 存在性门控兼容公私仓；跨版 SDK 托管机运行时动态自适应部署目标不改仓库正本；无头 VM 排强硬件编解码用例并清桌面环境变量；② `release.yml` 仅 `v*` tag 或 `workflow_dispatch` 触发，建 `--draft` 草稿 Release，**上传前强验 `isDraft == true` 拒改已发版**，用 `${{ github.token }}` 鉴权（保持 0 `secrets.`）；云端只出无证书/无驱动产物（Linux `.deb`、标 `-no-vdd`/无驱动 Win 包），**苹果与正式代码签名私钥物理永留本机，本机签 DMG/完整包补传草稿由人点 Publish**。
 5. **导出门禁封闭白名单硬校验**：导出脚本（配 `dao oss-check`）内置 4 道硬拦：① 仓外临时目录导出树独立编译 `exit 0`；② 全树 0 隐私/硬路径/内网 IP/Team ID/官方包名/官方图标（SHA-256 校验）；③ `.github/workflows/*.yml` 封闭扫描（硬拦 `\bsecrets\.`、`\bpull_request_target\b`、非 `actions/(checkout|upload-artifact|download-artifact)@v\d+`、签名证书参数、缺 `--draft` 或 `isDraft` 守卫）；④ 拦遗留测试私钥文件（仅放行非行首 PEM 解析器常量）。
 6. **导出收口与交付留证**：推公前核 `dao oss-check`（`0 findings`）、导出脚本全部门禁 `exit 0` 与独立编译证；汇总导出树 commit、校验指纹与草稿 Release 链接呈用户拍板，**绝不越权公网 `git push` 或点 Publish**。
+7. **入仓第三方依赖许可合规与锁文件固定（`M-5`，零外部依赖纯仓 `N/A`）**：① **许可证白名单防传染**：非 GPL 的商业/MIT/Apache 主干**严禁**引入 `GPL`/`AGPL` 强传染组件（独立双许可客户端目录须经用户书面批准）；② **精确哈希/Commit 锁定**：包管理器锁文件与 Git 子模块必须锁定精确 commit SHA 或完整校验哈希，严禁浮动版本/分支；③ **入仓前置核查**：新增依赖前先过 `shu-code-security-audit-playbook` `Install-Script Gate`，并核查包体积与上游维护活跃度。
 
 ## 执行清单
 
 1. 核改动已私仓闭环与本机狗食，与用户对齐公网版本与商店错峰节奏
-2. 核双许可物理分界（宿主宽松许可 + 客户端完整 `GPL-3.0` + `NOTICE` 商标保留，按裁剪表豁免）
-3. 跑导出脚本完成 4 项确定性脱敏（Team/Bundle ID 模板、无 Alpha 占位图标零重叠、清内部单号重算哈希、剔三方测试私钥）
+2. `[仅公网开源发版/双许可适用]` 核双许可物理分界（宿主宽松许可 + 客户端完整 `GPL-3.0` + `NOTICE` 商标保留，按裁剪表豁免）
+3. `[仅公网开源发版适用]` 跑导出脚本完成 4 项确定性脱敏（Team/Bundle ID 模板、无 Alpha 占位图标零重叠、清内部单号重算哈希、剔三方测试私钥）
 4. 跑导出封闭门禁（仓外独立编译、全树零隐私、workflow 封闭白名单、0 测试私钥）与 `dao oss-check`（`0 findings`）
-5. 核 `release.yml` 仅产云端无证书草稿包，正式苹果/驱动签名包由本机签后补传草稿
-6. 汇总导出 commit、退出码、`sha256` 与草稿链接交用户拍板（禁越权推公或点 Publish）
+5. `[仅 GA 正式签发适用]` 核 `release.yml` 仅产云端无证书草稿包，正式苹果/驱动签名包由本机签后补传草稿
+6. 核新增第三方入仓依赖均过许可白名单、精确锁文件/commit 哈希与 `Install-Script Gate`（无新增填 N/A）
+7. `[仅公网开源发版适用]` 汇总导出 commit、退出码、`sha256` 与草稿链接交用户拍板（禁越权推公或点 Publish）
 
 ## AI 做不到的
 

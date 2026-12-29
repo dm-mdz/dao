@@ -72,21 +72,79 @@ fi
 SKIP_TASK="${DAO_HOOK_SKIP_TASK:-0}"
 
 # 3. Probe real Python (verify `import sys` to skip WindowsApps python3.exe stub)
+DAO_BIN_USE="${DAO_BIN:-}"
+if [ -z "${DAO_BIN_USE}" ]; then
+  if command -v dao >/dev/null 2>&1; then
+    DAO_BIN_USE="$(command -v dao)"
+  elif [ -x "${HOME:-}/.local/bin/dao.exe" ]; then
+    DAO_BIN_USE="${HOME}/.local/bin/dao.exe"
+  elif [ -x "${HOME:-}/.local/bin/dao" ]; then
+    DAO_BIN_USE="${HOME}/.local/bin/dao"
+  fi
+fi
+
 PY_BIN=""
-for _c in python3 python; do
+PY_ARG=""
+for _c in \
+  "${DAO_PYTHON:-}" \
+  "${MSYS_PYTHON:-}" \
+  "${MSYSTEM_PREFIX:+${MSYSTEM_PREFIX}/bin/python3}" \
+  "${MSYSTEM_PREFIX:+${MSYSTEM_PREFIX}/bin/python}" \
+  "${MINGW_PREFIX:+${MINGW_PREFIX}/bin/python3}" \
+  "${MINGW_PREFIX:+${MINGW_PREFIX}/bin/python}" \
+  python3 python py; do
+  [ -n "$_c" ] || continue
+  if [ "$_c" = "py" ]; then
+    if command -v py >/dev/null 2>&1 && py -3 -c "import sys" >/dev/null 2>&1; then
+      PY_BIN="py"
+      PY_ARG="-3"
+      break
+    fi
+    continue
+  fi
   if command -v "$_c" >/dev/null 2>&1 && "$_c" -c "import sys" >/dev/null 2>&1; then
+    PY_BIN="$_c"
+    break
+  elif [ -x "$_c" ] && "$_c" -c "import sys" >/dev/null 2>&1; then
     PY_BIN="$_c"
     break
   fi
 done
+if [ -z "${PY_BIN}" ] && [ -n "${DAO_BIN_USE}" ] && [ -x "${DAO_BIN_USE}" ]; then
+  _dao_vars_out=""
+  if [ -n "${DAO_ROOT_CFG:-}" ]; then
+    _dao_vars_out="$("${DAO_BIN_USE}" --root "${DAO_ROOT_CFG}" vars 2>/dev/null || true)"
+  fi
+  if [ -z "${_dao_vars_out}" ]; then
+    _dao_vars_out="$("${DAO_BIN_USE}" vars 2>/dev/null || true)"
+  fi
+  _var_py="$(printf '%s\n' "${_dao_vars_out}" | awk '$1=="MSYS_PYTHON" || $1=="PYTHON_EXE" {print $2; exit}' | tr -d '\r' || true)"
+  if [ -n "${_var_py}" ] && "${_var_py}" -c "import sys" >/dev/null 2>&1; then
+    PY_BIN="${_var_py}"
+  fi
+fi
+if [ -z "${PY_BIN}" ]; then
+  for _c in /ucrt64/bin/python3 /ucrt64/bin/python /mingw64/bin/python3 /mingw64/bin/python \
+            /opt/homebrew/bin/python3 /usr/local/bin/python3; do
+    if [ -x "$_c" ] && "$_c" -c "import sys" >/dev/null 2>&1; then
+      PY_BIN="$_c"
+      break
+    fi
+  done
+fi
 
 if [ -n "$PY_BIN" ]; then
-  export REPO_TOP IS_CODE_FLOW REQUIRE_TASK SKIP_TASK DAO_ROOT_CFG
-  exec "$PY_BIN" - "$MSG_FILE" <<'PYEOF'
+  export REPO_TOP IS_CODE_FLOW REQUIRE_TASK SKIP_TASK DAO_ROOT_CFG DAO_BIN_USE
+  exec "$PY_BIN" ${PY_ARG:+"$PY_ARG"} - "$MSG_FILE" <<'PYEOF'
 import glob
+import json
 import os
 import re
+import subprocess
 import sys
+import urllib.error
+import urllib.parse
+import urllib.request
 
 msg_path = sys.argv[1]
 repo_top = os.environ.get("REPO_TOP", os.getcwd())
@@ -269,6 +327,175 @@ if "Branch" not in found_headers:
         "(recommended: main / <release-tag> / <dev-branch>)",
         file=sys.stderr,
     )
+
+# DAO-142 Gate 3b: shift-left <=1.5s live tracker issue-existence check (skip when offline/unconfigured)
+if os.environ.get("DAO_SKIP_TRACKER_COMMIT", "").strip() not in ("1", "true", "TRUE", "yes"):
+    def _run_git_or_dao(args, timeout=4):
+        try:
+            p = subprocess.run(
+                args,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=timeout,
+                check=False,
+            )
+            return p.returncode, p.stdout, p.stderr
+        except (OSError, subprocess.SubprocessError):
+            return 1, "", ""
+
+    def _norm_url(raw):
+        val = (raw or "").strip().rstrip("/")
+        if not val or ("<" in val and ">" in val):
+            return ""
+        if not re.match(r"^https?://", val, re.IGNORECASE):
+            return ""
+        return val
+
+    def _parse_prefixes(raw):
+        out = set()
+        for part in re.split(r"[\s,;]+", (raw or "").strip()):
+            tok = part.strip().upper().rstrip("-")
+            if tok:
+                out.add(tok)
+        return out
+
+    def _resolve_prefixes(env_k, git_k):
+        ev = os.environ.get(env_k, "").strip()
+        if ev:
+            return _parse_prefixes(ev)
+        rc, out, _ = _run_git_or_dao(["git", "config", "--get", git_k])
+        return _parse_prefixes(out) if rc == 0 and out.strip() else set()
+
+    def _resolve_tracker():
+        ev = _norm_url(os.environ.get("TRACKER_HUB_URL", ""))
+        if ev:
+            return ev, "env:TRACKER_HUB_URL"
+        rc, out, _ = _run_git_or_dao(["git", "config", "--get", "dao.trackerHubUrl"])
+        gu = _norm_url(out) if rc == 0 else ""
+        if gu:
+            return gu, "git:dao.trackerHubUrl"
+        dbin = os.environ.get("DAO_BIN_USE", "").strip()
+        if dbin:
+            cands = []
+            if dao_root_cfg:
+                cands.append([dbin, "--root", dao_root_cfg, "--flow", "code-flow", "vars"])
+            if repo_top and repo_top != dao_root_cfg and os.path.isfile(os.path.join(repo_top, "ti", "config.toml")):
+                cands.append([dbin, "--root", repo_top, "--flow", "code-flow", "vars"])
+            cands.append([dbin, "--flow", "code-flow", "vars"])
+            for cmd in cands:
+                rc2, out2, _ = _run_git_or_dao(cmd, timeout=4)
+                if rc2 != 0:
+                    continue
+                for ln in out2.splitlines():
+                    m_u = re.match(r"^\s*TRACKER_HUB_URL\s+(\S+)\s*$", ln)
+                    if m_u:
+                        vu = _norm_url(m_u.group(1))
+                        if vu:
+                            return vu, "dao:vars"
+        return "", ""
+
+    dao_ledger_re = re.compile(
+        r"^[SRTGBDJ](?:0[1-9]|1[0-2])(?:0[1-9]|[12][0-9]|3[01])-[0-9]{6}(?:-[A-Za-z0-9_.-]+)?$"
+    )
+    non_tracker_compound_re = re.compile(
+        r"^(?:DM-GAP-[0-9]+(?:-[0-9]+)?|(?:TC|V)-[0-9]+(?:-[A-Za-z0-9]+)*)$"
+    )
+    shape_re = re.compile(r"^([A-Z][A-Z0-9_]*)-([0-9]+)$")
+    issue_tok_re = re.compile(
+        r"(?<![A-Za-z0-9_-])([A-Z][A-Z0-9_]*-[0-9]+(?:-[A-Za-z0-9_.-]+)*)(?![A-Za-z0-9_-])"
+    )
+    builtin_skip = frozenset(
+        {"BFT", "BOTFLOW", "CONV", "BATCH", "TC", "UTF", "SHA", "ISO", "RFC", "HTTP", "CVE"}
+    )
+    allow_pref = _resolve_prefixes("TRACKER_PROJECT_PREFIXES", "dao.trackerPrefixes")
+    ignore_pref = _resolve_prefixes("TRACKER_IGNORE_PREFIXES", "dao.trackerIgnorePrefixes")
+
+    def _is_tracker_key(tok):
+        if dao_ledger_re.match(tok) or non_tracker_compound_re.match(tok):
+            return False
+        m_s = shape_re.match(tok)
+        if not m_s:
+            return False
+        pref = m_s.group(1)
+        if pref in builtin_skip or pref in ignore_pref:
+            return False
+        if allow_pref and pref not in allow_pref:
+            return False
+        return True
+
+    check_keys = []
+    for tok in re.findall(r"\[([A-Z][A-Z0-9_]*-[0-9]+(?:-[A-Za-z0-9_.-]+)*)\]", subject):
+        if _is_tracker_key(tok) and tok not in check_keys:
+            check_keys.append(tok)
+    if "Issue" in found_headers:
+        for tok in issue_tok_re.findall(found_headers["Issue"]):
+            if _is_tracker_key(tok) and tok not in check_keys:
+                check_keys.append(tok)
+
+    if check_keys:
+        tracker_url, tracker_src = _resolve_tracker()
+        strict_commit = os.environ.get("DAO_STRICT_COMMIT", "").strip() in ("1", "true", "TRUE", "yes")
+        if tracker_url:
+            not_found = []
+            unreachable = []
+            for k in check_keys:
+                quoted = urllib.parse.quote(k, safe="")
+                req = urllib.request.Request(
+                    f"{tracker_url}/api/issues/{quoted}",
+                    headers={"Accept": "application/json"},
+                    method="GET",
+                )
+                try:
+                    with urllib.request.urlopen(req, timeout=1.5) as resp:
+                        body_txt = resp.read().decode("utf-8", errors="replace")
+                        if getattr(resp, "status", 200) == 200:
+                            try:
+                                data = json.loads(body_txt)
+                                if data.get("ok") is False:
+                                    not_found.append((k, data.get("error") or "ok=false"))
+                            except json.JSONDecodeError:
+                                unreachable.append((k, "invalid JSON"))
+                        else:
+                            unreachable.append((k, f"HTTP {getattr(resp, 'status', 0)}"))
+                except urllib.error.HTTPError as exc:
+                    if exc.code == 404:
+                        not_found.append((k, "HTTP 404"))
+                    else:
+                        unreachable.append((k, f"HTTP {exc.code}"))
+                except (urllib.error.URLError, TimeoutError, OSError) as exc:
+                    unreachable.append((k, str(exc)))
+
+            if not_found:
+                print("============================================================", file=sys.stderr)
+                print(
+                    "[dao commit-msg] COMMIT REJECTED (DAO-142 Gate 3b): unknown issue key(s) on tracker",
+                    file=sys.stderr,
+                )
+                print(f"  Tracker: {tracker_url} (source: {tracker_src})", file=sys.stderr)
+                for k, detail in not_found:
+                    print(f"  - {k}: {detail}", file=sys.stderr)
+                print(
+                    "Create/verify the real tracker ticket BEFORE committing (prevents phantom keys).",
+                    file=sys.stderr,
+                )
+                print("============================================================", file=sys.stderr)
+                sys.exit(1)
+
+            if unreachable:
+                print(
+                    f"[dao commit-msg] WARN: tracker unreachable at {tracker_url} "
+                    f"(source: {tracker_src}): {unreachable[0][0]} -> {unreachable[0][1]}",
+                    file=sys.stderr,
+                )
+                if strict_commit:
+                    print(
+                        "[dao commit-msg] COMMIT REJECTED because DAO_STRICT_COMMIT=1.",
+                        file=sys.stderr,
+                    )
+                    sys.exit(1)
 
 sys.exit(0)
 PYEOF

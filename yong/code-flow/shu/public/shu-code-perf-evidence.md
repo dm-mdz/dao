@@ -8,14 +8,14 @@ uses: [shu-code-minimal-highperf]
 roles: [核心, 前端壳, 移动, 测试]
 gates: [G-perf-measured]
 use_when: 针对性能指标不达标、页面卡顿、慢查询、连接池打满或内存增长开展实测优化、基准对比与防回归护栏建设时
-not_when: 尚未出现性能指标超标或真实瓶颈证据的提前微优化（无度量不优化）
+not_when: 日常功能开发、缺陷修复或尚未出现性能指标超标/真实慢卡瓶颈证据的常规任务（非专项性能调优闭环严禁选入卡链）
 problem_types: ["未测基线凭感觉盲目优化引入复杂代码", "把处于运行方差内的微小波动当成优化成功", "改动没带来明显提升却因沉没成本舍不得回滚", "未记录失败并回滚的优化点导致下季度重复踩坑", "不看EXPLAIN ANALYZE盲目加索引或调大连接池掩盖持锁根因", "缓存键漏租户视角导致串数据或无防击穿/负缓存打崩源库"]
 preconditions:
   - 已存在明确的性能 SLA/预算缺口或真实慢/卡/涨内存症状
   - 具备可在相同条件下重复执行的基线度量命令或 Profiler（合成 + RUM 视角）
   - 已有完整行为测试套件，确保优化不以牺牲正确性换速度
 lifecycle: 在用
-version: 1
+version: 2
 derived_from: 继承自 fa-code-verify；完整吸收 addyosmani/agent-skills performance-optimization 与 performance-checklist（5 步流/方差裁决/Neutral=Revert/废弃尝试台账/CWV/scheduler.yield/EXPLAIN ANALYZE/连接池/缓存防击穿与负缓存）
 ---
 # shu-code-perf-evidence 实测驱动性能优化、Neutral=Revert 与尝试台账术

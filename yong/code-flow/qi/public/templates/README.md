@@ -1,4 +1,8 @@
-# GUI 3-Mirror E2E Templates (`yong/code-flow/qi/public/templates/`)
+# Code-Flow Reusable Templates (`yong/code-flow/qi/public/templates/`)
+
+This directory separates two independent open-source-neutral template sets: (1) executable GUI 3-Mirror E2E harnesses at the directory root, and (2) concise `<=40L` on-demand IPD Markdown document skeletons under `docs/`.
+
+## Part A — GUI 3-Mirror E2E Templates
 
 Executable, open-source-neutral templates implementing the 3 interactive GUI verification mirrors defined in `yong/code-flow/shu/public/shu-code-e2e-penetration.md`.
 
@@ -41,3 +45,23 @@ gui_3mirror_receipt: dead_buttons=0 | console_rpc_errors=0 | reload_roundtrip=<d
 
 - **Applies to**: Interactive GUI changes on Desktop, Electron, Web, Mobile, and Tablet.
 - **Exempt**: Pure CLI tools, headless libraries, pure backend/C11 logic, and the 3 zero-behavior change classes (read-only Q&A/patrol, comment/format-only, single-line typo). Report `gui_3mirror_receipt: EXEMPT(<reason>)`.
+
+---
+
+## Part B — On-Demand IPD Document Skeletons (`docs/`)
+
+Concise `<= 40`-line Markdown templates referenced by `fa-code-stage-doc.md` for `medium`/`large` projects (`small` and `hotfix` are **100% exempt**). Never copy template bodies into rule cards.
+
+| Template | Stage / Lockpoint | Core Purpose |
+| --- | --- | --- |
+| `docs/SRS.md` | S1 / Lockpoint ① | Goal, Assumptions, Deferred Scope, `SR-xx`/`AR-xx` 3-level table, Given-When-Then ACs |
+| `docs/HLD.md` | S2 / Lockpoint ② | Layer/base ownership, public API isolation, full DFX (`DFM/DFR/DFS/DFT/DFU`), cross-platform parity |
+| `docs/LLD.md` | S2 / Lockpoint ② | State SSOT, C11 boundary hygiene, mandatory `业务链路装配表`, whitelist & delete-old targets |
+| `docs/ICD.md` | S2 / Lockpoint ② | Public API contract, **zero caller-business leakage declaration**, layered error codes, idempotency |
+| `docs/STP.md` | S3 / Lockpoint ③ | 5 black-box test methods plan, `>= 40%` negative/boundary/fault floor, TR5/S5b Go/No-Go exit |
+| `docs/STR.md` | S5b | Execution summary, `test_kind` ratio, P0/P1 `injected_stage` escape attribution, real-device evidence |
+| `docs/RELEASE_NOTES.md` | S6 (GA `main` tag) | Highlights, breaking changes/known limits, artifact `sha256` manifest, opt-in `N-1 -> N` upgrade/rollback |
+| `docs/PROJECT_GOALS.md` | S0–S1 (Project Goal) | `<= 40`L north-star outcomes, golden user journeys, anti-goals/out-of-scope & milestone pointers |
+| `docs/FEATURE_MAP.md` | S3 / S5b (QC Map) | 4-H2 living behavior verification map (`Sub-features`/`User POV`/`Driving & Side-Effects`/`Gotchas`) |
+
+> **Opt-In Compatibility & Rollback Rule**: All `N-1 -> N` compatibility, migration, and rollback sections (`HLD.md` DFU, `ICD.md`, `RELEASE_NOTES.md`) are **strictly per-project opt-in** — activated ONLY when Boss or a project explicitly declares an existing released/live baseline; early/greenfield/unlaunched projects explicitly mark them `N/A`.

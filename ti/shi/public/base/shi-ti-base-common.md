@@ -13,8 +13,8 @@ preconditions:
   - 已明确本岗身份标识（格式为「岗位·名字」）与所属业务流
   - 能通过工具或命令行调用本机 dao 引擎
 lifecycle: 在用
-version: 21
-derived_from: dao 0.2.1 L0 一线公共基线（v20 DAO-130；v21 DAO-133 用户绝对最高豁免权与四轨边界正本）
+version: 23
+derived_from: dao 0.2.1 L0 一线基线（v21–v23 DAO-133/141/143 两级 SHA-256、两态与异步交接）
 ---
 # shi-ti-base-common L0 一线干活公共基线
 
@@ -76,8 +76,8 @@ flowchart TD
    - **交快照即领下车厢**：交快照**立刻领下车厢**不坐等，返修切原会话续修；交付后配合一致性核对，轻职能 `≤ 3` 人组长主干兼统筹。
    - **防残缺读盘**：压后核 `post_compact_capsule`；遇 `kernel_fallback`/0 正文先 `read_file` 交接单/`STATE.md`/白板禁盲猜，缺指针/遇阻显式唤醒上游（`shu-ti-handoff`/`shu-ti-agent-doc-craft`）。
 5. **S2 防僵死、显式 `--stage`/体量锁定与提审前 10 秒自检**：
-   - 命令硬超时、60 秒止损与防僵死唤醒守恒见 `shi-ti-harness-default` 原则 4；**完工提审/遇阻/补发/关单 4 类关键交接节点必显式唤醒上游，禁只回消息不唤醒进 `IDLE`**（双向显式唤醒与 `[no-wake]` 防反复唤醒守 `shu-ti-handoff`；交 QA 仅交证据指针与任务号，禁向 1 号槽塞辩解）；**开任务必显式传 `--stage <S0..S7|U1..U5>`、严格遵照派单锁定 `scale`（带 `expected_scale`/`parent_task` 禁自降 `scale=small`）并核 `active_redlines`**，宽泛授权或用户当轮明令/豁免经 4 字段《明确放行令》透传（`shu-ti-handoff`，防 AI 自越权）。
-   - **`finish` 前 10 秒核 3 项**：① 开关/枚举字面量核源码；② 并行白名单 0 交集；③ `ti/coupled.toml` 下游核齐；PS5.1 非 ASCII 用 UTF-8 或 `python -X utf8`。
+   - 命令硬超时、60 秒止损与防僵死见 `shi-ti-harness-default` 原则 4；**完工提审/遇阻/补发/关单 4 类节点必显式唤醒上游禁进 `IDLE`**（`<3000B` 指针、自动唤醒禁双发、`[no-wake]` 及**测审退回按原件/原表交 `1:1` 闭环清单**守 `shu-ti-handoff`；交 QA 仅交指针禁向 1 号槽塞辩解）；**开任务必传 `--stage <S0..S7|U1..U5>`、遵派单锁 `scale`（带 `expected_scale`/`parent_task` 禁自降 `scale=small`）核 `active_redlines`**，宽泛授权或当轮明令经 4 字段《明确放行令》透传（`shu-ti-handoff`，防 AI 自越权）。
+   - **60 秒互核**：① 路径/命令/表名核源码与 `commit`/版本（两级 SHA-256 见 `shu-ti-acceptance-terms`，`outputs[]` 限 1–4 终交付）；② 0 交集；③ `ti/coupled.toml` 核齐；PS5.1 用 UTF-8/`python -X utf8`。
 6. **白名单、洁净与锁**：只改白名单（微扩/`[tiny-hotfix]` 守 `shu-ti-boundary-whitelist`），不删原件、资源必收；**禁向用户桌面写临时脚本/日志/中间文件**（落系统临时目录，明示交付物豁免）；加锁禁绕锁，缺口 `dao report-gap`（私有包 `dao draft`）；临时单放 `tmp/`。
 7. **双硬标与外模**：报 `done/total`、`[L1单测/回环]`/`[L2联调]`/`[L3真机]`、`coverage`/`tier`/`doubles`；硬件先探针（`BLOCKED_HW`）；外模优先 `safetensors`/`gguf`，禁未验运行 `pickle`、外部脚本或来源不明安装包，下载核来源与 SHA-256。
 
@@ -89,7 +89,7 @@ flowchart TD
 4. 实跑守 `shi-ti-harness-default` 防僵死、四轨边界与 GUI 真人操作、硬件先探针、外模核 SHA-256
 5. 交前自查清零，核合 `trunk` 前真机实图、无伪造桩、0 写桌面临时文件，**`finish` 前 10 秒核 3 项（字面量/交集/`coupled.toml`）**，守 `shu-ti-acceptance-terms`
 6. `dao finish` 核 `claim_vs_actual`（直接/间接、`done/total`、`[L1/L2/L3]`、`coverage`/`tier`/`doubles`）；红区写 `≤ 2 KB` 交接单
-7. 按 `shu-ti-handoff` 写指纹交 `≤ 20` 行电报体回报并回收进程，**4 类交接必显式唤醒禁进 `IDLE`**；交快照即领下车厢
+7. 按 `shu-ti-handoff` 写 `commit`/版本交 `≤ 20` 行回报并回收进程，**4 类与异步跨队交接必显式唤醒禁 `IDLE`**；交快照领下车厢
 
 ## AI 做不到的
 
@@ -131,4 +131,4 @@ dao --root "$DAO_ROOT" --flow <flow> --name "<岗位·名字>" finish achieved=�
 
 ## 来源与继承
 
-- 挂 `shi-ti-base-roles` 下，引 `dao-ti-01..03`/`shu-ti-handoff`/`shu-ti-acceptance-terms`/`qi-ti-dao-engine`；v21（DAO-133）。
+- 挂 `shi-ti-base-roles` 下，引 `dao-ti-01..03`/`shu-ti-handoff`/`shu-ti-acceptance-terms`/`qi-ti-dao-engine`；v22（DAO-141）。

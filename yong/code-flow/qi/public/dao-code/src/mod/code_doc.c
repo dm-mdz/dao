@@ -97,6 +97,114 @@ static bool_t dc__life_parse(dm_in const char *pcStr, dm_out dc__doc_life_et *pe
   return DM_FALSE;
 }
 
+bool_t dc_doc_type_valid(dm_in const char *pcType)
+{
+  if (NULL == pcType)
+  {
+    return DM_FALSE;
+  }
+  return ((0 == strcmp(pcType, "SOW")) || (0 == strcmp(pcType, "PRD")) ||
+          (0 == strcmp(pcType, "HLD")) || (0 == strcmp(pcType, "LLD")) ||
+          (0 == strcmp(pcType, "ICD")) || (0 == strcmp(pcType, "STP")) ||
+          (0 == strcmp(pcType, "STR")) || (0 == strcmp(pcType, "RN")) ||
+          (0 == strcmp(pcType, "OTHER")))
+             ? DM_TRUE
+             : DM_FALSE;
+}
+
+static void dc__doc_copy_req_ids(dm_io dc_sv_st *pstDst, dm_in const dc_json_st *pstArr)
+{
+  size_t uIdx = 0u;
+
+  if ((NULL == pstArr) || (DC_JSON_ARR != pstArr->eType))
+  {
+    return;
+  }
+  dc_sv_free(pstDst);
+  dc_sv_init(pstDst);
+  for (uIdx = 0u; uIdx < pstArr->u.stArr.uLen; uIdx++)
+  {
+    const dc_json_st *pstIt = pstArr->u.stArr.ppstItems[uIdx];
+    if ((NULL != pstIt) && (DC_JSON_STR == pstIt->eType) && ('\0' != pstIt->u.stStr.pcData[0]))
+    {
+      (void)dc_sv_push(pstDst, pstIt->u.stStr.pcData);
+    }
+  }
+  return;
+}
+
+static dc_err_code_et dc__doc_validate_req_ids(dm_in const dc_json_st *pstArgs,
+                                               dm_out const dc_json_st **ppstArrOut,
+                                               dm_out dc_error_st *pstErr)
+{
+  const dc_json_st *pstArr = dc_json_obj_get(pstArgs, "req_ids");
+  size_t uIdx = 0u;
+
+  *ppstArrOut = NULL;
+  if ((NULL == pstArr) || (DC_JSON_NULL == pstArr->eType))
+  {
+    return DC_ERR_OK;
+  }
+  if (DC_JSON_ARR != pstArr->eType)
+  {
+    return dc_err_set(pstErr, DC_ERR_ARGS, "req_ids must be an array of requirement IDs");
+  }
+  if (pstArr->u.stArr.uLen > 256u)
+  {
+    return dc_err_set(pstErr, DC_ERR_ARGS, "req_ids exceeds max 256 items");
+  }
+  for (uIdx = 0u; uIdx < pstArr->u.stArr.uLen; uIdx++)
+  {
+    const dc_json_st *pstIt = pstArr->u.stArr.ppstItems[uIdx];
+    if ((NULL == pstIt) || (DC_JSON_STR != pstIt->eType) || (0u == pstIt->u.stStr.uLen) ||
+        (pstIt->u.stStr.uLen > 64u) || (DM_FALSE == dc_id_valid_entity(pstIt->u.stStr.pcData)))
+    {
+      return dc_err_set(pstErr, DC_ERR_ARGS,
+                        "req_ids[%zu] must be a valid entity ID (1..64B, e.g. SR-01)", uIdx);
+    }
+  }
+  *ppstArrOut = pstArr;
+  return DC_ERR_OK;
+}
+
+static dc_err_code_et dc__doc_validate_change_impact(dm_in const dc_json_st *pstArgs,
+                                                     dm_out const dc_json_st **ppstObjOut,
+                                                     dm_out dc_error_st *pstErr)
+{
+  static const char *const s_apcKeys[4] = {"modules", "code", "tcs", "compat"};
+  const dc_json_st *pstObj = dc_json_obj_get(pstArgs, "change_impact");
+  size_t uIdx = 0u;
+
+  *ppstObjOut = NULL;
+  if ((NULL == pstObj) || (DC_JSON_OBJ != pstObj->eType))
+  {
+    (void)dc_err_set(pstErr, DC_ERR_ARGS,
+                     "doc.revise requires structured change_impact object");
+    dc_err_hint(pstErr,
+                "doc.revise after ARCHIVED requires "
+                "change_impact={\"modules\":\"...\",\"code\":\"...\",\"tcs\":\"...\","
+                "\"compat\":\"...|N/A\"}");
+    return DC_ERR_ARGS;
+  }
+  for (uIdx = 0u; uIdx < 4u; uIdx++)
+  {
+    const dc_json_st *pstVal = dc_json_obj_get(pstObj, s_apcKeys[uIdx]);
+    if ((NULL == pstVal) || (DC_JSON_STR != pstVal->eType) ||
+        (0u == dc_utf8_trimmed_count(pstVal->u.stStr.pcData)) || (pstVal->u.stStr.uLen > 500u))
+    {
+      (void)dc_err_set(pstErr, DC_ERR_ARGS,
+                       "change_impact.%s must be a non-empty string (<=500B)", s_apcKeys[uIdx]);
+      dc_err_hint(pstErr,
+                  "doc.revise after ARCHIVED requires "
+                  "change_impact={\"modules\":\"...\",\"code\":\"...\",\"tcs\":\"...\","
+                  "\"compat\":\"...|N/A\"}");
+      return DC_ERR_ARGS;
+    }
+  }
+  *ppstObjOut = pstObj;
+  return DC_ERR_OK;
+}
+
 void dc__doc_state_init(dm_out dc__doc_state_st *pstS)
 {
   memset(pstS, 0, sizeof(*pstS));
@@ -117,6 +225,8 @@ void dc__doc_state_free(dm_io dc__doc_state_st *pstS)
     dc_mem_free(pstS->pstDocs[uIdx].pcDocType);
     dc_mem_free(pstS->pstDocs[uIdx].pcRelPath);
     dc_mem_free(pstS->pstDocs[uIdx].pcTitle);
+    dc_sv_free(&pstS->pstDocs[uIdx].stReqIds);
+    dc_json_free(pstS->pstDocs[uIdx].pstLastChangeImpact);
   }
   dc_mem_free(pstS->pstDocs);
   dc_idx_free(&pstS->stDocIdx);
@@ -194,6 +304,9 @@ static void dc__fold_doc_meta(dm_io dc__doc_state_st *pstS, dm_in const dc_event
       pstDoc->pcTitle = dc_strdup(dc_jget_str(pstD, "title"), DC_MEM_TAG_DOC);
       pstDoc->i64Version = dc_jget_int(pstD, "version", 1);
       pstDoc->eLife = DC_DL_DRAFT;
+      dc_sv_init(&pstDoc->stReqIds);
+      dc__doc_copy_req_ids(&pstDoc->stReqIds, dc_json_obj_get(pstD, "req_ids"));
+      pstDoc->pstLastChangeImpact = NULL;
       (void)dc_idx_upsert(&pstS->stDocIdx, pcId, u32Idx);
     }
   }
@@ -218,9 +331,20 @@ static void dc__fold_doc_meta(dm_io dc__doc_state_st *pstS, dm_in const dc_event
   {
     if (DM_TRUE == dc_idx_find(&pstS->stDocIdx, pcId, &u32Idx))
     {
+      const dc_json_st *pstImp = dc_json_obj_get(pstD, "change_impact");
+      const dc_json_st *pstReqs = dc_json_obj_get(pstD, "req_ids");
       pstS->pstDocs[u32Idx].i64Version =
           dc_jget_int(pstD, "version", pstS->pstDocs[u32Idx].i64Version + 1);
       pstS->pstDocs[u32Idx].eLife = DC_DL_DRAFT;
+      if ((NULL != pstImp) && (DC_JSON_OBJ == pstImp->eType))
+      {
+        dc_json_free(pstS->pstDocs[u32Idx].pstLastChangeImpact);
+        pstS->pstDocs[u32Idx].pstLastChangeImpact = dc_json_clone(pstImp);
+      }
+      if ((NULL != pstReqs) && (DC_JSON_ARR == pstReqs->eType))
+      {
+        dc__doc_copy_req_ids(&pstS->pstDocs[u32Idx].stReqIds, pstReqs);
+      }
     }
   }
   return;
@@ -536,6 +660,11 @@ dc_json_st *dc__doc_to_json(dm_in const dc__doc_st *pstD)
   };
 
   (void)dc_jpack(pstObj, astF, sizeof(astF) / sizeof(astF[0]));
+  dc_jset_sv(pstObj, "req_ids", &pstD->stReqIds);
+  if (NULL != pstD->pstLastChangeImpact)
+  {
+    (void)dc_json_obj_set(pstObj, "change_impact", dc_json_clone(pstD->pstLastChangeImpact));
+  }
   return pstObj;
 }
 
@@ -643,6 +772,7 @@ static dc_err_code_et dc__doc_register(dm_in const dc_exec_ctx_st *pstExec,
   const char *pcType = NULL;
   const char *pcRel = NULL;
   const char *pcTitle = NULL;
+  const dc_json_st *pstReqIds = NULL;
   const dc_jfield_spec_st astSp[] = {
       {"doc_id", DC_JF_OPT_STR, &pcDocIdOpt, 0u},
       {"doc_type", DC_JF_STR, &pcType, 1u},
@@ -657,6 +787,17 @@ static dc_err_code_et dc__doc_register(dm_in const dc_exec_ctx_st *pstExec,
   uint32 u32Dummy = 0u;
   dc_err_code_et eRc = dc_jextract(pstArgs, astSp, sizeof(astSp) / sizeof(astSp[0]), pstErr);
 
+  if (DC_ERR_OK != eRc)
+  {
+    return eRc;
+  }
+  if (DM_FALSE == dc_doc_type_valid(pcType))
+  {
+    (void)dc_err_set(pstErr, DC_ERR_ARGS, "invalid doc_type: %s", pcType);
+    dc_err_hint(pstErr, "doc_type must be one of: SOW|PRD|HLD|LLD|ICD|STP|STR|RN|OTHER");
+    return DC_ERR_ARGS;
+  }
+  eRc = dc__doc_validate_req_ids(pstArgs, &pstReqIds, pstErr);
   if (DC_ERR_OK != eRc)
   {
     return eRc;
@@ -705,6 +846,8 @@ static dc_err_code_et dc__doc_register(dm_in const dc_exec_ctx_st *pstExec,
             DC_JP_S("title", pcTitle),
             DC_JP_I("version", 1),
             DC_JP_S("lifecycle", "DRAFT"),
+            DC_JP_J("req_ids",
+                    (NULL != pstReqIds) ? dc_json_clone(pstReqIds) : dc_json_new_arr()),
         };
         (void)dc_jpack(pstData, astD, sizeof(astD) / sizeof(astD[0]));
         eRc = dc_store_append(stLogPath.pcData, &stMeta, pstData, &stS.u64LastSeq, pstErr);
@@ -748,6 +891,12 @@ static dc_err_code_et dc__doc_build_meta_ev(dm_in const dc__doc_call_st *pstC,
     if ((NULL == pcType) || (0u == dc_utf8_trimmed_count(pcType)))
     {
       return dc_err_set(pstErr, DC_ERR_ARGS, "missing doc_type");
+    }
+    if (DM_FALSE == dc_doc_type_valid(pcType))
+    {
+      (void)dc_err_set(pstErr, DC_ERR_ARGS, "invalid doc_type: %s", pcType);
+      dc_err_hint(pstErr, "doc_type must be one of: SOW|PRD|HLD|LLD|ICD|STP|STR|RN|OTHER");
+      return DC_ERR_ARGS;
     }
     if (DC_DL_ARCHIVED == pstDoc->eLife)
     {
@@ -798,10 +947,29 @@ static dc_err_code_et dc__doc_build_meta_ev(dm_in const dc__doc_call_st *pstC,
   {
     return dc_err_set(pstErr, DC_ERR_CONFLICT, "only ARCHIVED doc can be revised: %s", pcDocId);
   }
-  *ppcKind = "doc_revised";
-  dc_jset_str(pstData, "doc_id", pcDocId);
-  dc_jset_int(pstData, "version", pstDoc->i64Version + 1);
-  dc_jset_str(pstData, "lifecycle", "DRAFT");
+  {
+    const dc_json_st *pstImpact = NULL;
+    const dc_json_st *pstReqIds = NULL;
+    dc_err_code_et eImpRc = dc__doc_validate_change_impact(pstC->pstArgs, &pstImpact, pstErr);
+    if (DC_ERR_OK != eImpRc)
+    {
+      return eImpRc;
+    }
+    eImpRc = dc__doc_validate_req_ids(pstC->pstArgs, &pstReqIds, pstErr);
+    if (DC_ERR_OK != eImpRc)
+    {
+      return eImpRc;
+    }
+    *ppcKind = "doc_revised";
+    dc_jset_str(pstData, "doc_id", pcDocId);
+    dc_jset_int(pstData, "version", pstDoc->i64Version + 1);
+    dc_jset_str(pstData, "lifecycle", "DRAFT");
+    (void)dc_json_obj_set(pstData, "change_impact", dc_json_clone(pstImpact));
+    if (NULL != pstReqIds)
+    {
+      (void)dc_json_obj_set(pstData, "req_ids", dc_json_clone(pstReqIds));
+    }
+  }
   return DC_ERR_OK;
 }
 

@@ -367,7 +367,8 @@ typedef enum dao_rw_act
 {
   DAO_RW_ACT_ALLOW = 0,
   DAO_RW_ACT_DIRECTOR_TRIAGE = 1,
-  DAO_RW_ACT_BOSS_ESCALATE = 2
+  DAO_RW_ACT_DIRECTOR_P0_UNLOCK = 2,
+  DAO_RW_ACT_BOSS_ESCALATE = 3
 } dao_rw_act_et;
 
 typedef enum dao_settled_tag
@@ -376,7 +377,8 @@ typedef enum dao_settled_tag
   DAO_TAG_DIR_UNLOCK = 1,
   DAO_TAG_BOSS_UNLOCK = 2,
   DAO_TAG_DIR_TOLERATE = 3,
-  DAO_TAG_BOSS_TOLERATE = 4
+  DAO_TAG_BOSS_TOLERATE = 4,
+  DAO_TAG_DIR_P0_NEW_ROOT_UNLOCK = 5
 } dao_settled_tag_et;
 
 typedef struct dao_rework_eval
@@ -390,6 +392,22 @@ typedef struct dao_rework_eval
   dao_sb_st stMessage;
 } dao_rework_eval_st;
 
+typedef enum dao_rw_oom_point
+{
+  DAO_RW_OOM_NONE = 0,
+  DAO_RW_OOM_FAILS_REALLOC = 1,
+  DAO_RW_OOM_KEY_INSERT = 2,
+  DAO_RW_OOM_PRIOR_MERGE = 3,
+  DAO_RW_OOM_FOLD_REVIEW_GROW = 4,
+  DAO_RW_OOM_FOLD_EXTRA_PROBS = 5,
+  DAO_RW_OOM_OVERLAP_PUSH = 6,
+  DAO_RW_OOM_REVIEW_BUILD = 7,
+  DAO_RW_OOM_REVIEW_CLONE = 8,
+  DAO_RW_OOM_PATH_NORM = 9
+} dao_rw_oom_point_et;
+
+void dao_rework_test_set_oom_point(dm_in dao_rw_oom_point_et ePoint);
+dao_rw_oom_point_et dao_rework_test_get_oom_point(void);
 void dao_rework_eval_free(dm_io dao_rework_eval_st *pstEval);
 void dao_rework_parse_settled_tag(dm_in const char *pcContent,
                                   dm_out dao_settled_tag_et *peOutTag,
@@ -416,7 +434,9 @@ dao_err_code_et dao_rework_check_finish(dm_in const dao_call_ctx_st *pstC,
                                         dm_out dao_error_st *pstErr);
 void dao_rework_attach_review_breaker(dm_in const dao_call_ctx_st *pstC,
                                       dm_in const dao_task_st *pstTask,
-                                      dm_in dao_prob_level_et eCurLv,
+                                      dm_in dao_prob_level_et eCurLv, dm_in bool_t bCurSevere,
+                                      dm_in bool_t bCurPriorP0Closed,
+                                      dm_in const dao_json_st *pstCurNormProbs,
                                       dm_io dao_json_st *pstOut);
 
 /* 会话核心门禁模块（dao_session_gates.c） */
@@ -488,8 +508,14 @@ dao_err_code_et dao_gate_check_finish_hard_consistency(dm_in const dao_call_ctx_
                                                        dm_in const dao_json_st *pstArgs,
                                                        dm_io dao_finish_gates_st *pstGates,
                                                        dm_in const dao_sv_st *pstOutPaths,
+                                                       dm_io dao_sv_st *pstNotices,
                                                        dm_out dao_error_st *pstErr);
+void dao_gate_attach_role_drift_start_ex(dm_in const dao_call_ctx_st *pstC,
+                                         dm_in const char *pcActorTier,
+                                         dm_in const char *pcEpisode,
+                                         dm_io dao_json_st *pstOut);
 void dao_gate_attach_role_drift_start(dm_in const dao_call_ctx_st *pstC,
+                                      dm_in const char *pcActorTier,
                                       dm_io dao_json_st *pstOut);
 void dao_gate_attach_role_drift_select(dm_in const dao_call_ctx_st *pstC,
                                        dm_in const dao_task_st *pstT,
@@ -561,6 +587,52 @@ dao_err_code_et dao_eng_usage(dm_io dao_call_ctx_st *pstC, dm_in const dao_json_
                               dm_out dao_json_st **ppstOut, dm_out dao_error_st *pstErr);
 dao_err_code_et dao_eng_status(dm_io dao_call_ctx_st *pstC, dm_in const dao_json_st *pstArgs,
                                dm_out dao_json_st **ppstOut, dm_out dao_error_st *pstErr);
+
+/* DAO-144: 纯通用 AI 语义评估钩子客户端（dao_judge_hook.c，BF-868 POST /api/v1/ai/eval） */
+typedef enum dao_judge_verdict
+{
+  DAO_JUDGE_DISABLED = 0,
+  DAO_JUDGE_PASS = 1,
+  DAO_JUDGE_FAIL = 2,
+  DAO_JUDGE_FALLBACK = 3
+} dao_judge_verdict_et;
+
+typedef struct dao_judge_eval_req
+{
+  const char *pcPrompt;         /* 自包含提示词（纯通用字符串，无私有 HTTP 字段） */
+  const dao_json_st *pstInput;  /* 通用 JSON 输入对象（可为 NULL -> {}） */
+  const dao_json_st *pstSchema; /* 可选 JSON Schema（NULL -> 默认 verdict/reason_code/explanation） */
+} dao_judge_eval_req_st;
+
+typedef struct dao_judge_eval_res
+{
+  dao_judge_verdict_et eVerdict;
+  char acReasonCode[64];
+  char acExplanation[256];
+  char acAuditId[96];
+  int64 i64ElapsedMs;
+} dao_judge_eval_res_st;
+
+bool_t dao_judge_hook_is_active(dm_in const dao_config_st *pstCfg);
+dao_err_code_et dao_judge_hook_eval(dm_in const dao_config_st *pstCfg,
+                                    dm_in const dao_judge_eval_req_st *pstReq,
+                                    dm_out dao_judge_eval_res_st *pstRes,
+                                    dm_io dao_sv_st *pstNotices,
+                                    dm_out dao_error_st *pstErr);
+
+/* DAO-142: 4 项机械硬拦截门禁（dao_code_gates.c） */
+dao_err_code_et dao_code_gates_check_start(dm_in const dao_call_ctx_st *pstC,
+                                           dm_in const dao_json_st *pstArgs,
+                                           dm_in const dao_task_st *pstReworkFrom,
+                                           dm_io dao_sv_st *pstNotices,
+                                           dm_out dao_error_st *pstErr);
+dao_err_code_et dao_code_gates_check_finish(dm_in const dao_call_ctx_st *pstC,
+                                            dm_in const dao_task_st *pstTask,
+                                            dm_in const dao_json_st *pstArgs,
+                                            dm_io dao_sv_st *pstNotices,
+                                            dm_out dao_error_st *pstErr);
+void dao_code_gates_append_notices(dm_in const dao_sv_st *pstNotices,
+                                   dm_io dao_json_st *pstOutObj);
 
 /* ==========================================================================
  * 5. 评价、溯源与待判断模块（dao_review.c）
@@ -809,6 +881,7 @@ void dao_probe_auto_hook_ex(dm_io dao_call_ctx_st *pstC, dm_in const dao_task_st
 void dao_probe_load_chain_fixed_map(dm_in const dao_record_store_st *pstStore,
                                     dm_in const char *pcTaskId, dm_io dao_kvlist_st *pstOutMap);
 #define DAO_GIT_DIRTY_HASH_MAX_FILES 128u
+#define DAO_GIT_GITLINK_MAX_FILES 16u
 #define DAO_GIT_DIRTY_HASH_MAX_FILE_BYTES ((uint64)32u * 1024u * 1024u)
 
 typedef struct dao_git_dirty_snap
@@ -818,6 +891,8 @@ typedef struct dao_git_dirty_snap
   dao_sb_st stHead;
   dao_sv_st stFiles;
   dao_kvlist_st stHashes;
+  char acFailReason[64];
+  char acFailPath[256];
 } dao_git_dirty_snap_st;
 
 void dao_git_dirty_snap_init(dm_out dao_git_dirty_snap_st *pstSnap);

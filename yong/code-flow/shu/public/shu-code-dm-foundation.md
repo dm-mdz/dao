@@ -13,8 +13,8 @@ preconditions:
   - 具备 Python 3 + GNU make / CMake + C11 工具链（及 WSL2/Linux ASan/UBSan 环境）
   - 明确受控目录边界与底座缺口评审机制（DM-GAP-*）
 lifecycle: 在用
-version: 2
-derived_from: DM v2.1.0 底座规范；多端桌面/移动研发项目与 DM-GAP-211 实战；吸收并升级原 shu-code-c11-libuv-sqlite
+version: 4
+derived_from: DM v2.1.0 底座规范与 DM-GAP-211 实战；v3（DAO-145）；v4（DAO-147/S1228-184942）立业务仓自建公共接口主动向底座组提排查单制度
 ---
 # shu-code-dm-foundation DM C11 跨平台底座研发、消费与 libuv/SQLite 安全术
 
@@ -24,11 +24,14 @@ derived_from: DM v2.1.0 底座规范；多端桌面/移动研发项目与 DM-GAP
 2. **零 `<uv.h>` / 13 类 OS 原生头泄露 + C++20 头文件卫生**：`public/core/libdm/include/` 下 100% 禁止出现 `<uv.h>`、`uv_*`/`UV_*`、`uv_adapter.h`、`dm_internal.h` 及 13 类 OS 原生头（如 `<windows.h>`、`<pthread.h>`、`<unistd.h>` 等）；公共头参数方向宏一律使用 `dm_in` / `dm_out` / `dm_io`（杜绝污染 C++20 `std::ios::in`/`out`），通用宏带 `#ifndef` 保护，所有公共函数参数 `<= 5`。
 3. **主循环免锁与 `DM_LANE_DB` 线程亲和**：主事件循环上的业务状态保持单线程免锁，所有阻塞型 SQLite 持久化操作必须严格在初始化或 `DM_LANE_DB` 泳道执行（遵循 `before` 仅校验 → `work(DM_LANE_DB)` 落盘 → `after` 成功才改内存缓存）；`uv_handle_t` 必须等 `uv_close` 回调触发后才可 `free`，跨线程唤醒一律经 `dm_async_st` / `uv_async_send`。
 4. **18 项静态门禁 + `DM_MEM_DEBUG` 零容忍**：底座及核心变更必须跑通 `python3 build.py check`（18 项静态门禁 + 门禁自测）、`python3 build.py test dmlib mem`（全量 `DM_MEM_DEBUG` 护栏零泄漏）以及高危内存/并发路径的 ASan/UBSan。
-5. **下游 `VENDOR.txt` SHA-256 锁与缺口回流**：下游业务仓对 `public/core/libdm/` 以 `VENDOR.txt` 记录上游版本号与 SHA-256 校验锁；遇能力缺口严禁在业务层私写 `#ifdef _WIN32` 造轮子或未经审批私改本地副本，必须提 `DM-GAP-*` 缺口走四步评审合入上游 DM 再同步回下游。
+5. **下游 `VENDOR.txt` SHA-256 锁、缺口回流与自建公共接口主动报审（`S1228-184942`）**：下游业务仓对 `public/core/libdm/` 以 `VENDOR.txt` 记录上游版本号与 SHA-256 校验锁；遇能力缺口严禁在业务层私写 `#ifdef _WIN32` 造轮子或未经审批私改本地副本，必须提 `DM-GAP-*` 缺口走四步评审合入上游 DM 再同步回下游。**当业务仓自行编写了新的跨平台/公共原语或共享 API 时，必须主动向底座组（如 DM）提交排查单，评审接口设计合理性并裁定是否应上浮沉淀进共享底座。**
+6. **C11 公共边界卫生与安全编码确定性红线（全 C/C++ 仓适用）**：
+   - **公共边界四守则**：① 只读入参指针一律标 `const`；② 缓冲区接口强制显式 `(ptr, len)` 长度对（禁裸指针假设 `\0`）；③ **严禁在 `.c` 文件写顶层函数 `extern` 声明绕过 `.h` 破坏模块封装**；④ 公共 API 非法入参一律返分层错误码，**严禁 `ASSERT` 崩进程**（内部不可达不变量断言仅限私有路径）。
+   - **安全编码基线**：① 严禁新增 `gets`/`strcpy`/`sprintf`/`strcat`（改用带上限 `snprintf`/`memcpy` + 长度校验）；② `malloc`/`calloc` 计算 `count * elem_size` 前必做 `size_t` 乘法溢出前检（`count > SIZE_MAX / elem_size`）；③ 口令/密钥/令牌缓冲区释放或返回前必须显式防优化擦零；④ 新增 C/C++ diff 纳入确定性静态扫描拦截（存量棘轮不炸旧码）。
 
 ## 执行清单
 
-1. 核对新增或修改的公共头：零 `<uv.h>`/13 类 OS 头泄露、方向宏全为 `dm_in/dm_out/dm_io`、函数参数 ≤ 5
+1. 核对新增或修改的公共头与 C11 边界：零 `<uv.h>`/OS 头泄露、`dm_in/dm_out/dm_io`、参数 ≤ 5、`const` + `(ptr, len)`、0 `.c` `extern`、0 公共 `ASSERT`、0 `gets/strcpy/sprintf/strcat`、溢出前检与敏感擦零
 2. 核对所有写库 RPC 均遵循 `before 校验 → work(DM_LANE_DB) 落盘 → after 更新缓存`，SQLite 启 WAL + `busy_timeout` 且所有错误分支均 `finalize`
 3. 核对全部异步句柄释放点均在关闭回调（`close_cb`）内，零跨线程裸碰事件循环
 4. 运行 `python3 build.py check`（18 项全绿）与 `python3 build.py test dmlib mem`（内存零泄漏）

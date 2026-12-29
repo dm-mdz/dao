@@ -12,8 +12,8 @@ preconditions:
   - 已明确项目目标、分期与阶段（研发/维护），选定偏好包（无私有包自动走 shi-code-pack-default）
   - 已加载 yong/code-flow/skill/code-flow/SKILL.md 与体层通用规则
 lifecycle: 在用
-version: 25
-derived_from: dao 0.2.1 研发总流程势；v24（DAO-129）；v25（DAO-130）全卡零黑话与统一车次车厢口径
+version: 28
+derived_from: dao 0.2.1 研发总流程势；v25–28（DAO-130/142/144/148 三档版本 1:1）
 ---
 # shi-code-workflow 软件研发通用工作流（4 类作业场景 · S0–S7）
 
@@ -86,7 +86,7 @@ flowchart TD
 1. **4 类作业场景分流与审计对齐**：按场景分 4 类（详做法一、`fa-code-batch-train` 与 `shi-code-team`）：场景 1 常规研发、场景 2 紧急热修（`shi-code-hotfix` **仅 30m P0 止血延后前置审，强制保留 H5 收尾核对，严格非 0 审**）、场景 3 重型降熵、场景 4 稳态巡检（3/4 平时零加载）。
 2. **三层治理、双条件分流、流水线调度与禁跳审**：
    - **三层与双条件指针**：薄主控四锚点闭环（`shi-ti-lead`）；双池晋升（连 `≥ 2` 车次）、双条件分流（高上下文架构师控常规编码做**产后设计一致性把关**；轻职能 `≤ 3` 人 QC/QA 组长 `30%–40%/50%–60%` 主干兼统筹，QA 守 Clean 与零自审）及 `70%–80%` 负载与禁包办一线见 `shi-ti-base-roles`/`shu-ti-wave-foreman`。
-   - **调度与分支指针**：三层分支（`main`←`trunk`←`proj/<name>`）、第 X 车次（`≤ 25` 个文件）与 A/B/C 车厢、常态满 3/超长满 5 车次出版本、**纵横不降档（`expected_scale`/`parent_task` 禁降 `small`）**与上限（`≤ 4` 架构/唯一测质总/直管 `≤ 7` 顶 `≤ 9`）见 **`fa-code-batch-train`**；并发与设备分片见 `fa-code-wbs-concurrency`/`shu-code-cli-multidevice-qa`；3 问分流见 `shu-code-rc-pipeline-verify`；定额、单写合流队列、两类小修与内网 RC 4 锁见 **`shu-code-worktree-merge`**；`[tiny-hotfix]` 守 `shu-ti-boundary-whitelist`；10s 棘轮见 `shu-code-floor-guard-ratchet`。
+   - **调度与分支指针**：三层分支（`main`←`trunk`←`proj/<name>`）、第 X 车次（`≤ 25` 个文件）与 A/B/C 车厢、常态满 3/超长满 5 车次出版本、**纵横不降档（`expected_scale`/`parent_task` 禁降 `small`）**与上限（`≤ 4` 架构/唯一测质总/直管 `≤ 7` 顶 `≤ 9`）见 **`fa-code-batch-train`**；并发与设备分片见 `fa-code-wbs-concurrency`/`shu-code-cli-multidevice-qa`；3 问分流见 `shu-code-rc-pipeline-verify`；定额/单写队列/两类小修与内网 RC 4 锁见 **`shu-code-worktree-merge`**；硬拦见 `qi-code-build-gates`；`[tiny-hotfix]` 守 `shu-ti-boundary-whitelist`；10s 棘轮见 `shu-code-floor-guard-ratchet`。
    - **全档禁 0 审计**：小型（`≤ 2` 文件）与轻通道（`2–8` 文件，禁引擎/顶层契约/跨端状态机，须独立架构）走简设→S3 前置合审→单测真验→S5 收尾审（仅 3 类零行为免）；中大型过锁点审、`≥ 3` 域按需 `shi-code-team-integrate`、4 层一/二轮与**常驻 QA Clean 冷盲审**（留红线、R2 禁二次 Clean）。**分档永不裁设计、测试、真验与禁跳审，禁主控代设计。**
 3. **想阶段三锁点互斥审**：中大型守 **锁点①（T1–T3/白底`.html`原型）→锁点②（T4详设/装配表）→锁点③（T5分工/T6用例）**；草稿半截**禁拉审**，锁点定稿前各1次互斥审（不重审、禁无基准审美，相对基准端/原型缩水判P1，详`shi-code-think-flow`）。
 4. **4 层分轮测 + 防旧包门禁 + `S5a/S5b` 分层终审**：
@@ -101,7 +101,7 @@ flowchart TD
 3. **S3 前置用例与锁点③**：`shi-code-team-test` 立用例与白名单；**中大型与全 `S5b` 封箱必过独立 QA 锁点③审（禁追认）**；小型/轻通道走 S3 前置合审
 4. **S4 施工联调**：`shi-code-exec-flow` 按工作区定额与 `origin/<integration_branch>`（`proj/<name>` 或小修 `trunk`）5 步双关导快照领下车厢，架构师完成**产后设计一致性把关**（防漂移，不替测审）并由本岗或 `≥ 3` 域按需 `shi-code-team-integrate` 过 L2a 0 孤儿送测
 5. **S5 测审终审**：`shi-code-team-test` 先过 `require-ancestor` 接包，跑 `S5a` 车次定向 L2b + 常驻 QA Clean 审合入 `proj/<name>`（`trunk` 日常小修合 `trunk`）；满 3 车次（明批超长 5 车次）在 `proj/<name>` 跑 `S5b` 全端 L3（空载 `< 1.0%`、`doubles=none`）+ **发版前整机终审**，确认无误反合 `trunk`；薄主控亲验可见可用
-6. **S6–S7 封板进化**：`shi-code-team-release` 打包过 `dao oss-check` 封板；四账齐平、仅清弹性临时槽+`git worktree prune` 并跑 `dao queue` 与 `dao model-stats`
+6. **S6–S7 封板**：`shi-code-team-release` 核三档版本 1:1 与 0 未授权升版（`proj/*` 内测非 `rc`、`trunk` 才打 `vX.Y.Z-rc.N`、仅老板拍板 `trunk->main` 升源码打 `vX.Y.Z`）过 `oss-check` 封板；四账齐平、合后 `remove --force`+`git worktree prune`（`5/7`）并跑 `dao queue`/`model-stats`
 
 ## AI 做不到的
 
@@ -129,7 +129,7 @@ flowchart TD
 | **S4 编码联调** | 阴+阳 | `shi-code-exec-flow`、`dao-code-arch` | L1/`floor-guard` 全绿 + 产后一致性 + L2a 0 孤儿（半截禁审） |
 | **S5 测审终审** | 阴 | `shi-code-team-test`、`shi-code-team-qa`、`shu-ti-blind-review` | 1. `S5a` 车次 L2b+审合目标主干；2. `S5b` 封箱 L3+整机终审 |
 | **S6 打包防泄** | 阴 | `fa-code-release-clean`、`qi-code-build-gates`、`qi-ti-oss-gate` | 签发包 + `dao oss-check` 0 findings + 指纹封板 |
-| **S7 收官进化** | 阴 | `fa-ti-revise`、`dao queue`、`dao model-stats` | 四账齐平、一步 `finish` 回执、仅清弹性临时槽+`prune` |
+| **S7 收官进化** | 阴 | `fa-ti-revise`、`dao queue`、`dao model-stats` | 四账齐平、`finish` 回执、合后 `remove --force`+`prune` |
 
 ## 做到什么算好
 

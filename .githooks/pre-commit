@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
-# dao 0.2.1 框架加锁保护 pre-commit 钩子（共识 #19）
-# 当 ti/data/dao.lock 或 ti/config.toml [guard].locked=true 时，拦截对框架核心目录的暂存提交。
+# dao 0.2.1 框架加锁保护、关联防漏改与权威 Tracker URL 动态预检 pre-commit 钩子（共识 #19 / DAO-049 / DAO-138）
+# 1. 当 ti/data/dao.lock 或 ti/config.toml [guard].locked=true 时，拦截对框架核心目录的暂存提交。
+# 2. 执行 DAO-049 关联防漏改检查（LINT.IfChange / coupled.toml）。
+# 3. 动态读取权威 TRACKER_HUB_URL（env -> git config dao.trackerHubUrl -> `dao vars`，严禁硬猜旧端口），
+#    检测本地配置漂移与短超时可达性预检（默认告警不阻断离线提交，DAO_STRICT_COMMIT=1 硬拦）。
 set -euo pipefail
 
 REPO_TOP="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
@@ -45,11 +48,6 @@ fi
 
 # 2. DAO-049 关联防漏改检查（LINT.IfChange / coupled.toml）
 # 默认温和提醒不阻断普通提交；DAO_COUPLE_STRICT=1 严格拦停；DAO_COUPLE_SKIP="<理由>" 显式跳过。
-if [ -n "${DAO_COUPLE_SKIP:-}" ]; then
-  echo "[dao pre-commit] [SKIP] 已跳过关联防漏改检查（DAO_COUPLE_SKIP=${DAO_COUPLE_SKIP}）" >&2
-  exit 0
-fi
-
 DAO_BIN_USE="${DAO_BIN:-}"
 if [ -z "${DAO_BIN_USE}" ]; then
   if command -v dao >/dev/null 2>&1; then
@@ -61,7 +59,9 @@ if [ -z "${DAO_BIN_USE}" ]; then
   fi
 fi
 
-if [ -n "${DAO_BIN_USE}" ] && [ -x "${DAO_BIN_USE}" ] && "${DAO_BIN_USE}" help couple-check >/dev/null 2>&1; then
+if [ -n "${DAO_COUPLE_SKIP:-}" ]; then
+  echo "[dao pre-commit] [SKIP] 已跳过关联防漏改检查（DAO_COUPLE_SKIP=${DAO_COUPLE_SKIP}）" >&2
+elif [ -n "${DAO_BIN_USE}" ] && [ -x "${DAO_BIN_USE}" ] && "${DAO_BIN_USE}" help couple-check >/dev/null 2>&1; then
   COUPLE_STRICT=0
   case "${DAO_COUPLE_STRICT:-}" in
     1|true|TRUE|yes|YES) COUPLE_STRICT=1 ;;
@@ -81,6 +81,185 @@ if [ -n "${DAO_BIN_USE}" ] && [ -x "${DAO_BIN_USE}" ] && "${DAO_BIN_USE}" help c
       printf '%s\n' "${COUPLE_OUT}" >&2
       echo "============================================================" >&2
     fi
+  fi
+fi
+
+# 3. DAO-138 权威 TRACKER_HUB_URL 动态发现与短超时可达性预检（严禁硬猜旧端口）
+# 豁免：DAO_HOOK_INTERNAL=1、dao@localhost 自动提交、DAO_SKIP_TRACKER_PREFLIGHT=1 及未配置 TRACKER_HUB_URL 的纯净本机模式。
+SKIP_TRACKER_PREFLIGHT=0
+if [ "${DAO_HOOK_INTERNAL:-0}" = "1" ] || [ "${DAO_SKIP_TRACKER_PREFLIGHT:-0}" = "1" ]; then
+  SKIP_TRACKER_PREFLIGHT=1
+elif [ "${GIT_AUTHOR_EMAIL:-}" = "dao@localhost" ]; then
+  SKIP_TRACKER_PREFLIGHT=1
+elif git var GIT_AUTHOR_IDENT 2>/dev/null | grep -Fq '<dao@localhost>'; then
+  SKIP_TRACKER_PREFLIGHT=1
+fi
+
+if [ "${SKIP_TRACKER_PREFLIGHT}" -eq 0 ]; then
+  PY_BIN=""
+  PY_ARG=""
+  for _c in \
+    "${DAO_PYTHON:-}" \
+    "${MSYS_PYTHON:-}" \
+    "${MSYSTEM_PREFIX:+${MSYSTEM_PREFIX}/bin/python3}" \
+    "${MSYSTEM_PREFIX:+${MSYSTEM_PREFIX}/bin/python}" \
+    "${MINGW_PREFIX:+${MINGW_PREFIX}/bin/python3}" \
+    "${MINGW_PREFIX:+${MINGW_PREFIX}/bin/python}" \
+    python3 python py; do
+    [ -n "$_c" ] || continue
+    if [ "$_c" = "py" ]; then
+      if command -v py >/dev/null 2>&1 && py -3 -c "import sys" >/dev/null 2>&1; then
+        PY_BIN="py"
+        PY_ARG="-3"
+        break
+      fi
+      continue
+    fi
+    if command -v "$_c" >/dev/null 2>&1 && "$_c" -c "import sys" >/dev/null 2>&1; then
+      PY_BIN="$_c"
+      break
+    elif [ -x "$_c" ] && "$_c" -c "import sys" >/dev/null 2>&1; then
+      PY_BIN="$_c"
+      break
+    fi
+  done
+  if [ -z "${PY_BIN}" ] && [ -n "${DAO_BIN_USE}" ] && [ -x "${DAO_BIN_USE}" ]; then
+    _var_py="$("${DAO_BIN_USE}" vars 2>/dev/null | awk '$1=="MSYS_PYTHON" || $1=="PYTHON_EXE" {print $2; exit}' | tr -d '\r')"
+    if [ -n "${_var_py}" ] && "${_var_py}" -c "import sys" >/dev/null 2>&1; then
+      PY_BIN="${_var_py}"
+    fi
+  fi
+  if [ -z "${PY_BIN}" ]; then
+    for _c in /ucrt64/bin/python3 /ucrt64/bin/python /mingw64/bin/python3 /mingw64/bin/python \
+              /opt/homebrew/bin/python3 /usr/local/bin/python3; do
+      if [ -x "$_c" ] && "$_c" -c "import sys" >/dev/null 2>&1; then
+        PY_BIN="$_c"
+        break
+      fi
+    done
+  fi
+  if [ -n "${PY_BIN}" ]; then
+    DAO_BIN_RESOLVED="${DAO_BIN_USE}" REPO_TOP="${REPO_TOP}" "${PY_BIN}" ${PY_ARG:+"$PY_ARG"} - <<'PYEOF'
+import os
+import re
+import subprocess
+import sys
+import urllib.error
+import urllib.request
+
+
+def run_cmd(args, timeout=5):
+    try:
+        proc = subprocess.run(
+            args,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=timeout,
+            check=False,
+        )
+        return proc.returncode, proc.stdout, proc.stderr
+    except (OSError, subprocess.SubprocessError):
+        return 1, "", ""
+
+
+def normalize_tracker_url(raw):
+    val = (raw or "").strip().rstrip("/")
+    if not val:
+        return ""
+    if ("<" in val and ">" in val) or not re.match(r"^https?://", val, re.IGNORECASE):
+        return ""
+    return val
+
+
+def query_dao_vars_tracker_url(dao_bin, repo_top):
+    if not dao_bin:
+        return ""
+    dao_root = os.environ.get("DAO_ROOT", "").strip()
+    if not dao_root:
+        rc, out, _ = run_cmd(["git", "config", "--get", "dao.root"])
+        if rc == 0:
+            dao_root = out.strip()
+    candidates = []
+    if dao_root:
+        candidates.append([dao_bin, "--root", dao_root, "--flow", "code-flow", "vars"])
+    if repo_top and repo_top != dao_root and os.path.isfile(os.path.join(repo_top, "ti", "config.toml")):
+        candidates.append([dao_bin, "--root", repo_top, "--flow", "code-flow", "vars"])
+    candidates.append([dao_bin, "--flow", "code-flow", "vars"])
+    candidates.append([dao_bin, "vars"])
+    for cmd in candidates:
+        rc, out, _ = run_cmd(cmd, timeout=5)
+        if rc != 0:
+            continue
+        for ln in out.splitlines():
+            m = re.match(r"^\s*TRACKER_HUB_URL\s+(\S+)\s*$", ln)
+            if m:
+                url = normalize_tracker_url(m.group(1))
+                if url:
+                    return url
+    return ""
+
+
+def probe_http(base_url):
+    req = urllib.request.Request(
+        f"{base_url}/api/health",
+        headers={"Accept": "application/json"},
+        method="GET",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=1.5) as resp:
+            return True, f"HTTP {getattr(resp, 'status', 200)}"
+    except urllib.error.HTTPError as exc:
+        return True, f"HTTP {exc.code}"
+    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+        return False, str(exc)
+
+
+dao_bin = os.environ.get("DAO_BIN_RESOLVED", "").strip()
+repo_top = os.environ.get("REPO_TOP", "").strip()
+env_url = normalize_tracker_url(os.environ.get("TRACKER_HUB_URL", ""))
+rc_git, out_git, _ = run_cmd(["git", "config", "--get", "dao.trackerHubUrl"])
+git_url = normalize_tracker_url(out_git) if rc_git == 0 else ""
+vars_url = query_dao_vars_tracker_url(dao_bin, repo_top)
+
+if env_url:
+    tracker_url, source = env_url, "env:TRACKER_HUB_URL"
+elif git_url:
+    tracker_url, source = git_url, "git:dao.trackerHubUrl"
+    if vars_url and vars_url != git_url:
+        print(
+            f"[dao pre-commit] WARN: git config dao.trackerHubUrl ({git_url}) differs from "
+            f"authoritative dao vars TRACKER_HUB_URL ({vars_url}). "
+            "Run 'git config --unset dao.trackerHubUrl' to prevent stale port drift.",
+            file=sys.stderr,
+        )
+elif vars_url:
+    tracker_url, source = vars_url, "dao:vars"
+else:
+    sys.exit(0)
+
+ok, detail = probe_http(tracker_url)
+if not ok:
+    strict = os.environ.get("DAO_STRICT_COMMIT", "").strip() in ("1", "true", "TRUE", "yes")
+    print("============================================================", file=sys.stderr)
+    print(
+        f"[dao pre-commit] WARN: authoritative tracker unreachable at {tracker_url} "
+        f"(source: {source}): {detail}",
+        file=sys.stderr,
+    )
+    if strict:
+        print("[dao pre-commit] COMMIT REJECTED because DAO_STRICT_COMMIT=1.", file=sys.stderr)
+        print("============================================================", file=sys.stderr)
+        sys.exit(1)
+    print(
+        "[dao pre-commit] Check TRACKER_HUB_URL / git config dao.trackerHubUrl / `dao vars` "
+        "(allowing offline commit; set DAO_STRICT_COMMIT=1 to hard-block).",
+        file=sys.stderr,
+    )
+    print("============================================================", file=sys.stderr)
+PYEOF
   fi
 fi
 

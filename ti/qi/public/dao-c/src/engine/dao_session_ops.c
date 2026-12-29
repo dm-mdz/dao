@@ -3094,8 +3094,11 @@ dao_err_code_et dao_eng_finish(dm_io dao_call_ctx_st *pstC, dm_in const dao_json
   dao_json_st *pstEv = NULL;
   dao_json_st *pstOut = NULL;
   dao_json_st *pstFollowUps = NULL;
+  dao_sv_st stGateNotices;
   dao_err_code_et eRc = DAO_ERR_OK;
   bool_t bMerged = DM_FALSE;
+
+  dao_sv_init(&stGateNotices);
 
   if (NULL == pstT)
   {
@@ -3129,6 +3132,7 @@ dao_err_code_et dao_eng_finish(dm_io dao_call_ctx_st *pstC, dm_in const dao_json
   eRc = dao_gate_check_finish_gates(pstC, pstT, pstArgs, &stGates, pstErr);
   if (DAO_ERR_OK != eRc)
   {
+    dao_sv_free(&stGateNotices);
     dao_kv_free(&stGates.stEvidence);
     dao_kv_free(&stGates.stWaive);
     return eRc;
@@ -3151,10 +3155,23 @@ dao_err_code_et dao_eng_finish(dm_io dao_call_ctx_st *pstC, dm_in const dao_json
     return eRc;
   }
   /* 锁 3（R-2）：严门禁与矛盾声明前置硬拦截（在 dao__backfill_core 落账之前阻断） */
-  eRc = dao_gate_check_finish_hard_consistency(pstC, pstT, pstArgs, &stGates, &stOutPaths, pstErr);
+  eRc = dao_gate_check_finish_hard_consistency(pstC, pstT, pstArgs, &stGates, &stOutPaths,
+                                               &stGateNotices, pstErr);
   if (DAO_ERR_OK != eRc)
   {
     dao_sv_free(&stOutPaths);
+    dao_sv_free(&stGateNotices);
+    dao_json_free(pstOutRefs);
+    dao_kv_free(&stGates.stEvidence);
+    dao_kv_free(&stGates.stWaive);
+    return eRc;
+  }
+  /* DAO-142 Gate 4b：合入/发版/清理交账前硬验 worktree 清理闭环（普通任务仅发 notices 预警） */
+  eRc = dao_code_gates_check_finish(pstC, pstT, pstArgs, &stGateNotices, pstErr);
+  if (DAO_ERR_OK != eRc)
+  {
+    dao_sv_free(&stOutPaths);
+    dao_sv_free(&stGateNotices);
     dao_json_free(pstOutRefs);
     dao_kv_free(&stGates.stEvidence);
     dao_kv_free(&stGates.stWaive);
@@ -3167,6 +3184,7 @@ dao_err_code_et dao_eng_finish(dm_io dao_call_ctx_st *pstC, dm_in const dao_json
     if (DAO_ERR_OK != eRc)
     {
       dao_sv_free(&stOutPaths);
+      dao_sv_free(&stGateNotices);
       dao_json_free(pstOutRefs);
       dao_kv_free(&stGates.stEvidence);
       dao_kv_free(&stGates.stWaive);
@@ -3179,6 +3197,7 @@ dao_err_code_et dao_eng_finish(dm_io dao_call_ctx_st *pstC, dm_in const dao_json
     if (DAO_ERR_OK != eRc)
     {
       dao_sv_free(&stOutPaths);
+      dao_sv_free(&stGateNotices);
       dao_json_free(pstOutRefs);
       dao_kv_free(&stGates.stEvidence);
       dao_kv_free(&stGates.stWaive);
@@ -3220,6 +3239,7 @@ dao_err_code_et dao_eng_finish(dm_io dao_call_ctx_st *pstC, dm_in const dao_json
   dao_json_free(pstEv);
   if (DAO_ERR_OK != eRc)
   {
+    dao_sv_free(&stGateNotices);
     dao_kv_free(&stGates.stEvidence);
     dao_kv_free(&stGates.stWaive);
     return eRc;
@@ -3273,6 +3293,8 @@ dao_err_code_et dao_eng_finish(dm_io dao_call_ctx_st *pstC, dm_in const dao_json
     }
   }
   pstFollowUps = dao__finish_follow_ups(pstC, pstT, pstArgs, &stGates, pstOut);
+  dao_code_gates_append_notices(&stGateNotices, pstOut);
+  dao_sv_free(&stGateNotices);
   dao_kv_free(&stGates.stEvidence);
   dao_kv_free(&stGates.stWaive);
   (void)dao_json_obj_set(pstOut, "follow_ups", pstFollowUps);

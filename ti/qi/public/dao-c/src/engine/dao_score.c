@@ -374,6 +374,11 @@ static dao_card_grade_et dao__next_state(dm_io dao_score_engine_st *pstEng, dm_i
   }
   pstEng->bHasKeep = DM_FALSE;
   eRaw = dao__band_of(dScore, pstCfg);
+  if ((DM_TRUE == pstCfg->bRequireExtForGood) && (DAO_GRADE_GOOD == eRaw) &&
+      (0u == pstEng->u32Ext))
+  {
+    eRaw = DAO_GRADE_OK;
+  }
   if ((DAO_GRADE_TRIAL == ePrev) || ((DAO_GRADE_DOUBT == ePrev) && (DM_TRUE == pstEng->bWasSevere)))
   {
     return eRaw;
@@ -571,6 +576,10 @@ double dao_score_engine_apply(dm_io dao_score_engine_st *pstEng, dm_in const dao
     pstEng->aadEv[DAO__DIM_USE][0] += pstEv->dCheck * pstCfg->dCheck;
     pstEng->aadEv[DAO__DIM_USE][1] += (1.0 - pstEv->dCheck) * pstCfg->dCheck;
   }
+  if (DM_TRUE == pstEv->bHasNaPenalty)
+  {
+    pstEng->aadEv[DAO__DIM_USE][1] += pstEv->dNaPenalty * dEx;
+  }
   if (DM_TRUE == pstEv->bBack)
   {
     pstEng->aadEv[DAO__DIM_USE][1] += pstCfg->dBack;
@@ -581,8 +590,17 @@ double dao_score_engine_apply(dm_io dao_score_engine_st *pstEng, dm_in const dao
   }
   if (DM_TRUE == pstEv->bInflate)
   {
+    double dFloor = (pstCfg->dSelfMin < pstEng->dSelfW) ? pstCfg->dSelfMin : pstEng->dSelfW;
     double dNewW = pstEng->dSelfW * pstCfg->dInflate;
-    pstEng->dSelfW = (dNewW < pstCfg->dSelfMin) ? pstCfg->dSelfMin : dNewW;
+    if (dNewW < dFloor)
+    {
+      dNewW = dFloor;
+    }
+    if (dNewW > pstEng->dSelfW)
+    {
+      dNewW = pstEng->dSelfW;
+    }
+    pstEng->dSelfW = dNewW;
   }
   dTotal = dao_score_engine_total(pstEng, pstCfg);
   pstEng->eState = dao__next_state(pstEng, dTotal, pstCfg);
@@ -810,17 +828,27 @@ static bool_t dao__marks_contains(dm_in const dao_card_marks_st *pstM, dm_in siz
 }
 
 static bool_t dao__checklist_ratio(dm_in const dao_card_st *pstCard,
-                                   dm_in const dao_backfill_st *pstBf, dm_out double *pdRatio)
+                                   dm_in const dao_backfill_st *pstBf, dm_out double *pdRatio,
+                                   dm_out size_t *puRealItems, dm_out double *pdAppRatio)
 {
   const dao_card_marks_st *pstTick =
       dao__find_marks(pstBf->pstChecklist, pstBf->uChecklistLen, pstCard->pcId);
   const dao_card_marks_st *pstNa =
       dao__find_marks(pstBf->pstNotApp, pstBf->uNotAppLen, pstCard->pcId);
   const char *pcItemsSnap = dao_kv_get(&pstBf->stItemsCount, pstCard->pcId);
+  size_t uRealItems = 0u;
   size_t uTotalApp = 0u;
   size_t uDone = 0u;
   size_t uIdx = 0u;
 
+  if (NULL != puRealItems)
+  {
+    *puRealItems = 0u;
+  }
+  if (NULL != pdAppRatio)
+  {
+    *pdAppRatio = 1.0;
+  }
   if ((NULL == pstTick) && (NULL == pstNa))
   {
     return DM_FALSE;
@@ -828,6 +856,7 @@ static bool_t dao__checklist_ratio(dm_in const dao_card_st *pstCard,
   if ((NULL != pcItemsSnap) && ('\0' != pcItemsSnap[0]))
   {
     size_t uN = (size_t)strtoul(pcItemsSnap, NULL, 10);
+    uRealItems = uN;
     for (uIdx = 1u; uIdx <= uN; uIdx++)
     {
       if (DM_TRUE == dao__marks_contains(pstNa, uIdx))
@@ -846,8 +875,12 @@ static bool_t dao__checklist_ratio(dm_in const dao_card_st *pstCard,
     for (uIdx = 0u; uIdx < pstCard->stChecklist.uLen; uIdx++)
     {
       size_t uItemNo = uIdx + 1u;
-      if ((DM_TRUE == dao__is_placeholder_item(pstCard->stChecklist.ppcItems[uIdx])) ||
-          (DM_TRUE == dao__marks_contains(pstNa, uItemNo)))
+      if (DM_TRUE == dao__is_placeholder_item(pstCard->stChecklist.ppcItems[uIdx]))
+      {
+        continue;
+      }
+      uRealItems++;
+      if (DM_TRUE == dao__marks_contains(pstNa, uItemNo))
       {
         continue;
       }
@@ -857,6 +890,14 @@ static bool_t dao__checklist_ratio(dm_in const dao_card_st *pstCard,
         uDone++;
       }
     }
+  }
+  if (NULL != puRealItems)
+  {
+    *puRealItems = uRealItems;
+  }
+  if (NULL != pdAppRatio)
+  {
+    *pdAppRatio = (uRealItems > 0u) ? ((double)uTotalApp / (double)uRealItems) : 1.0;
   }
   if (0u == uTotalApp)
   {
@@ -1001,9 +1042,21 @@ static void dao__collect_task_steps(dm_in const dao__collect_ctx_st *pstCtx,
       stEv.bUse = DM_TRUE;
       stEv.eSrc = DAO_SRC_SELF;
       stEv.bExplore = bExplore;
-      if ((NULL == pstS->pcAutoBy) && (DM_TRUE == dao__checklist_ratio(pstC, pstBf, &stEv.dCheck)))
+      if (NULL == pstS->pcAutoBy)
       {
-        stEv.bHasCheck = DM_TRUE;
+        size_t uRealItems = 0u;
+        double dAppRatio = 1.0;
+        if (DM_TRUE == dao__checklist_ratio(pstC, pstBf, &stEv.dCheck, &uRealItems, &dAppRatio))
+        {
+          stEv.bHasCheck = DM_TRUE;
+        }
+        if ((pstCtx->pstCfg->stScore.dNaPenaltyBelow > 0.0) && (uRealItems > 0u) &&
+            (dAppRatio < pstCtx->pstCfg->stScore.dNaPenaltyBelow))
+        {
+          stEv.bHasNaPenalty = DM_TRUE;
+          stEv.dNaPenalty = (pstCtx->pstCfg->stScore.dNaPenaltyBelow - dAppRatio) *
+                            pstCtx->pstCfg->stScore.dCheck;
+        }
       }
       if ((NULL != pstAtt) && (NULL != pstAtt->pcCard) &&
           (0 == strcmp(pstAtt->pcCard, pstS->pcCard)))
@@ -1204,6 +1257,13 @@ static void dao__collect_review_evidence(dm_in const dao__collect_ctx_st *pstCtx
       dao_sb_st stSrcKey;
       dao_score_ev_st stEv;
       dao_problem_report_st stFallback;
+      bool_t bExplore = (DAO_TASK_INNOVATIVE == pstT->eKind) ? DM_TRUE : DM_FALSE;
+      bool_t bSelfInflated =
+          ((DM_TRUE == pstT->bHasBackfill) &&
+           (pstT->stBackfill.u8Effect >= pstCtx->pstCfg->stScore.u8GoodEffect))
+              ? DM_TRUE
+              : DM_FALSE;
+      bool_t bEmittedUnattrInflate = DM_FALSE;
       memset(&stFallback, 0, sizeof(stFallback));
       stFallback.pcPhenomenon = pstR->pcNote;
       dao_sb_init(&stSrcKey);
@@ -1220,10 +1280,8 @@ static void dao__collect_review_evidence(dm_in const dao__collect_ctx_st *pstCtx
         stEv.eSrc = eSrc;
         stEv.eReason = stAtt.eReason;
         stEv.eLevel = stAtt.eLevel;
-        stEv.bInflate = ((DM_TRUE == pstT->bHasBackfill) &&
-                         (pstT->stBackfill.u8Effect >= pstCtx->pstCfg->stScore.u8GoodEffect))
-                            ? DM_TRUE
-                            : DM_FALSE;
+        stEv.bExplore = bExplore;
+        stEv.bInflate = bSelfInflated;
         if (DM_TRUE == pstR->bHasRating)
         {
           stEv.dRating = (double)pstR->u8Rating;
@@ -1235,6 +1293,31 @@ static void dao__collect_review_evidence(dm_in const dao__collect_ctx_st *pstCtx
           stEv.bHasPass = DM_TRUE;
         }
         dao__ev_vec_push(pstCtx->pstEvs, pstR->i64At, stAtt.pcCard, &stEv);
+      }
+      else if ((DM_TRUE == bSelfInflated) &&
+               (DM_FALSE ==
+                dao_attr_is_explicit_none((NULL != stReq.pstRep) ? stReq.pstRep->pcCard : NULL)) &&
+               (DAO_REASON_OFF_SCRIPT != stAtt.eReason))
+      {
+        /* F2: 0 叶卡连坐；仅对真正未归因且自评虚高的驳回向非道卡发射纯 bInflate 事件（0 扣分、0 虚增 u32Ext） */
+        dao_sv_st stChosen;
+        size_t uC = 0u;
+        dao_sv_init(&stChosen);
+        (void)dao_state_task_chosen_cards(pstT, &stChosen);
+        for (uC = 0u; uC < stChosen.uLen; uC++)
+        {
+          const dao_card_st *pstCard = dao_lib_get(pstCtx->pstLib, stChosen.ppcItems[uC]);
+          if ((NULL == pstCard) || (DAO_LAYER_DAO == pstCard->eLayer))
+          {
+            continue;
+          }
+          memset(&stEv, 0, sizeof(stEv));
+          stEv.eSrc = DAO_SRC_NONE;
+          stEv.bInflate = DM_TRUE;
+          dao__ev_vec_push(pstCtx->pstEvs, pstR->i64At, stChosen.ppcItems[uC], &stEv);
+        }
+        dao_sv_free(&stChosen);
+        bEmittedUnattrInflate = DM_TRUE;
       }
       {
         size_t uE = 0u;
@@ -1252,10 +1335,8 @@ static void dao__collect_review_evidence(dm_in const dao__collect_ctx_st *pstCtx
             stEv.eSrc = eSrc;
             stEv.eReason = stExtraAtt.eReason;
             stEv.eLevel = stExtraAtt.eLevel;
-            stEv.bInflate = ((DM_TRUE == pstT->bHasBackfill) &&
-                             (pstT->stBackfill.u8Effect >= pstCtx->pstCfg->stScore.u8GoodEffect))
-                                ? DM_TRUE
-                                : DM_FALSE;
+            stEv.bExplore = bExplore;
+            stEv.bInflate = bSelfInflated;
             if (DM_TRUE == pstR->bHasRating)
             {
               stEv.dRating = (double)pstR->u8Rating;
@@ -1267,6 +1348,29 @@ static void dao__collect_review_evidence(dm_in const dao__collect_ctx_st *pstCtx
               stEv.bHasPass = DM_TRUE;
             }
             dao__ev_vec_push(pstCtx->pstEvs, pstR->i64At, stExtraAtt.pcCard, &stEv);
+          }
+          else if ((DM_FALSE == bEmittedUnattrInflate) && (DM_TRUE == bSelfInflated) &&
+                   (DM_FALSE == dao_attr_is_explicit_none(pstR->pstExtraProblems[uE].pcCard)) &&
+                   (DAO_REASON_OFF_SCRIPT != stExtraAtt.eReason))
+          {
+            dao_sv_st stChosen;
+            size_t uC = 0u;
+            dao_sv_init(&stChosen);
+            (void)dao_state_task_chosen_cards(pstT, &stChosen);
+            for (uC = 0u; uC < stChosen.uLen; uC++)
+            {
+              const dao_card_st *pstCard = dao_lib_get(pstCtx->pstLib, stChosen.ppcItems[uC]);
+              if ((NULL == pstCard) || (DAO_LAYER_DAO == pstCard->eLayer))
+              {
+                continue;
+              }
+              memset(&stEv, 0, sizeof(stEv));
+              stEv.eSrc = DAO_SRC_NONE;
+              stEv.bInflate = DM_TRUE;
+              dao__ev_vec_push(pstCtx->pstEvs, pstR->i64At, stChosen.ppcItems[uC], &stEv);
+            }
+            dao_sv_free(&stChosen);
+            bEmittedUnattrInflate = DM_TRUE;
           }
         }
       }
@@ -1487,6 +1591,15 @@ dao_err_code_et dao_score_compute(dm_in const dao_lib_st *pstLib,
   i64Span = (DM_TRUE == pstState->bHasFirstTs) ? (i64Now - pstState->i64FirstTs) : 0;
   if (uSlots > 0u)
   {
+    size_t uFinishedTasks = 0u;
+    size_t uT = 0u;
+    for (uT = 0u; uT < pstState->uTasksLen; uT++)
+    {
+      if (DM_TRUE == pstState->pstTasks[uT].bHasFinish)
+      {
+        uFinishedTasks++;
+      }
+    }
     pstOut->pstItems =
         (dao_card_score_st *)dao_mem_calloc(uSlots, sizeof(dao_card_score_st), DAO_MEM_TAG_STATE);
     if (NULL != pstOut->pstItems)
@@ -1497,6 +1610,8 @@ dao_err_code_et dao_score_compute(dm_in const dao_lib_st *pstLib,
       {
         dao_card_score_st *pstCs = &pstOut->pstItems[uIdx];
         const dao_score_engine_st *pstE = &pstSlots[uIdx].stEng;
+        const dao_card_st *pstCard = dao_lib_get(pstLib, pstSlots[uIdx].pcId);
+        bool_t bEligible = DM_TRUE;
         size_t uD = 0u;
         pstCs->pcId = dao_strdup_tag(pstSlots[uIdx].pcId, DAO_MEM_TAG_STATE);
         pstCs->eLayer = pstE->eLayer;
@@ -1517,11 +1632,82 @@ dao_err_code_et dao_score_compute(dm_in const dao_lib_st *pstLib,
         pstCs->u32Revisions = pstE->u32Revs;
         pstCs->i64LastUsed = pstSlots[uIdx].i64LastUsed;
         pstCs->bHasLastUsed = pstSlots[uIdx].bHasLastUsed;
-        pstCs->bLongUnused =
-            ((DM_TRUE == pstCs->bHasLastUsed) ? ((i64Now - pstCs->i64LastUsed) > i64Horizon)
-                                              : (i64Span > i64Horizon))
-                ? DM_TRUE
-                : DM_FALSE;
+
+        /* F4: 整层豁免 DAO_LAYER_SHI + 退役豁免 + 活跃子孙道根卡豁免 + 活跃流门槛 + 域归属 + 双时钟 */
+        if ((NULL == pstCard) || (DAO_LIFE_RETIRED == pstCard->u32Lifecycle) ||
+            (DAO_LAYER_SHI == pstCard->eLayer))
+        {
+          bEligible = DM_FALSE;
+        }
+        if ((DM_TRUE == bEligible) && (DAO_LAYER_DAO == pstCard->eLayer))
+        {
+          dao_sv_st stDesc;
+          size_t uK = 0u;
+          dao_sv_init(&stDesc);
+          dao_session_descendants(pstLib, pstCard->pcId, &stDesc);
+          for (uK = 0u; uK < stDesc.uLen; uK++)
+          {
+            const dao__eng_slot_st *pstDescSlot =
+                dao__find_eng_slot(pstSlots, uSlots, stDesc.ppcItems[uK]);
+            if ((NULL != pstDescSlot) && (pstDescSlot->stEng.u32Uses > 0u))
+            {
+              bEligible = DM_FALSE;
+              break;
+            }
+          }
+          dao_sv_free(&stDesc);
+        }
+        if ((DM_TRUE == bEligible) &&
+            (uFinishedTasks < (size_t)pstUseCfg->stScore.u32LongUnusedMinFlowTasks))
+        {
+          bEligible = DM_FALSE;
+        }
+        if ((DM_TRUE == bEligible) && (DM_TRUE == pstUseCfg->stScore.bLongUnusedFlowOwnedOnly) &&
+            (NULL != pstLib->pcFlow) && ('\0' != pstLib->pcFlow[0]))
+        {
+          uint8 u8ExpectedDom =
+              (0 == strcmp(pstLib->pcFlow, "ti")) ? DAO_DOMAIN_TI : DAO_DOMAIN_YONG;
+          if (pstCard->u8Domain != u8ExpectedDom)
+          {
+            bEligible = DM_FALSE;
+          }
+        }
+        if (DM_TRUE == bEligible)
+        {
+          uint32 uTaskWin = pstUseCfg->stScore.u32LongUnusedTaskWindow;
+          if (DM_TRUE == pstCs->bHasLastUsed)
+          {
+            size_t uSince = 0u;
+            if (uTaskWin > 0u)
+            {
+              for (uT = 0u; uT < pstState->uTasksLen; uT++)
+              {
+                if ((DM_TRUE == pstState->pstTasks[uT].bHasFinish) &&
+                    (pstState->pstTasks[uT].stFinish.i64At > pstCs->i64LastUsed))
+                {
+                  uSince++;
+                }
+              }
+            }
+            pstCs->bLongUnused =
+                (((i64Now - pstCs->i64LastUsed) > i64Horizon) ||
+                 ((uTaskWin > 0u) && (uSince >= (size_t)uTaskWin)))
+                    ? DM_TRUE
+                    : DM_FALSE;
+          }
+          else
+          {
+            pstCs->bLongUnused =
+                ((i64Span > i64Horizon) ||
+                 ((uTaskWin > 0u) && (uFinishedTasks >= (size_t)uTaskWin)))
+                    ? DM_TRUE
+                    : DM_FALSE;
+          }
+        }
+        else
+        {
+          pstCs->bLongUnused = DM_FALSE;
+        }
       }
     }
   }

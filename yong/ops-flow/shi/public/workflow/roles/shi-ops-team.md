@@ -12,8 +12,8 @@ preconditions:
   - 已选定全域运营与情报流（ops-flow）及生效偏好包（L0 或 L1/L2）
   - 项目工作区已划清 intel/ 三层活库、竞品核验、搜索方案、宣发电商与审阅报告的物理目录边界
 lifecycle: 在用
-version: 6
-derived_from: shi-ops-team v3；v4（DAO-088）对齐 fa-ti-orchestrate 并发（默认 <=5 / 看板跨车次 <=7）、DAO-087 主控亲验与 DAO-088 AI 间电报体英文；v5（DAO-120）补两段式冷盲、1 号槽 boss_context_and_intent 及显式切割反哺指令单；v6（DAO-131）清零自造黑话、统一第X车次与A/B/C车厢命名、对齐三层分支与按分级裁决
+version: 7
+derived_from: shi-ops-team v3–v6（DAO-088/120/131 并发、冷盲 1 号槽与分级裁决）；v7（DAO-143）保 draft_sha256+epoch，补 O5C PASS 整包只读流通态与非阻塞两步异步跨队承接（ENOENT 反唤 BLOCKED_HANDOFF）
 ---
 # shi-ops-team 全域运营与情报流岗位编制与协同总纲
 
@@ -110,7 +110,8 @@ flowchart TD
 ### 二、跨岗硬交接契约
 
 - **情报扫雷 → 实机研判**：交「过 `quotes_check.py` 验真的 `intel/observations/` + `intel/events/` 原始快照 + `intel/health/runs.jsonl` 异常源清单 + 《待拍板机会简报》」，不带拍脑袋否决结论。
-- **搜索增长 / 渠道宣发 → 合规复盘质检**：交「发布包/配置页 + 预览裁切与末步配置截图 + 错价五道锁单（交易类）+ `draft_sha256/epoch` + 门禁证据」，零口头找补、零夹带历史《反哺指令单》；薄主控须核验并随附 1 号槽 `boss_context_and_intent`（`≤30` 行，含老板立项目标、商业定调与拍板取舍，0 执行辩解）供两段式冷盲裁决前对齐（`shu-ti-handoff`/`shu-ti-blind-review`），严明区分 `boss_context_and_intent`（必交）≠ 历史《反哺指令单》/过程辩解（仍严禁喂入）。
+- **搜索增长 / 渠道宣发 → 合规复盘质检**：交「发布包/配置页 + 预览裁切与末步配置截图 + 错价五道锁单（交易类）+ `draft_sha256/epoch`（永久保留 `<1MB` 防篡改锁，免批量介质哈希，`outputs[]` 限 1–4 终交付）+ 门禁证据」，零口头找补、零夹带《反哺指令单》；薄主控随附 1 号槽 `boss_context_and_intent`（`≤30` 行，0 辩解，`shu-ti-handoff`/`shu-ti-blind-review`）。
+- **跨队异步承接上游封存包（`DAO-143`）**：接收视频/研发等上游经终局 QA 封存的只读包（仓外版本目录+`0444`/`+R`）时，上游仅做 1s `stat`+`wake=true` 即诚实收口（不代写本流清单、不阻塞等回执）；本流独立跑全套 O5C + `draft_sha256+epoch`，若遇路径/挂载 `ENOENT` 立即反向唤醒上游报 `BLOCKED_HANDOFF`；仅 `O5C PASS` 后整包进入流通态（改任一配套文件退回生产态）。
 
 ## 做到什么算好
 

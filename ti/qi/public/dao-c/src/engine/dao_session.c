@@ -1274,6 +1274,8 @@ typedef struct dao__start_meta
   dao_flow_mode_et eFlow;
   const char *pcScale;
   bool_t bHasScaleArg;
+  const char *pcWorkClass;
+  const char *pcActorTier;
   const char *pcParentTask;
   const char *pcExpectedScale;
   const char *pcScaleOverrideRef;
@@ -1285,6 +1287,7 @@ typedef struct dao__start_meta
   const char *pcDesignReviewRef;
   const char *pcBriefDesign;
   dao_sv_st stDesignArtifacts;
+  dao_sv_st stGateNotices;
   const char *pcEscalationRef;
   dao_rework_eval_st stReworkEval;
   bool_t bHandover;
@@ -1397,30 +1400,87 @@ static const char *dao__scale_name(dm_in int iRank)
   return "medium";
 }
 
-static bool_t dao__str_contains_ci(dm_in const char *pcHay, dm_in const char *pcNeedle)
+static dao_err_code_et dao__parse_work_class_arg(dm_in const dao_json_st *pstArgs,
+                                                 dm_out const char **ppcOutNorm,
+                                                 dm_out dao_error_st *pstErr)
 {
-  size_t uHayLen = 0u;
-  size_t uNeedLen = 0u;
-  size_t uPos = 0u;
+  const dao_json_st *pstNode = dao_json_obj_get(pstArgs, "work_class");
 
-  if ((NULL == pcHay) || (NULL == pcNeedle) || ('\0' == pcNeedle[0]))
+  *ppcOutNorm = NULL;
+  if ((NULL == pstNode) || (DAO_JSON_NULL == pstNode->eType))
   {
-    return DM_FALSE;
+    return DAO_ERR_OK;
   }
-  uHayLen = strlen(pcHay);
-  uNeedLen = strlen(pcNeedle);
-  if (uHayLen < uNeedLen)
+  if (DAO_JSON_STR != pstNode->eType)
   {
-    return DM_FALSE;
+    return dao_err_set(pstErr, DAO_ERR_ARGS,
+                       "work_class must be a string (coding|readonly|closure|rc_cut|p0_hotfix)");
   }
-  for (uPos = 0u; (uPos + uNeedLen) <= uHayLen; uPos++)
+  if (0 == dao_strcasecmp(pstNode->u.pcStr, "coding"))
   {
-    if (0 == dao_strncasecmp(pcHay + uPos, pcNeedle, uNeedLen))
-    {
-      return DM_TRUE;
-    }
+    *ppcOutNorm = "coding";
+    return DAO_ERR_OK;
   }
-  return DM_FALSE;
+  if (0 == dao_strcasecmp(pstNode->u.pcStr, "readonly"))
+  {
+    *ppcOutNorm = "readonly";
+    return DAO_ERR_OK;
+  }
+  if (0 == dao_strcasecmp(pstNode->u.pcStr, "closure"))
+  {
+    *ppcOutNorm = "closure";
+    return DAO_ERR_OK;
+  }
+  if (0 == dao_strcasecmp(pstNode->u.pcStr, "rc_cut"))
+  {
+    *ppcOutNorm = "rc_cut";
+    return DAO_ERR_OK;
+  }
+  if (0 == dao_strcasecmp(pstNode->u.pcStr, "p0_hotfix"))
+  {
+    *ppcOutNorm = "p0_hotfix";
+    return DAO_ERR_OK;
+  }
+  return dao_err_set(
+      pstErr, DAO_ERR_ARGS,
+      "invalid work_class '%s' (must be coding, readonly, closure, rc_cut, or p0_hotfix)",
+      pstNode->u.pcStr);
+}
+
+static dao_err_code_et dao__parse_actor_tier_arg(dm_in const dao_json_st *pstArgs,
+                                                 dm_out const char **ppcOutNorm,
+                                                 dm_out dao_error_st *pstErr)
+{
+  const dao_json_st *pstNode = dao_json_obj_get(pstArgs, "actor_tier");
+
+  *ppcOutNorm = NULL;
+  if ((NULL == pstNode) || (DAO_JSON_NULL == pstNode->eType))
+  {
+    return DAO_ERR_OK;
+  }
+  if (DAO_JSON_STR != pstNode->eType)
+  {
+    return dao_err_set(pstErr, DAO_ERR_ARGS,
+                       "actor_tier must be a string (director|foreman|worker)");
+  }
+  if (0 == dao_strcasecmp(pstNode->u.pcStr, "director"))
+  {
+    *ppcOutNorm = "director";
+    return DAO_ERR_OK;
+  }
+  if (0 == dao_strcasecmp(pstNode->u.pcStr, "foreman"))
+  {
+    *ppcOutNorm = "foreman";
+    return DAO_ERR_OK;
+  }
+  if (0 == dao_strcasecmp(pstNode->u.pcStr, "worker"))
+  {
+    *ppcOutNorm = "worker";
+    return DAO_ERR_OK;
+  }
+  return dao_err_set(pstErr, DAO_ERR_ARGS,
+                     "invalid actor_tier '%s' (must be director, foreman, or worker)",
+                     pstNode->u.pcStr);
 }
 
 static bool_t dao__is_id_token_ch(dm_in unsigned char u8Ch)
@@ -1511,8 +1571,7 @@ static dao_err_code_et dao__validate_scale_override_ref(dm_in const dao_call_ctx
   }
   if (NULL != pstS->pcContent)
   {
-    if ((DM_TRUE == dao__str_contains_ci(pstS->pcContent, "scale_override")) ||
-        (NULL != strstr(pstS->pcContent, "\xe9\x99\x8d\xe6\xa1\xa3")))
+    if (NULL != strstr(pstS->pcContent, "[SCALE_OVERRIDE=GRANTED]"))
     {
       bHasMarker = DM_TRUE;
     }
@@ -1524,10 +1583,17 @@ static dao_err_code_et dao__validate_scale_override_ref(dm_in const dao_call_ctx
   }
   if ((DM_FALSE == bHasMarker) || (DM_FALSE == bHasTarget))
   {
-    return dao_err_set(pstErr, DAO_ERR_GATE,
-                       "SCALE_OVERRIDE_REF_UNBOUND: settled '%s' content must explicitly declare "
-                       "scale_override/\xe9\x99\x8d\xe6\xa1\xa3 for target '%s'",
-                       pcRef, (NULL != pcRefTarget) ? pcRefTarget : "");
+    (void)dao_err_set(
+        pstErr, DAO_ERR_GATE,
+        "SCALE_OVERRIDE_REF_UNBOUND: settled '%s' content must contain exact marker "
+        "[SCALE_OVERRIDE=GRANTED] and exact target '%s' (quote is never scanned)",
+        pcRef, (NULL != pcRefTarget) ? pcRefTarget : "");
+    dao_err_set_hint(
+        pstErr,
+        "judge whether director/user explicitly authorized scale downgrade for this target; if "
+        "YES, record dao settled (scope=\xe6\x9c\xac\xe6\x9c\x9f) with exact tag "
+        "[SCALE_OVERRIDE=GRANTED] and target ID in content (never tag denied/policy-only text)");
+    return DAO_ERR_GATE;
   }
   return DAO_ERR_OK;
 }
@@ -1654,7 +1720,7 @@ static dao_err_code_et dao__check_scale_downgrade_gate(dm_in const dao_call_ctx_
                         pcFrom, pstMeta->pcScale, pcRefSource, pcEp);
       (void)snprintf(acHint, sizeof(acHint),
                      "keep scale=%s with design_artifacts, or record director/user settled "
-                     "scope=\xe6\x9c\xac\xe6\x9c\x9f content='scale_override: %s -> %s (<reason>)' "
+                     "scope=\xe6\x9c\xac\xe6\x9c\x9f content='[SCALE_OVERRIDE=GRANTED] %s -> %s (<reason>)' "
                      "and pass scale_override_ref=<S-id>",
                      pcFrom, (NULL != pcRefTarget) ? pcRefTarget : pcEp, pstMeta->pcScale);
       dao_err_set_hint(pstErr, acHint);
@@ -2196,6 +2262,16 @@ static dao_err_code_et dao__start_task_validate(dm_in const dao_call_ctx_st *pst
   {
     return eRc;
   }
+  eRc = dao__parse_work_class_arg(pstArgs, &pstMeta->pcWorkClass, pstErr);
+  if (DAO_ERR_OK != eRc)
+  {
+    return eRc;
+  }
+  eRc = dao__parse_actor_tier_arg(pstArgs, &pstMeta->pcActorTier, pstErr);
+  if (DAO_ERR_OK != eRc)
+  {
+    return eRc;
+  }
   eRc = dao__parse_lane(pstArgs, &pstMeta->pcLane, &pstMeta->bHasLaneArg, pstErr);
   if (DAO_ERR_OK != eRc)
   {
@@ -2263,6 +2339,12 @@ static dao_err_code_et dao__start_task_validate(dm_in const dao_call_ctx_st *pst
   {
     return eRc;
   }
+  /* DAO-142：4 项机械硬拦截门禁（工作区/车厢/集成分支、3/5 车次 RC 水位、实时 Tracker、S5a 积压） */
+  eRc = dao_code_gates_check_start(pstC, pstArgs, pstReworkFrom, &pstMeta->stGateNotices, pstErr);
+  if (DAO_ERR_OK != eRc)
+  {
+    return eRc;
+  }
   pstMeta->eFlow = DAO_FLOW_TOP_DOWN;
   return DAO_ERR_OK;
 }
@@ -2288,11 +2370,13 @@ dao_err_code_et dao_eng_start_task(dm_io dao_call_ctx_st *pstC, dm_in const dao_
   stMeta.pcScale = "medium";
   stMeta.pcLane = "standard";
   dao_sv_init(&stMeta.stDesignArtifacts);
+  dao_sv_init(&stMeta.stGateNotices);
 
   eRc = dao__start_task_validate(pstC, pstArgs, &stMeta, pstErr);
   if (DAO_ERR_OK != eRc)
   {
     dao_sv_free(&stMeta.stDesignArtifacts);
+    dao_sv_free(&stMeta.stGateNotices);
     dao_rework_eval_free(&stMeta.stReworkEval);
     return eRc;
   }
@@ -2314,6 +2398,7 @@ dao_err_code_et dao_eng_start_task(dm_io dao_call_ctx_st *pstC, dm_in const dao_
     if (DAO_ERR_OK != eRc)
     {
       dao_sv_free(&stMeta.stDesignArtifacts);
+      dao_sv_free(&stMeta.stGateNotices);
       dao_rework_eval_free(&stMeta.stReworkEval);
       return eRc;
     }
@@ -2344,6 +2429,14 @@ dao_err_code_et dao_eng_start_task(dm_io dao_call_ctx_st *pstC, dm_in const dao_
   if (DM_TRUE == stMeta.bHasScaleArg)
   {
     dao_jset_str(pstEv, "scale", stMeta.pcScale);
+  }
+  if ((NULL != stMeta.pcWorkClass) && ('\0' != stMeta.pcWorkClass[0]))
+  {
+    dao_jset_str(pstEv, "work_class", stMeta.pcWorkClass);
+  }
+  if ((NULL != stMeta.pcActorTier) && ('\0' != stMeta.pcActorTier[0]))
+  {
+    dao_jset_str(pstEv, "actor_tier", stMeta.pcActorTier);
   }
   if ((NULL != stMeta.pcParentTask) && ('\0' != stMeta.pcParentTask[0]))
   {
@@ -2416,6 +2509,26 @@ dao_err_code_et dao_eng_start_task(dm_io dao_call_ctx_st *pstC, dm_in const dao_
                    (NULL != stStartGit.stHead.pcData) ? stStartGit.stHead.pcData : "");
       dao_jset_kv(pstEv, "git_start_dirty_hashes", &stStartGit.stHashes);
     }
+    else if ('\0' != stStartGit.acFailReason[0])
+    {
+      dao_jset_str(pstEv, "git_start_probe_error", stStartGit.acFailReason);
+      if ('\0' != stStartGit.acFailPath[0])
+      {
+        dao_jset_str(pstEv, "git_start_probe_path", stStartGit.acFailPath);
+      }
+      if (0 != strcmp(stStartGit.acFailReason, "NOT_GIT_REPO"))
+      {
+        char acNotice[640];
+        (void)snprintf(
+            acNotice, sizeof(acNotice),
+            "A5_START_PROBE_UNVERIFIED: reason=%s path=%s; read-only dao review in same "
+            "episode/stage will be rejected by A-5 — clean the offending path or isolate via a "
+            "clean read-only worktree (--work-cwd <clean_wt>)",
+            stStartGit.acFailReason,
+            ('\0' != stStartGit.acFailPath[0]) ? stStartGit.acFailPath : ".");
+        (void)dao_sv_push(&stMeta.stGateNotices, acNotice);
+      }
+    }
     dao_git_dirty_snap_free(&stStartGit);
   }
   eRc = dao_cctx_emit(pstC, "task_started", stTaskId.pcData, pstEv, pstErr);
@@ -2423,6 +2536,7 @@ dao_err_code_et dao_eng_start_task(dm_io dao_call_ctx_st *pstC, dm_in const dao_
   if (DAO_ERR_OK != eRc)
   {
     dao_sv_free(&stMeta.stDesignArtifacts);
+    dao_sv_free(&stMeta.stGateNotices);
     dao_rework_eval_free(&stMeta.stReworkEval);
     dao_sb_free(&stTaskId);
     return eRc;
@@ -2443,6 +2557,14 @@ dao_err_code_et dao_eng_start_task(dm_io dao_call_ctx_st *pstC, dm_in const dao_
   if (DM_TRUE == stMeta.bHasScaleArg)
   {
     dao_jset_str(pstOut, "scale", stMeta.pcScale);
+  }
+  if ((NULL != stMeta.pcWorkClass) && ('\0' != stMeta.pcWorkClass[0]))
+  {
+    dao_jset_str(pstOut, "work_class", stMeta.pcWorkClass);
+  }
+  if ((NULL != stMeta.pcActorTier) && ('\0' != stMeta.pcActorTier[0]))
+  {
+    dao_jset_str(pstOut, "actor_tier", stMeta.pcActorTier);
   }
   if ((NULL != stMeta.pcParentTask) && ('\0' != stMeta.pcParentTask[0]))
   {
@@ -2500,6 +2622,7 @@ dao_err_code_et dao_eng_start_task(dm_io dao_call_ctx_st *pstC, dm_in const dao_
     {
       dao_sv_free(&stCards);
       dao_sv_free(&stMeta.stDesignArtifacts);
+      dao_sv_free(&stMeta.stGateNotices);
       dao_rework_eval_free(&stMeta.stReworkEval);
       dao_json_free(pstOut);
       dao_sb_free(&stTaskId);
@@ -2520,7 +2643,7 @@ dao_err_code_et dao_eng_start_task(dm_io dao_call_ctx_st *pstC, dm_in const dao_
     stHint.pcStage = dao_arg_opt_str(pstArgs, "stage");
     dao_rec_attach_start_hints(pstC, &stHint, pstOut);
   }
-  dao_gate_attach_role_drift_start(pstC, pstOut);
+  dao_gate_attach_role_drift_start_ex(pstC, stMeta.pcActorTier, pcEp, pstOut);
   dao_rework_attach_start_warning(&stMeta.stReworkEval, pstOut);
   {
     dao_task_st stNewT;
@@ -2531,7 +2654,9 @@ dao_err_code_et dao_eng_start_task(dm_io dao_call_ctx_st *pstC, dm_in const dao_
     dao_probe_auto_hook_ex(pstC, &stNewT, pstArgs,
                            (DM_TRUE == stMeta.bHasPreProbe) ? &stMeta.stPreProbe : NULL, pstOut);
   }
+  dao_code_gates_append_notices(&stMeta.stGateNotices, pstOut);
   dao_sv_free(&stMeta.stDesignArtifacts);
+  dao_sv_free(&stMeta.stGateNotices);
   dao_rework_eval_free(&stMeta.stReworkEval);
   dao_sb_free(&stTaskId);
   *ppstOut = pstOut;
@@ -3036,20 +3161,58 @@ static bool_t dao__usage_task_owned(dm_in const dao_call_ctx_st *pstC,
   return (pstT->stActor.eRole == pstC->pstActor->eRole) ? DM_TRUE : DM_FALSE;
 }
 
-static const dao_task_st *dao__usage_target_task(dm_in const dao_call_ctx_st *pstC,
-                                                 dm_in const dao_json_st *pstArgs)
+static const dao_task_st *dao__usage_resolve_target(dm_in const dao_call_ctx_st *pstC,
+                                                    dm_in const dao_json_st *pstArgs,
+                                                    dm_out const char **ppcReasonCode,
+                                                    dm_out const char **ppcReason,
+                                                    dm_out const char **ppcReqTask)
 {
   const char *pcId = dao_arg_opt_str(pstArgs, "task");
   const dao_task_st *pstBest = NULL;
   size_t uIdx = 0u;
 
+  *ppcReasonCode = NULL;
+  *ppcReason = NULL;
+  *ppcReqTask = pcId;
   if (NULL != pcId)
   {
     const dao_task_st *pstGiven = dao_state_find_task(pstC->pstState, pcId);
-    if (DM_TRUE == dao__usage_task_owned(pstC, pstGiven))
+    if (NULL == pstGiven)
     {
-      return pstGiven;
+      *ppcReasonCode = "EXPLICIT_TASK_NOT_FOUND";
+      *ppcReason = "explicit task not found; refusing to fall back to another open task";
+      return NULL;
     }
+    if (NULL != pstGiven->pcAbandoned)
+    {
+      *ppcReasonCode = "EXPLICIT_TASK_ABANDONED";
+      *ppcReason = "explicit task is abandoned; refusing to fall back to another open task";
+      return NULL;
+    }
+    if (DM_TRUE == pstGiven->bHasFinish)
+    {
+      *ppcReasonCode = "EXPLICIT_TASK_CLOSED";
+      *ppcReason = "explicit task is already finished/closed; refusing to fall back to another open task";
+      return NULL;
+    }
+    if (DAO_ROLE_DIRECTOR == pstC->pstActor->eRole)
+    {
+      if ((NULL == pstGiven->pcDomain) || (0 != strcmp(pstGiven->pcDomain, "\xe4\xbd\x93")))
+      {
+        *ppcReasonCode = "EXPLICIT_TASK_NOT_WRITABLE";
+        *ppcReason =
+            "explicit task is not a writable ti maintenance task for director; refusing to fall back";
+        return NULL;
+      }
+    }
+    if (DM_FALSE == dao__usage_task_owned(pstC, pstGiven))
+    {
+      *ppcReasonCode = "EXPLICIT_TASK_NOT_OWNED";
+      *ppcReason =
+          "explicit task is not owned by current actor; refusing to fall back to another open task";
+      return NULL;
+    }
+    return pstGiven;
   }
   for (uIdx = 0u; uIdx < pstC->pstState->uTasksLen; uIdx++)
   {
@@ -3059,6 +3222,13 @@ static const dao_task_st *dao__usage_target_task(dm_in const dao_call_ctx_st *ps
     {
       pstBest = pstT;
     }
+  }
+  if (NULL == pstBest)
+  {
+    *ppcReasonCode = "NO_OPEN_TASK";
+    *ppcReason = (DAO_ROLE_DIRECTOR == pstC->pstActor->eRole)
+                     ? "no open ti maintenance task for director"
+                     : "no open task for current actor";
   }
   return pstBest;
 }
@@ -3152,17 +3322,35 @@ dao_err_code_et dao_eng_usage(dm_io dao_call_ctx_st *pstC, dm_in const dao_json_
   {
     return dao_err_set(pstErr, DAO_ERR_ARGS, "usage numbers must be non-negative finite");
   }
-  pstT = dao__usage_target_task(pstC, pstArgs);
-  if (NULL == pstT)
   {
-    pstOut = dao_json_new_obj();
-    dao_jset_bool(pstOut, "recorded", DM_FALSE);
-    dao_jset_str(pstOut, "reason",
-                 (DAO_ROLE_DIRECTOR == pstC->pstActor->eRole)
-                     ? "no open ti maintenance task for director"
-                     : "no open task for current actor");
-    *ppstOut = pstOut;
-    return DAO_ERR_OK;
+    const dao_json_st *pstTaskArg = dao_json_obj_get(pstArgs, "task");
+    if ((NULL != pstTaskArg) && (DAO_JSON_STR != pstTaskArg->eType))
+    {
+      return dao_err_set(pstErr, DAO_ERR_ARGS, "usage task must be a non-null string");
+    }
+  }
+  {
+    const char *pcReasonCode = NULL;
+    const char *pcReason = NULL;
+    const char *pcReqTask = NULL;
+    pstT = dao__usage_resolve_target(pstC, pstArgs, &pcReasonCode, &pcReason, &pcReqTask);
+    if (NULL == pstT)
+    {
+      pstOut = dao_json_new_obj();
+      dao_jset_bool(pstOut, "recorded", DM_FALSE);
+      if (NULL != pcReasonCode)
+      {
+        dao_jset_str(pstOut, "reason_code", pcReasonCode);
+      }
+      dao_jset_str(pstOut, "reason",
+                   (NULL != pcReason) ? pcReason : "no open task for current actor");
+      if (NULL != pcReqTask)
+      {
+        dao_jset_str(pstOut, "requested_task", pcReqTask);
+      }
+      *ppstOut = pstOut;
+      return DAO_ERR_OK;
+    }
   }
   u64NewCur = (DM_TRUE == bHasCur) ? (uint64)dCur : pstT->stUsage.u64CurrentContext;
   u64NewPeak = pstT->stUsage.u64PeakContext;

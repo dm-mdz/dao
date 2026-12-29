@@ -94,6 +94,11 @@ dao_json_st *dao_st_jclone_opt(dm_in const dao_json_st *pstSrc)
   {
     return dao_json_new_null();
   }
+  if ((DAO_JSON_ARR == pstSrc->eType) &&
+      (DAO_RW_OOM_REVIEW_CLONE == dao_rework_test_get_oom_point()))
+  {
+    return NULL;
+  }
   dao_sb_init(&stBuf);
   dao_err_clear(&stErr);
   if (DAO_ERR_OK == dao_json_serialize(pstSrc, DM_FALSE, &stBuf))
@@ -101,7 +106,7 @@ dao_json_st *dao_st_jclone_opt(dm_in const dao_json_st *pstSrc)
     (void)dao_json_parse(stBuf.pcData, &pstCopy, &stErr);
   }
   dao_sb_free(&stBuf);
-  return (NULL != pstCopy) ? pstCopy : dao_json_new_null();
+  return pstCopy;
 }
 
 void dao_st_sv_from_jarr(dm_in const dao_json_st *pstArr, dm_io dao_sv_st *pstOut)
@@ -210,6 +215,7 @@ static void dao__problem_free(dm_io dao_problem_report_st *pstP)
   dao_mem_free(pstP->pcStep);
   dao_mem_free(pstP->pcProblemType);
   dao_mem_free(pstP->pcLevel);
+  dao_mem_free(pstP->pcRootCauseKey);
   dao_mem_free(pstP->stAns.pcVisible);
   dao_mem_free(pstP->stAns.pcScope);
   dao_mem_free(pstP->stAns.pcBottomLine);
@@ -297,6 +303,8 @@ void dao_st_task_free(dm_io dao_task_st *pstT)
   dao_mem_free(pstT->pcSubtask);
   dao_mem_free(pstT->pcGoal);
   dao_mem_free(pstT->pcStage);
+  dao_mem_free(pstT->pcWorkClass);
+  dao_mem_free(pstT->pcActorTier);
   dao_mem_free(pstT->pcDomain);
   dao_mem_free(pstT->pcPost);
   dao_actor_free(&pstT->stActor);
@@ -343,6 +351,8 @@ void dao_st_task_free(dm_io dao_task_st *pstT)
   dao_kv_free(&pstT->stSearchedQueries);
   dao_mem_free(pstT->pcStartGitTop);
   dao_mem_free(pstT->pcStartGitHead);
+  dao_mem_free(pstT->pcStartGitProbeError);
+  dao_mem_free(pstT->pcStartGitProbePath);
   dao_kv_free(&pstT->stStartGitDirtyHashes);
   memset(pstT, 0, sizeof(*pstT));
   return;
@@ -1024,6 +1034,8 @@ static void dao__state_free_tail(dm_io dao_state_st *pstState)
     dao_sv_free(&pstTr->stGitDiffFiles);
     dao_mem_free(pstTr->pcGitTop);
     dao_mem_free(pstTr->pcGitHead);
+    dao_mem_free(pstTr->pcGitDirtyProbeError);
+    dao_mem_free(pstTr->pcGitDirtyProbePath);
     dao_kv_free(&pstTr->stGitDirtyHashes);
   }
   dao_mem_free(pstState->pstTraces);

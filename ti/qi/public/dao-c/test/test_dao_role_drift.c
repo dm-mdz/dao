@@ -375,7 +375,7 @@ static void test_domain_architect_exemption(dm_in const char *pcRoot)
   dao_sb_init(&stTask);
   dao_sb_init(&stArgs);
 
-  /* 1) 中英文纵向领域架构师/主创/domain-lead-core 多活跃任务(director) + 选术卡(post)：0 误报 ROLE_DRIFT */
+  /* 1) DAO-144 A-4: 显式 actor_tier=foreman 豁免领域架构师 + role=post 含“主控/main”字样 0 误报 */
   for (uI = 0u; uI < (sizeof(s_apcExemptNames) / sizeof(s_apcExemptNames[0])); uI++)
   {
     const char *pcName = s_apcExemptNames[uI];
@@ -383,6 +383,7 @@ static void test_domain_architect_exemption(dm_in const char *pcRoot)
     CHECK(DAO_ERR_OK == dao__rd_call(pstCtx, "director", pcName, "dao_start_task",
                                      "{\"episode\":\"P2\",\"subtask\":\"dom1\","
                                      "\"goal\":\"domain arch task 1\","
+                                     "\"actor_tier\":\"foreman\","
                                      "\"kind\":\"\xe5\x88\x9b\xe6\x96\xb0\"}",
                                      &pstRes, &stErr),
           "exempt actor start task 1 ok");
@@ -393,6 +394,7 @@ static void test_domain_architect_exemption(dm_in const char *pcRoot)
     CHECK(DAO_ERR_OK == dao__rd_call(pstCtx, "director", pcName, "dao_start_task",
                                      "{\"episode\":\"P2\",\"subtask\":\"dom2\","
                                      "\"goal\":\"domain arch task 2\","
+                                     "\"actor_tier\":\"foreman\","
                                      "\"kind\":\"\xe5\x88\x9b\xe6\x96\xb0\"}",
                                      &pstRes, &stErr),
           "exempt actor start task 2 ok");
@@ -454,6 +456,56 @@ static void test_domain_architect_exemption(dm_in const char *pcRoot)
     dao_json_free(pstRes);
   }
 
+  /* 3) DAO-144 V-04: role=post 且名称含“主控/main”字样（如“核心主控台研发”）0 误报；非法 actor_tier 报 DAO_ERR_ARGS；显式 actor_tier=director 生效 */
+  {
+    const char *pcSubstrName = "\xe6\xa0\xb8\xe5\xbf\x83\xe4\xb8\xbb\xe6\x8e\xa7\xe5\x8f\xb0\xe7\xa0\x94\xe5\x8f\x91";
+    CHECK(DAO_ERR_OK == dao__rd_call(pstCtx, "post", pcSubstrName, "dao_start_task",
+                                     "{\"episode\":\"P2-w1\",\"subtask\":\"w1\","
+                                     "\"goal\":\"worker task 1\","
+                                     "\"kind\":\"\xe5\x88\x9b\xe6\x96\xb0\"}",
+                                     &pstRes, &stErr),
+          "V-04 post with substring 主控 task 1 ok");
+    CHECK(DM_FALSE == dao__has_role_drift(pstRes), "V-04 post substring task 1 no ROLE_DRIFT");
+    dao_json_free(pstRes);
+    CHECK(DAO_ERR_OK == dao__rd_call(pstCtx, "post", pcSubstrName, "dao_start_task",
+                                     "{\"episode\":\"P2-w2\",\"subtask\":\"w2\","
+                                     "\"goal\":\"worker task 2\","
+                                     "\"kind\":\"\xe5\x88\x9b\xe6\x96\xb0\"}",
+                                     &pstRes, &stErr),
+          "V-04 post with substring 主控 task 2 ok");
+    CHECK(DM_FALSE == dao__has_role_drift(pstRes),
+          "V-04 post with substring 主控 2nd task has 0 false ROLE_DRIFT");
+    dao_json_free(pstRes);
+
+    CHECK(DAO_ERR_ARGS == dao__rd_call(pstCtx, "post", "dev-bad-tier", "dao_start_task",
+                                       "{\"episode\":\"P2\",\"subtask\":\"badt\","
+                                       "\"goal\":\"invalid tier\","
+                                       "\"actor_tier\":\"boss\","
+                                       "\"kind\":\"\xe5\x88\x9b\xe6\x96\xb0\"}",
+                                       &pstRes, &stErr),
+          "V-04 invalid actor_tier rejected with DAO_ERR_ARGS");
+    dao_json_free(pstRes);
+
+    CHECK(DAO_ERR_OK == dao__rd_call(pstCtx, "post", "dev-explicit-dir", "dao_start_task",
+                                     "{\"episode\":\"P2-ed1\",\"subtask\":\"ed1\","
+                                     "\"goal\":\"explicit director 1\","
+                                     "\"actor_tier\":\"director\","
+                                     "\"kind\":\"\xe5\x88\x9b\xe6\x96\xb0\"}",
+                                     &pstRes, &stErr),
+          "V-04 post with explicit actor_tier=director task 1 ok");
+    dao_json_free(pstRes);
+    CHECK(DAO_ERR_OK == dao__rd_call(pstCtx, "post", "dev-explicit-dir", "dao_start_task",
+                                     "{\"episode\":\"P2-ed2\",\"subtask\":\"ed2\","
+                                     "\"goal\":\"explicit director 2\","
+                                     "\"actor_tier\":\"director\","
+                                     "\"kind\":\"\xe5\x88\x9b\xe6\x96\xb0\"}",
+                                     &pstRes, &stErr),
+          "V-04 post with explicit actor_tier=director task 2 ok");
+    CHECK(DM_TRUE == dao__has_role_drift(pstRes),
+          "V-04 post with explicit actor_tier=director 2nd task triggers ROLE_DRIFT");
+    dao_json_free(pstRes);
+  }
+
   dao_sb_free(&stArgs);
   dao_sb_free(&stTask);
   dao_ctx_free(pstCtx);
@@ -496,7 +548,7 @@ static void test_active_redlines_gate(dm_in const char *pcRoot)
     stFakeAct.pcName = "domain-lead-core";
     stNullCtx.pstActor = &stFakeAct;
     stNullCtx.pstState = NULL;
-    dao_gate_attach_role_drift_start(&stNullCtx, pstOut);
+    dao_gate_attach_role_drift_start(&stNullCtx, NULL, pstOut);
     CHECK(NULL == dao_json_obj_get(pstOut, "active_redlines"),
           "null pstState emits no active_redlines");
     CHECK(NULL == dao_json_obj_get(pstOut, "redline_total"),
@@ -559,7 +611,48 @@ static void test_active_redlines_gate(dm_in const char *pcRoot)
                 "\xe5\xbd\x95\","
                 "\"scope\":\"\xe6\x9c\xac\xe6\x9c\x9f\",\"scope_value\":\"P3\"}",
                 &pstRes, &stErr),
-        "record episode-scoped settled ok");
+        "record episode-scoped settled P3 ok");
+  dao_json_free(pstRes);
+
+  CHECK(DAO_ERR_OK ==
+            dao__rd_call(
+                pstCtx, "director", "\xe6\x80\xbb\xe7\x9b\x91\xc2\xb7\xe7\xbb\x9f\xe7\xad\xb9",
+                "dao_settled",
+                "{\"action\":\"\xe8\xae\xb0\xe5\xbd\x95\","
+                "\"content\":\"other episode rule\","
+                "\"quote\":\"P99-OTHER episode rule must not leak to P3\","
+                "\"scope\":\"\xe6\x9c\xac\xe6\x9c\x9f\",\"scope_value\":\"P99-OTHER\"}",
+                &pstRes, &stErr),
+        "record other-episode settled P99-OTHER ok");
+  dao_json_free(pstRes);
+
+  /* 记录并撤回一条同 episode=P3 本期红线，验证撤回过滤 */
+  CHECK(DAO_ERR_OK ==
+            dao__rd_call(
+                pstCtx, "director", "\xe6\x80\xbb\xe7\x9b\x91\xc2\xb7\xe7\xbb\x9f\xe7\xad\xb9",
+                "dao_settled",
+                "{\"action\":\"\xe8\xae\xb0\xe5\xbd\x95\","
+                "\"content\":\"to-be-revoked P3 episode rule\","
+                "\"quote\":\"revoked P3 episode rule should be filtered\","
+                "\"scope\":\"\xe6\x9c\xac\xe6\x9c\x9f\",\"scope_value\":\"P3\"}",
+                &pstRes, &stErr),
+        "record to-be-revoked P3 episode redline ok");
+  dao_sb_clear(&stRevokeId);
+  (void)dao_sb_append(&stRevokeId, dao_st_jstr(pstRes, "settled"));
+  dao_json_free(pstRes);
+
+  dao_sb_clear(&stArgs);
+  (void)dao_sb_appendf(
+      &stArgs,
+      "{\"action\":\"\xe6\x92\xa4\xe5\x9b\x9e\",\"settled\":\"%s\","
+      "\"note\":\"\xe6\x9c\xac\xe6\x9c\x9f\xe4\xb8\xb4\xe6\x97\xb6\xe5\xba\x9f\xe6\xad\xa2\","
+      "\"as_user\":true,\"quote\":\"\xe6\x9c\xac\xe6\x9c\x9f\xe4\xb8\xb4\xe6\x97\xb6\xe5\xba\x9f"
+      "\xe6\xad\xa2\"}",
+      stRevokeId.pcData);
+  CHECK(DAO_ERR_OK == dao__rd_call(pstCtx, "director",
+                                   "\xe6\x80\xbb\xe7\x9b\x91\xc2\xb7\xe7\xbb\x9f\xe7\xad\xb9",
+                                   "dao_settled", stArgs.pcData, &pstRes, &stErr),
+        "revoke P3 episode redline as user ok");
   dao_json_free(pstRes);
 
   CHECK(DAO_ERR_OK ==
@@ -574,6 +667,7 @@ static void test_active_redlines_gate(dm_in const char *pcRoot)
                 "\"scope\":\"\xe5\x85\xa8\xe5\xb1\x80\"}",
                 &pstRes, &stErr),
         "record to-be-revoked global redline ok");
+  dao_sb_clear(&stRevokeId);
   (void)dao_sb_append(&stRevokeId, dao_st_jstr(pstRes, "settled"));
   dao_json_free(pstRes);
 
@@ -590,47 +684,83 @@ static void test_active_redlines_gate(dm_in const char *pcRoot)
         "revoke global redline as user ok");
   dao_json_free(pstRes);
 
-  /* 验证全岗位（含非主控/领域架构师/一线开发/主控）均收到唯一未撤回全局红线，且 quote 0 截断 */
+  /* 验证全岗位（含非主控/领域架构师/一线开发/主控）在 episode=P3 均收到 [P3 本期置顶, 全局] 共 2 条 */
   for (uI = 0u; uI < (sizeof(s_apcAllRoles) / sizeof(s_apcAllRoles[0])); uI++)
   {
     const char *pcName = s_apcAllRoles[uI];
     const char *pcRole = (uI == 3u) ? "director" : "post";
     const dao_json_st *pstArr = NULL;
     const dao_json_st *pstFirst = NULL;
+    const dao_json_st *pstSecond = NULL;
 
     CHECK(DAO_ERR_OK == dao__rd_call(pstCtx, pcRole, pcName, "dao_start_task",
                                      "{\"episode\":\"P3\",\"subtask\":\"rl_chk\","
                                      "\"goal\":\"verify lossless active_redlines\","
                                      "\"kind\":\"\xe5\x88\x9b\xe6\x96\xb0\"}",
                                      &pstRes, &stErr),
-          "all-roles start-task with 1 global redline ok");
+          "all-roles start-task with P3 episode + 1 global redline ok");
     if (uI < 3u)
     {
       CHECK(DM_FALSE == dao__has_role_drift(pstRes), "non-main role no ROLE_DRIFT");
     }
     pstArr = dao_json_obj_get(pstRes, "active_redlines");
-    CHECK((NULL != pstArr) && (DAO_JSON_ARR == pstArr->eType) && (1u == pstArr->u.stArr.uLen),
-          "active_redlines len == 1 (filtered revoked & episode)");
-    if ((NULL != pstArr) && (DAO_JSON_ARR == pstArr->eType) && (1u == pstArr->u.stArr.uLen))
+    CHECK((NULL != pstArr) && (DAO_JSON_ARR == pstArr->eType) && (2u == pstArr->u.stArr.uLen),
+          "active_redlines len == 2 (P3 episode first + global, filtered P99-OTHER & revoked)");
+    if ((NULL != pstArr) && (DAO_JSON_ARR == pstArr->eType) && (2u == pstArr->u.stArr.uLen))
     {
       pstFirst = pstArr->u.stArr.ppstItems[0];
-      CHECK(0 == strcmp(dao_st_jstr(pstFirst, "quote"), s_acLongQuote),
-            "active_redlines[0].quote byte-exact lossless");
-      CHECK(0 == strcmp(dao_st_jstr(pstFirst, "scope"), "\xe5\x85\xa8\xe5\xb1\x80"),
-            "active_redlines[0].scope == global");
-      CHECK('\0' != dao_st_jstr(pstFirst, "id")[0], "active_redlines[0].id non-empty");
-      CHECK('\0' != dao_st_jstr(pstFirst, "date")[0], "active_redlines[0].date non-empty");
-      CHECK('\0' != dao_st_jstr(pstFirst, "content")[0], "active_redlines[0].content non-empty");
+      pstSecond = pstArr->u.stArr.ppstItems[1];
+      CHECK(0 == strcmp(dao_st_jstr(pstFirst, "scope"), "\xe6\x9c\xac\xe6\x9c\x9f"),
+            "active_redlines[0].scope == episode (priority)");
+      CHECK(0 == strcmp(dao_st_jstr(pstFirst, "scope_value"), "P3"),
+            "active_redlines[0].scope_value == P3");
+      CHECK(0 == strcmp(dao_st_jstr(pstFirst, "quote"),
+                        "\xe6\x9c\xac\xe6\x9c\x9f\xe6\xb5\x8b\xe8\xaf\x95\xe7\x9b\xae\xe5\xbd\x95"
+                        "\xe7\xbb\x9f\xe4\xb8\x80\xe6\x94\xbe\xe4\xb8\xb4\xe6\x97\xb6\xe7\x9b\xae"
+                        "\xe5\xbd\x95"),
+            "active_redlines[0].quote verbatim");
+      CHECK(0 == strcmp(dao_st_jstr(pstSecond, "quote"), s_acLongQuote),
+            "active_redlines[1].quote byte-exact lossless");
+      CHECK(0 == strcmp(dao_st_jstr(pstSecond, "scope"), "\xe5\x85\xa8\xe5\xb1\x80"),
+            "active_redlines[1].scope == global");
+      CHECK(NULL == dao_json_obj_get(pstSecond, "scope_value"),
+            "global row omits scope_value key (100% backward compatible)");
+      CHECK('\0' != dao_st_jstr(pstSecond, "id")[0], "active_redlines[1].id non-empty");
+      CHECK('\0' != dao_st_jstr(pstSecond, "date")[0], "active_redlines[1].date non-empty");
+      CHECK('\0' != dao_st_jstr(pstSecond, "content")[0], "active_redlines[1].content non-empty");
     }
     u64Total = 0u;
-    CHECK((DM_TRUE == dao_st_ju64(pstRes, "redline_total", &u64Total)) && (1u == u64Total),
-          "redline_total == 1");
+    CHECK((DM_TRUE == dao_st_ju64(pstRes, "redline_total", &u64Total)) && (2u == u64Total),
+          "redline_total == 2");
     CHECK(DM_FALSE == dao_st_jbool(pstRes, "redline_truncated", DM_TRUE),
           "redline_truncated == false");
     dao_json_free(pstRes);
   }
 
-  /* 5) 再补 11 条全局红线（累计 12 条有效）：倒序保留最新 10 条，redline_total=12, truncated=true */
+  /* 4b) 无匹配本期红线的 episode=P4：仅收到全局红线 1 条 */
+  CHECK(DAO_ERR_OK == dao__rd_call(pstCtx, "post", "dev-worker", "dao_start_task",
+                                   "{\"episode\":\"P4\",\"subtask\":\"rl_p4\","
+                                   "\"goal\":\"verify P4 global-only active_redlines\","
+                                   "\"kind\":\"\xe5\x88\x9b\xe6\x96\xb0\"}",
+                                   &pstRes, &stErr),
+        "P4 start-task global-only ok");
+  {
+    const dao_json_st *pstArr = dao_json_obj_get(pstRes, "active_redlines");
+    CHECK((NULL != pstArr) && (DAO_JSON_ARR == pstArr->eType) && (1u == pstArr->u.stArr.uLen),
+          "P4 active_redlines len == 1 (global only)");
+    if ((NULL != pstArr) && (DAO_JSON_ARR == pstArr->eType) && (1u == pstArr->u.stArr.uLen))
+    {
+      CHECK(0 == strcmp(dao_st_jstr(pstArr->u.stArr.ppstItems[0], "scope"),
+                        "\xe5\x85\xa8\xe5\xb1\x80"),
+            "P4 active_redlines[0].scope == global");
+    }
+    u64Total = 0u;
+    CHECK((DM_TRUE == dao_st_ju64(pstRes, "redline_total", &u64Total)) && (1u == u64Total),
+          "P4 redline_total == 1");
+  }
+  dao_json_free(pstRes);
+
+  /* 5) 再补 11 条全局红线（累计 12 全局 + 1 条 P3 本期 = 13）：本期必置顶防挤出，redline_total=13, truncated=true */
   for (uI = 2u; uI <= 12u; uI++)
   {
     dao_sb_clear(&stArgs);
@@ -650,29 +780,106 @@ static void test_active_redlines_gate(dm_in const char *pcRoot)
 
   CHECK(DAO_ERR_OK == dao__rd_call(pstCtx, "post", "architect-client", "dao_start_task",
                                    "{\"episode\":\"P3\",\"subtask\":\"rl_cap\","
-                                   "\"goal\":\"verify 12->10 reverse cap\","
+                                   "\"goal\":\"verify 12 global + 1 P3 priority cap\","
                                    "\"kind\":\"\xe5\x88\x9b\xe6\x96\xb0\"}",
                                    &pstRes, &stErr),
-        "architect-client start-task with 12 redlines ok");
+        "architect-client start-task with 12 global + 1 P3 redlines ok");
   CHECK(DM_FALSE == dao__has_role_drift(pstRes), "architect-client no ROLE_DRIFT");
   {
     const dao_json_st *pstArr = dao_json_obj_get(pstRes, "active_redlines");
     CHECK((NULL != pstArr) && (DAO_JSON_ARR == pstArr->eType) && (10u == pstArr->u.stArr.uLen),
-          "active_redlines capped at 10 when 12 active");
+          "active_redlines capped at 10 when 13 active (12 global + 1 P3)");
     if ((NULL != pstArr) && (DAO_JSON_ARR == pstArr->eType) && (10u == pstArr->u.stArr.uLen))
     {
-      CHECK(NULL != strstr(dao_st_jstr(pstArr->u.stArr.ppstItems[0], "quote"), "RL-12"),
-            "active_redlines[0] is newest RL-12");
-      CHECK(NULL != strstr(dao_st_jstr(pstArr->u.stArr.ppstItems[9], "quote"), "RL-03"),
-            "active_redlines[9] is 10th newest RL-03");
+      CHECK(0 == strcmp(dao_st_jstr(pstArr->u.stArr.ppstItems[0], "scope"),
+                        "\xe6\x9c\xac\xe6\x9c\x9f"),
+            "active_redlines[0] is P3 episode redline (not crowded out by 12 globals)");
+      CHECK(0 == strcmp(dao_st_jstr(pstArr->u.stArr.ppstItems[0], "scope_value"), "P3"),
+            "active_redlines[0].scope_value == P3");
+      CHECK(NULL != strstr(dao_st_jstr(pstArr->u.stArr.ppstItems[1], "quote"), "RL-12"),
+            "active_redlines[1] is newest global RL-12");
+      CHECK(NULL != strstr(dao_st_jstr(pstArr->u.stArr.ppstItems[9], "quote"), "RL-04"),
+            "active_redlines[9] is 9th newest global RL-04");
     }
     u64Total = 0u;
-    CHECK((DM_TRUE == dao_st_ju64(pstRes, "redline_total", &u64Total)) && (12u == u64Total),
-          "redline_total == 12");
+    CHECK((DM_TRUE == dao_st_ju64(pstRes, "redline_total", &u64Total)) && (13u == u64Total),
+          "redline_total == 13");
     CHECK(DM_TRUE == dao_st_jbool(pstRes, "redline_truncated", DM_FALSE),
           "redline_truncated == true");
   }
   dao_json_free(pstRes);
+
+  /* 6) 直接单测同 id 去重与 pcEpisode=NULL 守卫（零内存泄漏） */
+  {
+    dao_settled_st astDup[3];
+    dao_state_st stFakeState;
+    dao_call_ctx_st stFakeCall;
+    dao_json_st *pstOut = NULL;
+    const dao_json_st *pstArr = NULL;
+
+    memset(astDup, 0, sizeof(astDup));
+    memset(&stFakeState, 0, sizeof(stFakeState));
+    memset(&stFakeCall, 0, sizeof(stFakeCall));
+
+    astDup[0].pcId = (char *)"S-GLB-002";
+    astDup[0].pcDate = (char *)"2026-12-28";
+    astDup[0].pcScope = (char *)"\xe5\x85\xa8\xe5\xb1\x80";
+    astDup[0].pcQuote = (char *)"global distinct quote";
+    astDup[0].pcContent = (char *)"global distinct";
+
+    astDup[1].pcId = (char *)"S-DUP-001";
+    astDup[1].pcDate = (char *)"2026-12-28";
+    astDup[1].pcScope = (char *)"\xe5\x85\xa8\xe5\xb1\x80";
+    astDup[1].pcQuote = (char *)"dup global quote";
+    astDup[1].pcContent = (char *)"dup global";
+
+    astDup[2].pcId = (char *)"S-DUP-001";
+    astDup[2].pcDate = (char *)"2026-12-28";
+    astDup[2].pcScope = (char *)"\xe6\x9c\xac\xe6\x9c\x9f";
+    astDup[2].pcScopeValue = (char *)"EP-DUP";
+    astDup[2].pcQuote = (char *)"dup episode quote";
+    astDup[2].pcContent = (char *)"dup episode";
+
+    stFakeState.pstSettled = astDup;
+    stFakeState.uSettledLen = 3u;
+    stFakeCall.pstState = &stFakeState;
+
+    pstOut = dao_json_new_obj();
+    dao_gate_attach_role_drift_start_ex(&stFakeCall, "post", "EP-DUP", pstOut);
+    pstArr = dao_json_obj_get(pstOut, "active_redlines");
+    CHECK((NULL != pstArr) && (DAO_JSON_ARR == pstArr->eType) && (2u == pstArr->u.stArr.uLen),
+          "dedup by id: S-DUP-001 emitted once + S-GLB-002 == 2");
+    if ((NULL != pstArr) && (DAO_JSON_ARR == pstArr->eType) && (2u == pstArr->u.stArr.uLen))
+    {
+      CHECK(0 == strcmp(dao_st_jstr(pstArr->u.stArr.ppstItems[0], "id"), "S-DUP-001"),
+            "dedup keeps pass-1 episode S-DUP-001 first");
+      CHECK(0 == strcmp(dao_st_jstr(pstArr->u.stArr.ppstItems[1], "id"), "S-GLB-002"),
+            "dedup skips duplicate global S-DUP-001 and emits S-GLB-002");
+    }
+    u64Total = 0u;
+    CHECK((DM_TRUE == dao_st_ju64(pstOut, "redline_total", &u64Total)) && (2u == u64Total),
+          "dedup redline_total == 2");
+    dao_json_free(pstOut);
+
+    /* pcEpisode=NULL via 3-arg wrapper: emits ONLY global rows, skips episode rows */
+    pstOut = dao_json_new_obj();
+    dao_gate_attach_role_drift_start(&stFakeCall, "post", pstOut);
+    pstArr = dao_json_obj_get(pstOut, "active_redlines");
+    CHECK((NULL != pstArr) && (DAO_JSON_ARR == pstArr->eType) && (2u == pstArr->u.stArr.uLen),
+          "NULL episode guard emits global rows only (len == 2)");
+    if ((NULL != pstArr) && (DAO_JSON_ARR == pstArr->eType) && (2u == pstArr->u.stArr.uLen))
+    {
+      CHECK(0 == strcmp(dao_st_jstr(pstArr->u.stArr.ppstItems[0], "scope"),
+                        "\xe5\x85\xa8\xe5\xb1\x80"),
+            "NULL episode [0] is global");
+      CHECK(0 == strcmp(dao_st_jstr(pstArr->u.stArr.ppstItems[1], "scope"),
+                        "\xe5\x85\xa8\xe5\xb1\x80"),
+            "NULL episode [1] is global");
+    }
+    dao_json_free(pstOut);
+
+    dao_gate_attach_role_drift_start_ex(NULL, NULL, NULL, NULL);
+  }
 
   dao_sb_free(&stRevokeId);
   dao_sb_free(&stArgs);

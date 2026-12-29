@@ -32,7 +32,9 @@ episode_pattern = ""
 lock_points = []
 max_rework_rounds = 3
 p0_max_rework_rounds = 2
+p0_hard_ceiling_rounds = 4
 director_max_unlocks = 1
+director_max_p0_new_root_unlocks = 2
 # 隐式返工（未传 rework_of）同 (episode,stage) 路径 Overlap Coefficient 硬拦阈值（DAO-097，默认 0.50）
 rework_overlap_threshold = 0.50
 # 体层保持 100% 行业中立，默认守住 U2/做 设计入场门禁（小活可用 scale="small"+brief_design 放行），各业务流可在 yong/<flow>/config.toml 按需覆写
@@ -106,6 +108,12 @@ role_slice_memory = false
 [guard]
 locked = false
 
+[judge_hook]
+enabled = false
+endpoint = ""
+timeout_ms = 5000
+fail_closed = false
+
 [model_eval]
 prior = 75.0
 min_green_tasks = 3
@@ -144,8 +152,8 @@ attr_margin = 0.10
 [score]
 prior = 60.0
 inflate = 0.7
-self_min = 0.2
-clean = 0.5
+self_min = 0.05
+clean = 0.15
 check = 0.5
 back = 0.3
 offscript = 0.5
@@ -153,15 +161,20 @@ gap = 0.5
 explore = 0.3
 lambda = 0.95
 hyst = 3.0
-long_unused_days = 60
+long_unused_days = 21
 good_effect = 4
+require_ext_for_good = true
+na_penalty_below = 0.0
+long_unused_min_flow_tasks = 20
+long_unused_task_window = 60
+long_unused_flow_owned_only = true
 
 [score.strength]
-dao = 10.0
-fa = 8.0
-shu = 5.0
-qi = 4.0
-shi = 6.0
+dao = 8.0
+fa = 6.0
+shu = 4.0
+qi = 3.0
+shi = 5.0
 
 [score.min_uses]
 dao = 6.0
@@ -175,7 +188,7 @@ user = 3.0
 meas = 2.0
 qc = 1.5
 down = 1.0
-self = 0.5
+self = 0.15
 
 [score.level]
 small = 0.5
@@ -185,7 +198,7 @@ severe = 3.0
 [score.bands]
 good = 80.0
 ok = 60.0
-doubt = 40.0
+doubt = 50.0
 
 [score.revise]
 pos = 0.55
@@ -214,7 +227,7 @@ header_listed_min = 10
 header_select_rate = 0.1
 na_window = 6
 na_min_uses = 4
-quiet_triggers = ["上层改了", "试行用够次数", "条目常不适用"]
+quiet_triggers = ["上层改了", "试行用够次数"]
 
 [approval_settings]
 user_from_level = "中"

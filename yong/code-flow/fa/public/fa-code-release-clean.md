@@ -13,7 +13,7 @@ preconditions:
   - 具备各目标平台合法正式签名证书、权限清单与原生构建宿主机（Mac 编 macOS/iOS）
   - 具备干净隔离或受控真机安装验收环境
 lifecycle: 在用
-version: 5
+version: 6
 derived_from: 多端出包与真机核验手册；v2–v4（DAO-057/059/076）；v5（DAO-105）齐口批次术语
 ---
 # fa-code-release-clean 跨 Win11/macOS/iOS/Android 正式签名打包与零宿主污染交付法
@@ -31,9 +31,9 @@ derived_from: 多端出包与真机核验手册；v2–v4（DAO-057/059/076）�
 
 1. 核待打包 commit 已过静态门禁、单测、`scan_release.mjs`（0 findings）及冷盲红队 `PASS`
 2. 跨机同步/覆盖前查目标机 `HEAD` 与工作区并过 `git merge-base --is-ancestor`（有未并提交先合并；单机本地免检）
-3. 在各原生宿主机完成正式打包与签名（Win11 NSIS / macOS dmg / Android APK / iOS Archive）
-4. 核 macOS `codesign -dvvv`（Developer ID + hardened runtime + entitlements）与 Win 快捷方式默认未勾选/无黑框/脱离 Job Object
-5. 核移动端真机图标非蓝标、无桌面无效按钮，完成真机 3 连冷启与零残留，汇总产物路径与 `sha256`
+3. `[仅 GA 正式签发/跨端打包适用]` 在各原生宿主机完成正式打包与签名（Win11 NSIS / macOS dmg / Android APK / iOS Archive）
+4. `[仅 GA 正式签发/桌面端适用]` 核 macOS `codesign -dvvv`（Developer ID + hardened runtime + entitlements）与 Win 快捷方式默认未勾选/无黑框/脱离 Job Object
+5. `[仅 GA 正式签发/移动端适用]` 核移动端真机图标非蓝标、无桌面无效按钮，完成真机 3 连冷启与零残留，汇总产物路径与 `sha256`
 6. 交账前核 `dao status --task` 为 `deliverable=true`，回复必回显 `delivery_receipt`
 
 ## AI 做不到的

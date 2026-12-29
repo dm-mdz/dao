@@ -3,7 +3,7 @@ id: fa-code-stage-doc
 layer: 法
 title: 项目两级分期与 SOW/PRD/HLD/LLD 划词评审归档法
 parent: [dao-code-lifecycle]
-uses: [shu-code-doc-archive]
+uses: [qi-code-doc-review]
 roles: [架构]
 use_when: 创建项目分期、分类 SOW/PRD/HLD/LLD 文档、组织划词评审与生成不可变归档基线时
 not_when: 编写源码内联注释、一次性调试笔记或紧急 30 分钟热修先止血阶段
@@ -13,29 +13,29 @@ preconditions:
   - 已绑定项目根目录并明确目标分期（如 P1 / P2 / P3）
   - 文档评审工具（dao-code doc）可正常访问
 lifecycle: 在用
-version: 4
-derived_from: 多端工程文档分期治理实践；v3 增补 LLD 必配《业务链路装配表》；v4（DAO-105）齐口批次术语
+version: 6
+derived_from: 多端工程文档分期治理实践；v3–v5（DAO-105/145）；v6（DAO-147）零损合并原 shu-code-doc-archive 四步门禁/锚点重绑/不可代关红线并直挂 qi-code-doc-review
 ---
 # fa-code-stage-doc 项目两级分期与 SOW/PRD/HLD/LLD 划词评审归档法
 
 ## 原则
 
-1. **分期 + 类型双维归类**：每份正式文档必须同时绑定「所属分期（P1/P2/P3…）」与「文档类型（`SOW` / `PRD` / `HLD` / `LLD` / `OTHER`）」，严禁把多期规格堆成无标签文档山。
-2. **划词锚定，拒绝口头评审**：评审意见必须通过划词批注直接锚定到文档正文具体段落与行号，逐条讨论并显式标记解决（`RESOLVED`），禁止只在群聊里口头说「改一下这里」。
+1. **分期 + 类型双维归类**：每份正式文档必须同时绑定「所属分期（P1/P2/P3…）」与「文档类型（`SOW`/`PRD`/`HLD`/`LLD`/`ICD`/`STP`/`STR`/`RN`/`OTHER`）」，严禁把多期规格堆成无标签文档山。
+2. **划词锚定、锚点重绑与用户批注不可代关**：评审意见必须通过划词批注直接锚定到文档正文具体段落与行号（禁止口头说「改一下这里」）；正文修订导致行号或上下文漂移时，必须调用 `dao-code doc anchor_rebind` 重绑锚点以防上下文断裂；每条 `RESOLVED` 必须对应明确回复与正文实质落地，**严禁 AI 代用户把用户的质疑点成 `RESOLVED`**。
 3. **未闭批注硬门禁（HTTP 409）**：存在任意 1 条未关闭（`OPEN`）批注时，工具层硬拦截归档请求，绝不允许「先归档回头再改」。
-4. **归档基线只读不可变**：归档后生成带版本号、时间戳与内容校验和的不可变快照；后续需求变更必须升版新评审，严禁覆盖历史归档原件。
+4. **归档基线只读不可变与 8 行变更影响评估**：归档后生成不可变快照；**`DRAFT` 态零约束**，但对已 `ARCHIVED` 基线做范围/接口变更升版前，必须写齐 4 项影响评估（① 波及模块；② 受影响既有代码；③ 受影响已审 TC；④ 兼容与排期影响，禁建人类 CCB 委员会），经用户单句确认后升版 `v(N+1)` 并通知下游（`dao-code doc` 升版校验 `change_impact`）。
 
 ## 执行清单
 
 1. 确认目标分期已在文档工具中建立，为待审文档设置正确的分期与 `SOW/PRD/HLD/LLD` 类型
 2. 草稿自检通过后将文档生命周期由 `DRAFT` 推进至 `IN_REVIEW`
-3. 邀请相关岗位（架构、研发、QA）及用户在原文上逐段划词批注并推进回复解决
-4. 核对全部 `OPEN` 批注清零（count = 0），将文档推进至 `APPROVED`
-5. 执行归档操作生成不可变只读版本基线，并将归档 ID 回填至阶段台账与测试例引用
+3. 邀请相关岗位（架构、研发、QA）及用户在原文上逐段划词批注并逐条回复修改；正文修订致锚点偏移时执行 `anchor_rebind` 重绑
+4. 核对全部 `OPEN` 批注清零（`open_threads == 0`，用户分歧须用户本人点 `RESOLVED`），将文档推进至 `APPROVED`
+5. 执行归档生成带时间戳与校验和的不可变只读快照，并将归档 ID 回填至 `dao-code tc` 与阶段交接文件
 
 ## AI 做不到的
 
-SOW 工作范围签字、PRD 业务需求取舍、以及涉及用户明确分歧的批注最终裁决，必须由用户亲自确认关闭。
+涉及 SOW 工作范围缩减/签字、PRD 核心业务需求取舍或与用户批注直接冲突的条款，必须由用户本人确认回复并同意关闭批注，AI 不得代用户把用户的质疑点成 `RESOLVED`。
 
 ## 做法
 
@@ -47,13 +47,32 @@ SOW 工作范围签字、PRD 业务需求取舍、以及涉及用户明确分歧
 | `PRD` | 产品需求文档：用户场景、功能规格、验收判据与 HTML 原型引用 | `🔒 锁 PRD 与原型 ①`（S1 末） | 用户 + 架构 |
 | `HLD` | 概要设计：模块划分、跨端架构、底座边界、线程与安全模型 | `🔒 锁协议 Schema 与详设 ②`（S2 末） | 架构 + 独立复审 |
 | `LLD` | 详细设计：数据结构、状态机、RPC Schema 逐字段契约、错误码 + **《业务链路装配表》**（纵向写清每条链路每一跳的调用方/被调方/触发点/定时注册/验收断言，**缺失不得进入编码**） | `🔒 锁协议 Schema 与详设 ②`（S2 末） | 架构 + 相关研发岗 |
-| `OTHER` | 交接清单、排查纪要、批次验收报告等过程记录 | 按需归档，不阻断主线 | 对应责任岗 |
+| `ICD` | 接口控制文档：跨端/公共 API 契约、分层错误码与零调用方私活声明 | `锁协议 Schema 与详设 ②`（S2 末） | 架构 + 消费端 |
+| `STP` | 测试策略与计划：5 大设计法矩阵、负向占比底线与 TR5 准出条件 | `锁测试例 ③`（S3 末） | 测试 + 独立 QA |
+| `STR` | 测试总结报告：实跑通过率、负向占比、逃逸归因与真机证据索引 | `S5b` 封箱前 | 测试 + 独立 QA |
+| `RN` | 发布说明（Release Notes）：变更摘要、破坏性说明、产物指纹与按需升级回滚 | `S6` 发版前 | 发布 + 用户 |
+| `OTHER` | 交接清单、排查纪要等过程记录 | 按需归档，不阻断主线 | 对应责任岗 |
 
-### 二、文档生命周期状态流转
+### 二、按需极简文档骨架索引（`small`/`hotfix` 100% 豁免）
 
-`DRAFT`（自由迭代）→ `IN_REVIEW`（划词批注开启）→ `APPROVED`（`OPEN` 批注必须为 `0`）→ `ARCHIVED`（生成不可变快照，供 S3 写用例与 S4 开发引用）。
+中大型项目按需套用 `yong/code-flow/qi/public/templates/docs/` 下 `≤ 40` 行骨架（严禁抄全文进规则卡）：`SRS.md`（S1 需求与 `SR/AR`）、`HLD.md`（S2 概设与全量 DFX）、`LLD.md`（S2 详设与装配表）、`ICD.md`（S2 公共接口与零私活声明）、`STP.md`（S3 测试策略）、`STR.md`（S5b 测试总结）、`RELEASE_NOTES.md`（S6 发布说明）。
 
-具体操作命令与接口见下挂术卡 `shu-code-doc-archive` 与器卡 `qi-code-doc-review`。
+### 三、已归档基线升版 4 项影响评估模板（`DRAFT` 态零约束）
+
+```text
+change_impact: modules=<波及模块> | code=<受影响既有代码> | approved_tcs=<受影响已审TC> | compat_schedule=<兼容(按项目opt-in或N/A)与排期影响>
+```
+
+### 四、文档生命周期四步流转与门禁检查表（合并自已退役 `shu-code-doc-archive`）
+
+| 阶段动作 | 对应生命周期 | 必备前置条件 | 失败拦截点 |
+| --- | --- | --- | --- |
+| 1. 建分期与文档打标 | `DRAFT` | 文档在受控目录内，明确 `SOW/PRD/HLD/LLD/ICD/STP/STR/RN/OTHER` | 未绑定项目根或目录越界 |
+| 2. 发起划词评审 | `DRAFT → IN_REVIEW` | 作者完成结构与自查，逻辑完整 | 仍在大块空白草稿态 |
+| 3. 清零批注并批准 | `IN_REVIEW → APPROVED` | 所有批注均已实质回应、偏移已 `anchor_rebind` 并改为 `RESOLVED` | 存在任意 `OPEN` 批注 |
+| 4. 生成不可变基线 | `APPROVED → ARCHIVED` | `open_threads == 0` 且已确认终稿 | 工具硬拦截返回 `HTTP 409` |
+
+- 具体 CLI 与 HTTP API 模板（`/api/stages`、`/api/docs/classify`、`/api/threads`、`anchor_rebind`、`/api/docs/archive`）见直挂器卡 `qi-code-doc-review`；涉交互布局的大型方案先配合 `fa-code-design-review` 出本地 `.html` 交互原型确认，再写回 PRD 归档；临时会议纪要或单次排查草稿标为 `OTHER` 即可，不阻塞主线。
 
 ## 做到什么算好
 
@@ -72,5 +91,5 @@ SOW 工作范围签字、PRD 业务需求取舍、以及涉及用户明确分歧
 
 ## 来源与继承
 
-- 挂在 `dao-code-lifecycle` 之下，下挂 `shu-code-doc-archive`。
+- 挂在 `dao-code-lifecycle` 之下，直挂 `qi-code-doc-review`（原 `shu-code-doc-archive` 四步流转、锚点重绑与不可代关规则已零损合并入本卡）。
 - 继承自原 `fa-code-stage-doc` v1 与原三件套分期归档实践，统一接入 `dao-code doc` 并明确四类文档与双锁定点对应关系。

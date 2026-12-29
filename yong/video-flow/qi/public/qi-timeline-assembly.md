@@ -12,14 +12,14 @@ preconditions:
   - 旁白与逐字时间、events.json、选镜 picks、videos.json、plan_v1.json 已就绪
   - 达芬奇与脚本接口配置（resolve_modules、resolve_dll）及 A-roll 动作索引可用
 lifecycle: 在用
-version: 6
-derived_from: qi-timeline-assembly v5；v6（DAO-067）切跨平台 Python 编排入口并清公卡私有审片工具名
+version: 7
+derived_from: qi-timeline-assembly v6；v7（DAO-143）归档去批量 SHA-256，改 S8 PASS 精确字节数+只读流通态核验
 ---
 # qi-timeline-assembly 剪辑表与装配
 
 ## 原则
 
-选镜只在本段与 `plan.lend` 借镜链里找，缺镜即停不跨段乱顶；旁白逐字时间是唯一时钟，时间线导入达芬奇后必须自动读回片段数与首尾帧核对；遵循冷热分层存储——活跃制作/待审期（≤ 1–2 期）全部装配、中间 ProRes 与 `dv_build.py` 渲染在高速外置工作区 `${LOCAL_WORK_ROOT}/active/<期号>/` 执行（避开 SMB 抖动，系统盘禁放工程），终审归档仅同步 2–4 GB 精简可复用底稿至 `${MEDIA_ROOT}`（禁拷几十 GB 可重算 `clips_v*`/`*_ungraded_master.mov`/`resolve_graded_master*.mov`）并经 SHA-256 校验后整目录清场热区；一键全链编排、出错分级与 `audfast` 见 `qi-episode-runner`。
+选镜只在本段与 `plan.lend` 借镜链里找，缺镜即停不跨段乱顶；旁白逐字时间是唯一时钟，时间线导入达芬奇后必须自动读回片段数与首尾帧核对；遵循冷热分层存储——活跃制作/待审期（≤ 1–2 期）全部装配、中间 ProRes 与 `dv_build.py` 渲染在高速外置工作区 `${LOCAL_WORK_ROOT}/active/<期号>/` 执行（避开 SMB 抖动，系统盘禁放工程），仅获终局 `S8 PASS` 喊「归档」后同步 2–4 GB 精简可复用底稿至 `${MEDIA_ROOT}`（禁拷几十 GB 可重算 `clips_v*`/`*_ungraded_master.mov`/`resolve_graded_master*.mov`）并凭 `exit 0`+精确字节数核验（免批量 SHA-256）整目录清场热区；一键全链编排、出错分级与 `audfast` 见 `qi-episode-runner`。
 
 ## 执行清单
 
@@ -30,7 +30,7 @@ derived_from: qi-timeline-assembly v5；v6（DAO-067）切跨平台 Python 编�
 5. 核对活跃期工程与输出路径位于高速外置热区 `${LOCAL_WORK_ROOT}/active/<期号>/`（避开 SMB 抖动、系统盘禁放工程）、达芬奇无更新弹窗（或经 `resolve_guard.py`），跑 `dv_build.py`
 6. 核对 `readback_<ver>.json` 各轨片段数与首尾帧同剪辑表一致
 7. 粗剪自审逐镜查古今、人物组与视线
-8. 终审喊「归档」后仅同步 2–4 GB 精简可复用底稿至 `${MEDIA_ROOT}` 既有目录（禁拷几十 GB 可重算 `clips_v*` 与大母片），SHA-256 验真后整目录删热区及离线审片软件本期项目与媒体池/波形缓存至 0 残留
+8. 仅获终局 `S8 PASS` 喊「归档」后同步 2–4 GB 精简可复用底稿至 `${MEDIA_ROOT}` 既有目录（禁拷几十 GB 可重算 `clips_v*` 与大母片），凭 `exit 0`+精确字节数核验（免批量 SHA-256，整包只读见 `qi-render-and-review`）整目录删热区及离线审片软件本期项目与媒体池/波形缓存至 0 残留
 
 ## AI 做不到的
 

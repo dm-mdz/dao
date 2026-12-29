@@ -8,6 +8,7 @@
  */
 
 #include "dao_internal.h"
+#include "lib/dao_oss_internal.h"
 
 #include <dm.h>
 #include <dm/fs_util.h>
@@ -715,6 +716,7 @@ static void dao__tc_09_oss(void)
   dao__test_write_file(stSrc.pcData, "PRIVACY.md", "# privacy\n");
   dao__test_write_file(stSrc.pcData, ".gitattributes", "* text=auto\n");
   dao__test_write_file(stSrc.pcData, ".github/workflows/ci.yml", "name: CI\n");
+  dao__test_write_file(stSrc.pcData, "ti/config.toml", "[cards]\nwarn_bytes = 10240\n");
   dao__test_write_file(stSrc.pcData, "ti/dao/public/dao-ti-ok.md", "# public card\n");
   dao__test_write_file(stSrc.pcData, "ti/dao/private/dao-ti-priv.md",
                        "---\nid: dao-ti-priv\n---\nsecret\n");
@@ -866,6 +868,7 @@ static void dao__tc_09b_oss_ti_skill(void)
   dao__test_write_file(stSrc.pcData, "PRIVACY.md", "# privacy\n");
   dao__test_write_file(stSrc.pcData, ".gitattributes", "* text=auto\n");
   dao__test_write_file(stSrc.pcData, ".github/workflows/ci.yml", "name: CI\n");
+  dao__test_write_file(stSrc.pcData, "ti/config.toml", "[cards]\nwarn_bytes = 10240\n");
   dao__test_write_file(stSrc.pcData, "ti/dao/public/dao-ti-ok.md", "# public card\n");
   dao__test_write_file(stSrc.pcData, "ti/dao/private/dao-ti-secret.md",
                        "---\nid: dao-ti-secret\n---\nprivate\n");
@@ -914,6 +917,7 @@ static void dao__tc_09b_oss_ti_skill(void)
     dao_sb_init(&stTarget);
     dao_sb_init(&stLink);
     dao__test_make_tmp_dir("tc09b_sym", &stSymSrc);
+    dao__test_write_file(stSymSrc.pcData, "ti/config.toml", "[cards]\nwarn_bytes = 10240\n");
     dao__test_write_file(stSymSrc.pcData, "ti/dao/public/dao-ti-ok.md", "# ok\n");
     dao__test_write_file(stSymSrc.pcData, "ext_skill/dao/SKILL.md", "# external\n");
     (void)dao_plat_path_join(&stTarget, stSymSrc.pcData, "ext_skill");
@@ -4606,6 +4610,328 @@ static void dao__tc_26_dao088_check_all_flows(dm_in const char *pcSelfBin)
   return;
 }
 
+/* ==========================================================================
+ * TC-DAO-27 (DAO-144 Track B / G1228-021518): 三模式 oss-check 外部仓扫描
+ * ========================================================================== */
+
+static bool_t dao__tc27_has_finding(dm_in const dao_oss_report_st *pstRep,
+                                    dm_in const char *pcCat, dm_in const char *pcRule)
+{
+  size_t uIdx = 0u;
+
+  for (uIdx = 0u; uIdx < pstRep->uFindingsLen; uIdx++)
+  {
+    bool_t bCatOk = (NULL == pcCat) || (0 == strcmp(pstRep->pstFindings[uIdx].pcCategory, pcCat));
+    bool_t bRuleOk = (NULL == pcRule) || (0 == strcmp(pstRep->pstFindings[uIdx].pcRule, pcRule));
+    if ((DM_TRUE == bCatOk) && (DM_TRUE == bRuleOk))
+    {
+      return DM_TRUE;
+    }
+  }
+  return DM_FALSE;
+}
+
+static void dao__tc_27_dao144_external_oss_check(dm_in const char *pcSelfBin)
+{
+  dao_sb_st stExt;
+  dao_sb_st stBareTi;
+  dao_sb_st stGenDao;
+  dao_sb_st stEmpty;
+  dao_sb_st stBinOnly;
+  dao_sb_st stExpDst;
+  dao_sb_st stTermsFile;
+  dao_sb_st stBin;
+  dao_sb_st stPayload;
+  dao_oss_report_st stRep;
+  dao_oss_ext_meta_st stMeta;
+  dao_oss_check_opt_st stCOpt;
+  dao_error_st stErr;
+  dao_sv_st stTerms;
+  dao_sv_st stExcl;
+  dao_sv_st stIncl;
+  char acOldRoot[1024];
+  bool_t bHadOldRoot = DM_FALSE;
+
+  dao_sb_init(&stExt);
+  dao_sb_init(&stBareTi);
+  dao_sb_init(&stGenDao);
+  dao_sb_init(&stEmpty);
+  dao_sb_init(&stBinOnly);
+  dao_sb_init(&stExpDst);
+  dao_sb_init(&stTermsFile);
+  dao_sb_init(&stBin);
+  dao_sb_init(&stPayload);
+  dao_sv_init(&stTerms);
+  dao_sv_init(&stExcl);
+  dao_sv_init(&stIncl);
+
+  dao__test_make_tmp_dir("tc27_ext", &stExt);
+  dao__test_make_tmp_dir("tc27_bare_ti", &stBareTi);
+  dao__test_make_tmp_dir("tc27_gen_dao", &stGenDao);
+  dao__test_make_tmp_dir("tc27_empty", &stEmpty);
+  dao__test_make_tmp_dir("tc27_binonly", &stBinOnly);
+  dao__test_make_tmp_dir("tc27_terms_dir", &stTermsFile);
+
+  /* 1. 严格三模式布局判定：裸 ti/ 无 ti/config.toml 不得误入 V5 */
+  dao__test_write_file(stBareTi.pcData, "ti/notes.txt", "plain external dir named ti\n");
+  DAO_CHECK(DAO_OSS_LAYOUT_EXTERNAL == dao_oss_detect_layout(stBareTi.pcData),
+            "TC27 bare ti/ without ti/config.toml is EXTERNAL, not V5");
+
+  dao__test_write_file(stGenDao.pcData, "config.toml", "[flow]\nname = \"legacy\"\n");
+  dao__test_write_file(stGenDao.pcData, "dao/public/dao-01.md", "# legacy public card\n");
+  DAO_CHECK(DAO_OSS_LAYOUT_GENERIC_DAO == dao_oss_detect_layout(stGenDao.pcData),
+            "TC27 config.toml + dao/ detected as GENERIC_DAO");
+
+  /* 2. 干净外部仓（含 src/include/lib/.env.example + 二进制 + build/.dart_tool 排除目录） */
+  dao__test_write_file(stExt.pcData, "CMakeLists.txt", "cmake_minimum_required(VERSION 3.20)\n");
+  dao__test_write_file(stExt.pcData, "src/app.c", "int app_main(void) { return 0; }\n");
+  dao__test_write_file(stExt.pcData, "include/app.h", "int app_main(void);\n");
+  dao__test_write_file(stExt.pcData, "lib/main.dart", "void main() {}\n");
+  dao__test_write_file(stExt.pcData, ".env.example", "API_URL=https://example.com\n");
+  dao__test_write_file(stExt.pcData, "assets/logo.png", "PNG_BINARY_STUB");
+  dao__test_write_file(stExt.pcData, "assets/weights.onnx", "ONNX_BINARY_STUB");
+  dao_sb_clear(&stPayload);
+  (void)dao_sb_append(&stPayload, "ignored: /Us");
+  (void)dao_sb_append(&stPayload, "ers/alice/local\n");
+  dao__test_write_file(stExt.pcData, "build/generated.c", stPayload.pcData);
+  dao__test_write_file(stExt.pcData, ".dart_tool/cache.json", stPayload.pcData);
+
+  DAO_CHECK(DAO_OSS_LAYOUT_EXTERNAL == dao_oss_detect_layout(stExt.pcData),
+            "TC27 CMake/Flutter repo detected as EXTERNAL");
+  memset(&stCOpt, 0, sizeof(stCOpt));
+  stCOpt.bIncludeTop = DM_TRUE;
+  dao_err_clear(&stErr);
+  DAO_CHECK(DAO_ERR_OK == dao_oss_check_ex(stExt.pcData, &stCOpt, &stRep, &stMeta, &stErr),
+            "TC27 clean external repo oss_check_ex ok");
+  DAO_CHECK(DAO_OSS_LAYOUT_EXTERNAL == stMeta.eLayout, "TC27 meta layout is EXTERNAL");
+  DAO_CHECK(5u == stRep.uFilesScanned,
+            "TC27 external scans all 5 text files incl. src/include/lib/.env.example");
+  DAO_CHECK(2u == stMeta.uBinarySkipped, "TC27 external counts 2 skipped binaries (.png/.onnx)");
+  DAO_CHECK(0u == stRep.uFindingsLen, "TC27 clean external repo has 0 findings");
+  dao_oss_report_free(&stRep);
+
+  /* 3. dao_oss_export() 遇 EXTERNAL 前置拒绝（0 扫描、0 建目标目录） */
+  (void)dao_plat_path_join(&stExpDst, stTermsFile.pcData, "must_not_exist_dst");
+  dao_err_clear(&stErr);
+  DAO_CHECK(DAO_ERR_ARGS == dao_oss_export(stExt.pcData, stExpDst.pcData, DM_FALSE, &stRep, &stErr),
+            "TC27 oss_export rejects EXTERNAL repo with DAO_ERR_ARGS");
+  DAO_CHECK(DM_FALSE == dao_plat_path_exists(stExpDst.pcData),
+            "TC27 oss_export does not create dest dir on EXTERNAL reject");
+  dao_oss_report_free(&stRep);
+
+  dao_err_clear(&stErr);
+  DAO_CHECK(
+      DAO_ERR_ARGS == dao_oss_export(stBareTi.pcData, stExpDst.pcData, DM_FALSE, &stRep, &stErr),
+      "TC27 oss_export rejects bare ti/ (no ti/config.toml) with DAO_ERR_ARGS");
+  dao_oss_report_free(&stRep);
+
+  /* 4. 空目录与纯二进制目录均 fail-closed 报 empty-scan-tree */
+  dao_err_clear(&stErr);
+  DAO_CHECK(DAO_ERR_OK == dao_oss_check_ex(stEmpty.pcData, &stCOpt, &stRep, &stMeta, &stErr),
+            "TC27 empty dir oss_check_ex returns report");
+  DAO_CHECK((0u == stRep.uFilesScanned) &&
+                (DM_TRUE == dao__tc27_has_finding(&stRep, "empty-scan-tree", "empty-scan-tree")),
+            "TC27 empty dir fail-closed with empty-scan-tree finding");
+  dao_oss_report_free(&stRep);
+
+  dao__test_write_file(stBinOnly.pcData, "a.png", "PNG");
+  dao__test_write_file(stBinOnly.pcData, "b.gguf", "GGUF");
+  dao_err_clear(&stErr);
+  DAO_CHECK(DAO_ERR_OK == dao_oss_check_ex(stBinOnly.pcData, &stCOpt, &stRep, &stMeta, &stErr),
+            "TC27 binary-only dir oss_check_ex returns report");
+  DAO_CHECK((0u == stRep.uFilesScanned) && (2u == stMeta.uBinarySkipped) &&
+                (DM_TRUE == dao__tc27_has_finding(&stRep, "empty-scan-tree", "empty-scan-tree")),
+            "TC27 binary-only dir fail-closed with empty-scan-tree & binary_skipped=2");
+  dao_oss_report_free(&stRep);
+
+  /* 5. CLI E2E（未设 DAO_ROOT）：--target 与 --root 均可直接扫外部仓，oss-export/check 仍拦截 */
+  if (DM_OK == dao_plat_getenv("DAO_ROOT", acOldRoot, sizeof(acOldRoot)))
+  {
+    bHadOldRoot = DM_TRUE;
+  }
+  (void)dm_os_unsetenv("DAO_ROOT");
+  if (DM_TRUE == dao__tc18_resolve_cli_bin(pcSelfBin, &stBin))
+  {
+    {
+      const char *apcCmd[] = {stBin.pcData, "oss-check", "--target", stExt.pcData, "--json", NULL};
+      dao_spawn_cfg_st stSCfg;
+      dao_spawn_res_st stSRes;
+      memset(&stSCfg, 0, sizeof(stSCfg));
+      stSCfg.pcFile = stBin.pcData;
+      stSCfg.ppcArgv = apcCmd;
+      stSCfg.pcCwd = stEmpty.pcData;
+      stSCfg.u32TimeoutMs = 5000u;
+      DAO_CHECK(DM_OK == dao_plat_spawn_sync(&stSCfg, &stSRes), "TC27 cli --target spawn");
+      DAO_CHECK(0 == stSRes.i64ExitCode, "TC27 cli oss-check --target clean external exit=0");
+      DAO_CHECK((NULL != stSRes.stStdout.pcData) &&
+                    (NULL != strstr(stSRes.stStdout.pcData, "\"layout\": \"external\"")) &&
+                    (NULL != strstr(stSRes.stStdout.pcData, "\"files_scanned\": 5")) &&
+                    (NULL != strstr(stSRes.stStdout.pcData, "\"binary_skipped\": 2")) &&
+                    (NULL != strstr(stSRes.stStdout.pcData, "\"findings\": 0")),
+                "TC27 cli --target JSON reports layout=external, files_scanned=5, binary_skipped=2");
+      dao_spawn_res_free(&stSRes);
+    }
+    {
+      const char *apcCmd[] = {stBin.pcData, "--root", stExt.pcData, "oss-check", "--json", NULL};
+      dao_spawn_cfg_st stSCfg;
+      dao_spawn_res_st stSRes;
+      memset(&stSCfg, 0, sizeof(stSCfg));
+      stSCfg.pcFile = stBin.pcData;
+      stSCfg.ppcArgv = apcCmd;
+      stSCfg.pcCwd = stEmpty.pcData;
+      stSCfg.u32TimeoutMs = 5000u;
+      DAO_CHECK(DM_OK == dao_plat_spawn_sync(&stSCfg, &stSRes), "TC27 cli --root oss-check spawn");
+      DAO_CHECK(0 == stSRes.i64ExitCode, "TC27 cli --root <ext> oss-check exit=0");
+      dao_spawn_res_free(&stSRes);
+    }
+    {
+      const char *apcCmd[] = {stBin.pcData, "oss-check", "--target", stEmpty.pcData, "--json", NULL};
+      dao_spawn_cfg_st stSCfg;
+      dao_spawn_res_st stSRes;
+      memset(&stSCfg, 0, sizeof(stSCfg));
+      stSCfg.pcFile = stBin.pcData;
+      stSCfg.ppcArgv = apcCmd;
+      stSCfg.pcCwd = stEmpty.pcData;
+      stSCfg.u32TimeoutMs = 5000u;
+      DAO_CHECK(DM_OK == dao_plat_spawn_sync(&stSCfg, &stSRes), "TC27 cli empty target spawn");
+      DAO_CHECK(0 != stSRes.i64ExitCode, "TC27 cli empty target exit!=0");
+      DAO_CHECK((NULL != stSRes.stStdout.pcData) &&
+                    (NULL != strstr(stSRes.stStdout.pcData, "empty-scan-tree")),
+                "TC27 cli empty target reports empty-scan-tree");
+      dao_spawn_res_free(&stSRes);
+    }
+    {
+      const char *apcCmd[] = {stBin.pcData, "--root", stExt.pcData, "check", NULL};
+      dao_spawn_cfg_st stSCfg;
+      dao_spawn_res_st stSRes;
+      memset(&stSCfg, 0, sizeof(stSCfg));
+      stSCfg.pcFile = stBin.pcData;
+      stSCfg.ppcArgv = apcCmd;
+      stSCfg.pcCwd = stEmpty.pcData;
+      stSCfg.u32TimeoutMs = 5000u;
+      DAO_CHECK(DM_OK == dao_plat_spawn_sync(&stSCfg, &stSRes), "TC27 cli --root <ext> check spawn");
+      DAO_CHECK(0 != stSRes.i64ExitCode,
+                "TC27 non-oss-check subcommand still rejects external repo root");
+      dao_spawn_res_free(&stSRes);
+    }
+  }
+
+  /* 6. 外部仓全量检出：hardcoded-path / secret-leak(含 lib/) / secret-file / isolated / terms / exclude / include / max-file-bytes */
+  dao_sb_clear(&stPayload);
+  (void)dao_sb_append(&stPayload, "const char *p = \"C");
+  (void)dao_sb_append(&stPayload, ":\\\\Users\\\\alice\\\\secret\";\n");
+  dao__test_write_file(stExt.pcData, "src/leak_path.c", stPayload.pcData);
+
+  dao_sb_clear(&stPayload);
+  (void)dao_sb_append(&stPayload, "final k = 'AK");
+  (void)dao_sb_append(&stPayload, "IA1234567890ABCDEF';\n");
+  dao__test_write_file(stExt.pcData, "lib/leak_secret.dart", stPayload.pcData);
+
+  dao__test_write_file(stExt.pcData, ".env", "DB_PASS=demo\n");
+  dao__test_write_file(stExt.pcData, "certs/prod.pem", "CERT_BODY\n");
+  dao__test_write_file(stExt.pcData, "certs/bundle.p12", "P12_BINARY");
+  dao__test_write_file(stExt.pcData, "ssh/id_ed25519", "KEY_BODY\n");
+  dao__test_write_file(stExt.pcData, "private/internal.txt", "not public\n");
+  dao__test_write_file(stExt.pcData, ".dao-oss-terms.toml", "terms = [\"codename_hydra_99\"]\n");
+  dao__test_write_file(stExt.pcData, "src/term_hit.c", "// codename_hydra_99 + cli_secret_77\n");
+  dao__test_write_file(stExt.pcData, "vendor/skipme.c", "// codename_hydra_99\n");
+
+  dao__test_write_file(stTermsFile.pcData, "extra_terms.toml", "terms = [\"cli_secret_77\"]\n");
+  (void)dao_plat_path_join(&stPayload, stTermsFile.pcData, "extra_terms.toml");
+  (void)dao_sv_push(&stTerms, stPayload.pcData);
+  (void)dao_sv_push(&stExcl, "vendor");
+
+  memset(&stCOpt, 0, sizeof(stCOpt));
+  stCOpt.bIncludeTop = DM_TRUE;
+  stCOpt.pstTermsFiles = &stTerms;
+  stCOpt.pstExcludes = &stExcl;
+  dao_err_clear(&stErr);
+  DAO_CHECK(DAO_ERR_OK == dao_oss_check_ex(stExt.pcData, &stCOpt, &stRep, &stMeta, &stErr),
+            "TC27 dirty external repo oss_check_ex runs");
+  DAO_CHECK(DM_TRUE == dao__tc27_has_finding(&stRep, "hardcoded-path", NULL),
+            "TC27 catches hardcoded-path in src/");
+  DAO_CHECK(DM_TRUE == dao__tc27_has_finding(&stRep, "secret-leak", "aws-access-key"),
+            "TC27 catches secret-leak inside lib/ (proves lib/ is scanned)");
+  DAO_CHECK(DM_TRUE == dao__tc27_has_finding(&stRep, "secret-file", "forbidden-secret-file"),
+            "TC27 catches .env/.pem/.p12/id_ed25519 as secret-file");
+  DAO_CHECK(DM_TRUE == dao__tc27_has_finding(&stRep, "isolated-leak", "nested-private"),
+            "TC27 hard-blocks private/ in external repo");
+  DAO_CHECK(DM_TRUE == dao__tc27_has_finding(&stRep, "private-term", "flow-private-term"),
+            "TC27 catches private-term from .dao-oss-terms.toml & --terms-file");
+  DAO_CHECK(2u == stRep.uPrivateTermsLoaded,
+            "TC27 merges .dao-oss-terms.toml + explicit --terms-file (2 terms)");
+  {
+    size_t uI = 0u;
+    size_t uSecFiles = 0u;
+    bool_t bSawVendor = DM_FALSE;
+    bool_t bSawTermsSelf = DM_FALSE;
+    for (uI = 0u; uI < stRep.uFindingsLen; uI++)
+    {
+      if (0 == strcmp(stRep.pstFindings[uI].pcCategory, "secret-file"))
+      {
+        uSecFiles++;
+      }
+      if (NULL != strstr(stRep.pstFindings[uI].pcFile, "vendor"))
+      {
+        bSawVendor = DM_TRUE;
+      }
+      if (NULL != strstr(stRep.pstFindings[uI].pcFile, ".dao-oss-terms.toml"))
+      {
+        bSawTermsSelf = DM_TRUE;
+      }
+    }
+    DAO_CHECK(4u == uSecFiles, "TC27 catches all 4 secret files (.env, .pem, .p12, id_ed25519)");
+    DAO_CHECK(DM_FALSE == bSawVendor, "TC27 --exclude vendor skips vendor/skipme.c");
+    DAO_CHECK(DM_FALSE == bSawTermsSelf, "TC27 .dao-oss-terms.toml does not self-trigger");
+  }
+  dao_oss_report_free(&stRep);
+
+  /* --include 仅扫 include/（全干净）+ --max-file-bytes 拦截超大文本 */
+  (void)dao_sv_push(&stIncl, "include");
+  memset(&stCOpt, 0, sizeof(stCOpt));
+  stCOpt.bIncludeTop = DM_TRUE;
+  stCOpt.pstIncludes = &stIncl;
+  dao_err_clear(&stErr);
+  DAO_CHECK(DAO_ERR_OK == dao_oss_check_ex(stExt.pcData, &stCOpt, &stRep, &stMeta, &stErr),
+            "TC27 --include include/ runs");
+  DAO_CHECK((1u == stRep.uFilesScanned) && (0u == stRep.uFindingsLen),
+            "TC27 --include include/ scans only include/app.h with 0 findings");
+  dao_oss_report_free(&stRep);
+
+  stCOpt.uMaxFileBytes = 8u;
+  dao_err_clear(&stErr);
+  DAO_CHECK(DAO_ERR_OK == dao_oss_check_ex(stExt.pcData, &stCOpt, &stRep, &stMeta, &stErr),
+            "TC27 --max-file-bytes runs");
+  DAO_CHECK(DM_TRUE == dao__tc27_has_finding(&stRep, "read-error", "file-too-large"),
+            "TC27 --max-file-bytes=8 flags oversized file-too-large");
+  dao_oss_report_free(&stRep);
+
+  if (DM_TRUE == bHadOldRoot)
+  {
+    (void)dm_os_setenv("DAO_ROOT", acOldRoot);
+  }
+
+  (void)dm_fs_rm_rf(stExt.pcData);
+  (void)dm_fs_rm_rf(stBareTi.pcData);
+  (void)dm_fs_rm_rf(stGenDao.pcData);
+  (void)dm_fs_rm_rf(stEmpty.pcData);
+  (void)dm_fs_rm_rf(stBinOnly.pcData);
+  (void)dm_fs_rm_rf(stTermsFile.pcData);
+  dao_sv_free(&stIncl);
+  dao_sv_free(&stExcl);
+  dao_sv_free(&stTerms);
+  dao_sb_free(&stPayload);
+  dao_sb_free(&stBin);
+  dao_sb_free(&stTermsFile);
+  dao_sb_free(&stExpDst);
+  dao_sb_free(&stBinOnly);
+  dao_sb_free(&stEmpty);
+  dao_sb_free(&stGenDao);
+  dao_sb_free(&stBareTi);
+  dao_sb_free(&stExt);
+  return;
+}
+
 int main(int argc, char **argv)
 {
   if ((3 == argc) && (0 == strcmp(argv[1], "--helper")))
@@ -4654,6 +4980,7 @@ int main(int argc, char **argv)
   dao__tc_24_dao068_spawn_couple_fidelity((argc > 0) ? argv[0] : "test_dao_core");
   dao__tc_25_dao073_diff_num_context((argc > 0) ? argv[0] : "test_dao_core");
   dao__tc_26_dao088_check_all_flows((argc > 0) ? argv[0] : "test_dao_core");
+  dao__tc_27_dao144_external_oss_check((argc > 0) ? argv[0] : "test_dao_core");
   dao__tc_12_slub_zero_leak();
 
   printf("test_dao_core: %d passed, %d failed\n", g_iPass, g_iFail);

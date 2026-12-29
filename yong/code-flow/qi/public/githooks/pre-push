@@ -1,29 +1,85 @@
 #!/usr/bin/env bash
 # dao code-flow standard Git hook: pre-push
-# Enforces fa-code-branch-issue-merge:
-#   1. Verifies every non-Merge/Revert commit being pushed has a valid [PROJ-NUM] key in subject.
-#   2. Resolves TRACKER_HUB_URL (env -> git config dao.trackerHubUrl -> `dao vars`) and checks
-#      that every referenced issue key exists on the authoritative tracker server.
-#   3. Rejects push if any issue key does not exist (404 / ISSUE_NOT_FOUND).
-#   4. If tracker is unreachable, emits a prominent warning (or hard-fails when DAO_STRICT_PUSH=1).
+# Enforces fa-code-branch-issue-merge (DAO-138):
+#   1. Verifies every non-Merge/Revert commit being pushed has a valid [PROJ-NUM] key in subject
+#      (or a valid Dao-Task: header); non-tracker audit/technical refs never satisfy [PROJ-NUM].
+#   2. Resolves TRACKER_HUB_URL dynamically (env -> git config dao.trackerHubUrl -> `dao vars`),
+#      rejecting template placeholders and warning if local git config overrides dao vars.
+#   3. Excludes DAO ledger IDs (S/R/T/G/B/D/J<MMDD>-<HHMMSS>[-<host>]) and non-tracker technical
+#      refs (BFT/DM-GAP/TC/V/UTF/SHA/ISO/RFC/HTTP/CVE) from tracker HTTP lookup, while strictly
+#      blocking real unregistered tracker tickets (404 / ISSUE_NOT_FOUND).
+#   4. Supports optional allowlist/ignorelist via TRACKER_PROJECT_PREFIXES (dao.trackerPrefixes)
+#      and TRACKER_IGNORE_PREFIXES (dao.trackerIgnorePrefixes).
+#   5. If tracker is unreachable, emits a prominent warning (or hard-fails when DAO_STRICT_PUSH=1).
 set -euo pipefail
 
 REMOTE_NAME="${1:-origin}"
 REMOTE_URL="${2:-}"
 
-PY_BIN=""
-for _c in python3 python; do
-  if command -v "$_c" >/dev/null 2>&1 && "$_c" -c "import sys" >/dev/null 2>&1; then
-    PY_BIN="$_c"
-    break
+DAO_BIN_USE="${DAO_BIN:-}"
+if [ -z "${DAO_BIN_USE}" ]; then
+  if command -v dao >/dev/null 2>&1; then
+    DAO_BIN_USE="$(command -v dao)"
+  elif [ -x "${HOME:-}/.local/bin/dao.exe" ]; then
+    DAO_BIN_USE="${HOME}/.local/bin/dao.exe"
+  elif [ -x "${HOME:-}/.local/bin/dao" ]; then
+    DAO_BIN_USE="${HOME}/.local/bin/dao"
   fi
-done
-if [ -z "$PY_BIN" ]; then
-  echo "[dao pre-push] ERROR: python3 or python is required to run pre-push verification." >&2
+fi
+
+PY_BIN=""
+PY_ARG=""
+probe_python() {
+  local _c _var_py
+  for _c in \
+    "${DAO_PYTHON:-}" \
+    "${MSYS_PYTHON:-}" \
+    "${MSYSTEM_PREFIX:+${MSYSTEM_PREFIX}/bin/python3}" \
+    "${MSYSTEM_PREFIX:+${MSYSTEM_PREFIX}/bin/python}" \
+    "${MINGW_PREFIX:+${MINGW_PREFIX}/bin/python3}" \
+    "${MINGW_PREFIX:+${MINGW_PREFIX}/bin/python}" \
+    python3 python py; do
+    [ -n "$_c" ] || continue
+    if [ "$_c" = "py" ]; then
+      if command -v py >/dev/null 2>&1 && py -3 -c "import sys" >/dev/null 2>&1; then
+        PY_BIN="py"
+        PY_ARG="-3"
+        return 0
+      fi
+      continue
+    fi
+    if command -v "$_c" >/dev/null 2>&1 && "$_c" -c "import sys" >/dev/null 2>&1; then
+      PY_BIN="$_c"
+      return 0
+    elif [ -x "$_c" ] && "$_c" -c "import sys" >/dev/null 2>&1; then
+      PY_BIN="$_c"
+      return 0
+    fi
+  done
+  if [ -n "${DAO_BIN_USE}" ] && [ -x "${DAO_BIN_USE}" ]; then
+    _var_py="$("${DAO_BIN_USE}" vars 2>/dev/null | awk '$1=="MSYS_PYTHON" || $1=="PYTHON_EXE" {print $2; exit}' | tr -d '\r')"
+    if [ -n "${_var_py}" ] && "${_var_py}" -c "import sys" >/dev/null 2>&1; then
+      PY_BIN="${_var_py}"
+      return 0
+    fi
+  fi
+  for _c in /ucrt64/bin/python3 /ucrt64/bin/python /mingw64/bin/python3 /mingw64/bin/python \
+            /opt/homebrew/bin/python3 /usr/local/bin/python3; do
+    if [ -x "$_c" ] && "$_c" -c "import sys" >/dev/null 2>&1; then
+      PY_BIN="$_c"
+      return 0
+    fi
+  done
+  return 1
+}
+
+if ! probe_python; then
+  echo "[dao pre-push] ERROR: python3 or python is required to run pre-push verification (checked env, PATH, py -3, dao vars MSYS_PYTHON, and standard POSIX prefixes)." >&2
   exit 1
 fi
 
 PY_SCRIPT='
+import glob
 import json
 import os
 import re
@@ -35,10 +91,22 @@ import urllib.parse
 import urllib.request
 
 ZERO_SHA = "0" * 40
-SUBJECT_KEY_RE = re.compile(r"\[([A-Z][A-Z0-9_]*-[0-9]+)\]")
-PLAIN_KEY_RE = re.compile(r"\b([A-Z][A-Z0-9_]*-[0-9]+)\b")
+SUBJECT_KEY_RE = re.compile(r"\[([A-Z][A-Z0-9_]*-[0-9]+(?:-[A-Za-z0-9_.-]+)*)\]")
+ISSUE_TOKEN_RE = re.compile(
+    r"(?<![A-Za-z0-9_-])([A-Z][A-Z0-9_]*-[0-9]+(?:-[A-Za-z0-9_.-]+)*)(?![A-Za-z0-9_-])"
+)
+TRACKER_KEY_SHAPE_RE = re.compile(r"^([A-Z][A-Z0-9_]*)-([0-9]+)$")
+DAO_LEDGER_ID_RE = re.compile(
+    r"^[SRTGBDJ](?:0[1-9]|1[0-2])(?:0[1-9]|[12][0-9]|3[01])-[0-9]{6}(?:-[A-Za-z0-9_.-]+)?$"
+)
+NON_TRACKER_COMPOUND_RE = re.compile(
+    r"^(?:DM-GAP-[0-9]+(?:-[0-9]+)?|(?:TC|V)-[0-9]+(?:-[A-Za-z0-9]+)*)$"
+)
 ISSUE_HEADER_RE = re.compile(r"^Issue\s*:\s*(.+)$", re.MULTILINE)
-DAO_TASK_RE = re.compile(r"^Dao-Task\s*:\s*T[0-9]{4}-[0-9]{6}-[A-Za-z0-9_-]+\s*$", re.MULTILINE)
+DAO_TASK_RE = re.compile(r"^Dao-Task\s*:\s*(T[0-9]{4}-[0-9]{6}-[A-Za-z0-9_-]+)\s*$", re.MULTILINE)
+BUILTIN_NON_TRACKER_PREFIXES = frozenset(
+    {"BFT", "BOTFLOW", "CONV", "BATCH", "TC", "UTF", "SHA", "ISO", "RFC", "HTTP", "CVE"}
+)
 
 
 def run_cmd(args, timeout=10):
@@ -58,23 +126,48 @@ def run_cmd(args, timeout=10):
         return 1, "", ""
 
 
-def resolve_tracker_url():
-    env_url = os.environ.get("TRACKER_HUB_URL", "").strip()
-    if env_url:
-        return env_url.rstrip("/")
+def normalize_tracker_url(raw):
+    val = (raw or "").strip().rstrip("/")
+    if not val:
+        return ""
+    if ("<" in val and ">" in val) or not re.match(r"^https?://", val, re.IGNORECASE):
+        return ""
+    return val
 
-    rc, out, _ = run_cmd(["git", "config", "--get", "dao.trackerHubUrl"])
+
+def parse_prefix_list(raw):
+    out = set()
+    for part in re.split(r"[\s,;]+", (raw or "").strip()):
+        tok = part.strip().upper().rstrip("-")
+        if tok:
+            out.add(tok)
+    return out
+
+
+def resolve_prefix_set(env_name, git_key):
+    env_val = os.environ.get(env_name, "").strip()
+    if env_val:
+        return parse_prefix_list(env_val)
+    rc, out, _ = run_cmd(["git", "config", "--get", git_key])
     if rc == 0 and out.strip():
-        return out.strip().rstrip("/")
+        return parse_prefix_list(out)
+    return set()
 
+
+def find_dao_bin():
     dao_bin = os.environ.get("DAO_BIN", "").strip() or shutil.which("dao") or ""
-    if not dao_bin:
-        home_dir = os.path.expanduser("~")
-        for cand_name in ("dao.exe", "dao"):
-            cand_path = os.path.join(home_dir, ".local", "bin", cand_name)
-            if os.path.isfile(cand_path) and os.access(cand_path, os.X_OK):
-                dao_bin = cand_path
-                break
+    if dao_bin:
+        return dao_bin
+    home_dir = os.path.expanduser("~")
+    for cand_name in ("dao.exe", "dao"):
+        cand_path = os.path.join(home_dir, ".local", "bin", cand_name)
+        if os.path.isfile(cand_path) and os.access(cand_path, os.X_OK):
+            return cand_path
+    return ""
+
+
+def query_dao_vars_tracker_url():
+    dao_bin = find_dao_bin()
     if not dao_bin:
         return ""
 
@@ -83,10 +176,14 @@ def resolve_tracker_url():
         rc, out, _ = run_cmd(["git", "config", "--get", "dao.root"])
         if rc == 0:
             dao_root = out.strip()
+    rc_top, out_top, _ = run_cmd(["git", "rev-parse", "--show-toplevel"])
+    repo_top = out_top.strip() if rc_top == 0 else ""
 
     candidates = []
     if dao_root:
         candidates.append([dao_bin, "--root", dao_root, "--flow", "code-flow", "vars"])
+    if repo_top and repo_top != dao_root and os.path.isfile(os.path.join(repo_top, "ti", "config.toml")):
+        candidates.append([dao_bin, "--root", repo_top, "--flow", "code-flow", "vars"])
     candidates.append([dao_bin, "--flow", "code-flow", "vars"])
     candidates.append([dao_bin, "vars"])
 
@@ -97,8 +194,86 @@ def resolve_tracker_url():
         for ln in out.splitlines():
             m = re.match(r"^\s*TRACKER_HUB_URL\s+(\S+)\s*$", ln)
             if m:
-                return m.group(1).strip().rstrip("/")
+                url = normalize_tracker_url(m.group(1))
+                if url:
+                    return url
     return ""
+
+
+def resolve_tracker_url():
+    env_url = normalize_tracker_url(os.environ.get("TRACKER_HUB_URL", ""))
+    if env_url:
+        return env_url, "env:TRACKER_HUB_URL", ""
+
+    rc, out, _ = run_cmd(["git", "config", "--get", "dao.trackerHubUrl"])
+    git_url = normalize_tracker_url(out) if rc == 0 else ""
+    vars_url = query_dao_vars_tracker_url()
+    if git_url:
+        mismatch = vars_url if (vars_url and vars_url != git_url) else ""
+        return git_url, "git:dao.trackerHubUrl", mismatch
+    if vars_url:
+        return vars_url, "dao:vars", ""
+    return "", "", ""
+
+
+def collect_dao_record_files():
+    files = []
+    rec_env = os.environ.get("DAO_RECORDS_DIR", "").strip()
+    if rec_env and os.path.isdir(rec_env):
+        files.extend(glob.glob(os.path.join(rec_env, "*.jsonl")))
+    rc_top, out_top, _ = run_cmd(["git", "rev-parse", "--show-toplevel"])
+    repo_top = out_top.strip() if rc_top == 0 else ""
+    if repo_top and os.path.isdir(repo_top):
+        files.extend(glob.glob(os.path.join(repo_top, "ti", "data", "records", "*.jsonl")))
+        files.extend(glob.glob(os.path.join(repo_top, "yong", "*", "data", "records", "*.jsonl")))
+    dao_root = os.environ.get("DAO_ROOT", "").strip()
+    if not dao_root:
+        rc_r, out_r, _ = run_cmd(["git", "config", "--get", "dao.root"])
+        if rc_r == 0:
+            dao_root = out_r.strip()
+    if dao_root and os.path.isdir(dao_root):
+        files.extend(glob.glob(os.path.join(dao_root, "ti", "data", "records", "*.jsonl")))
+        files.extend(glob.glob(os.path.join(dao_root, "yong", "*", "data", "records", "*.jsonl")))
+    return sorted(set(files))
+
+
+def dao_task_confirmed_in_records(task_id):
+    needle1 = f"\"task\":\"{task_id}\""
+    needle2 = f"\"task\": \"{task_id}\""
+    for path in collect_dao_record_files():
+        try:
+            with open(path, "r", encoding="utf-8", errors="replace") as rf:
+                text = rf.read()
+                if needle1 in text or needle2 in text:
+                    return True
+        except OSError:
+            continue
+    return False
+
+
+def dao_task_only_permitted():
+    if os.environ.get("DAO_REQUIRE_TRACKER_KEY", "").strip() in ("1", "true", "TRUE", "yes"):
+        return False
+    rc, out, _ = run_cmd(["git", "config", "--get", "dao.requireTrackerKey"])
+    if rc == 0 and out.strip().lower() in ("1", "true", "yes"):
+        return False
+    return True
+
+
+def classify_key(token, allow_prefixes, ignore_prefixes):
+    if DAO_LEDGER_ID_RE.match(token):
+        return "SKIP_NON_TRACKER"
+    if NON_TRACKER_COMPOUND_RE.match(token):
+        return "SKIP_NON_TRACKER"
+    m = TRACKER_KEY_SHAPE_RE.match(token)
+    if not m:
+        return "SKIP_NON_TRACKER"
+    prefix = m.group(1)
+    if prefix in BUILTIN_NON_TRACKER_PREFIXES or prefix in ignore_prefixes:
+        return "SKIP_NON_TRACKER"
+    if allow_prefixes and prefix not in allow_prefixes:
+        return "SKIP_OTHER_PREFIX"
+    return "TRACKER"
 
 
 def get_commits(local_sha, remote_sha):
@@ -202,7 +377,12 @@ def main():
     if not commits_seen:
         return 0
 
+    allow_prefixes = resolve_prefix_set("TRACKER_PROJECT_PREFIXES", "dao.trackerPrefixes")
+    ignore_prefixes = resolve_prefix_set("TRACKER_IGNORE_PREFIXES", "dao.trackerIgnorePrefixes")
+    allow_dao_task_only = dao_task_only_permitted()
+
     missing_key_commits = []
+    unconfirmed_task_commits = []
     key_to_commits = {}
 
     for sha in commits_seen:
@@ -211,36 +391,64 @@ def main():
             continue
         if not subject or subject.startswith("Merge ") or subject.startswith("Revert "):
             continue
-        subj_keys = SUBJECT_KEY_RE.findall(subject)
-        if not subj_keys:
-            if DAO_TASK_RE.search(body):
+        raw_subj_tokens = SUBJECT_KEY_RE.findall(subject)
+        primary_subj_keys = []
+        tracker_keys = []
+        for tok in raw_subj_tokens:
+            kind = classify_key(tok, allow_prefixes, ignore_prefixes)
+            if kind == "TRACKER":
+                primary_subj_keys.append(tok)
+                if tok not in tracker_keys:
+                    tracker_keys.append(tok)
+
+        if not primary_subj_keys:
+            m_task = DAO_TASK_RE.search(body)
+            if allow_dao_task_only and m_task:
+                tid = m_task.group(1).strip()
+                if dao_task_confirmed_in_records(tid):
+                    continue
+                unconfirmed_task_commits.append((sha[:10], subject, tid))
                 continue
             missing_key_commits.append((sha[:10], subject))
             continue
 
-        all_keys = list(subj_keys)
         for m in ISSUE_HEADER_RE.finditer(body):
-            for k in PLAIN_KEY_RE.findall(m.group(1)):
-                if k not in all_keys:
-                    all_keys.append(k)
+            for tok in ISSUE_TOKEN_RE.findall(m.group(1)):
+                if classify_key(tok, allow_prefixes, ignore_prefixes) == "TRACKER":
+                    if tok not in tracker_keys:
+                        tracker_keys.append(tok)
 
-        for k in all_keys:
+        for k in tracker_keys:
             key_to_commits.setdefault(k, []).append(sha[:10])
 
-    if missing_key_commits:
+    if missing_key_commits or unconfirmed_task_commits:
         print("============================================================", file=sys.stderr)
-        print("[dao pre-push] PUSH REJECTED: commit(s) missing [PROJ-NUM]", file=sys.stderr)
+        print("[dao pre-push] PUSH REJECTED: missing verified primary [PROJ-NUM] or confirmed Dao-Task", file=sys.stderr)
         print("============================================================", file=sys.stderr)
         for short_sha, subj in missing_key_commits:
-            print(f"  - {short_sha}: {subj}", file=sys.stderr)
-        print("Every non-Merge/Revert commit must include [<PROJ>-<NUM>] in subject.", file=sys.stderr)
+            print(f"  - {short_sha}: {subj} (missing primary [PROJ-NUM])", file=sys.stderr)
+        for short_sha, subj, tid in unconfirmed_task_commits:
+            print(f"  - {short_sha}: {subj} (Dao-Task {tid} not confirmed in DAO records)", file=sys.stderr)
+        print(
+            "Every non-Merge/Revert commit must bind a verified primary tracker [<PROJ>-<NUM>] in subject "
+            "(matching dao.trackerPrefixes when configured; DAO ledger IDs, non-tracker tokens, and external "
+            "prefixes do not satisfy primary binding) OR a confirmed Dao-Task present in DAO records.",
+            file=sys.stderr,
+        )
         return 1
 
     if not key_to_commits:
         return 0
 
     strict = os.environ.get("DAO_STRICT_PUSH", "").strip() in ("1", "true", "TRUE", "yes")
-    tracker_url = resolve_tracker_url()
+    tracker_url, tracker_src, vars_mismatch = resolve_tracker_url()
+    if vars_mismatch:
+        print(
+            f"[dao pre-push] WARN: git config dao.trackerHubUrl ({tracker_url}) differs from "
+            f"authoritative dao vars TRACKER_HUB_URL ({vars_mismatch}). "
+            "Run '\''git config --unset dao.trackerHubUrl'\'' to avoid stale port mismatches.",
+            file=sys.stderr,
+        )
     if not tracker_url:
         if strict:
             print(
@@ -276,17 +484,23 @@ def main():
     if not_found:
         print("============================================================", file=sys.stderr)
         print("[dao pre-push] PUSH REJECTED: unknown issue key(s) on tracker", file=sys.stderr)
-        print(f"  Tracker: {tracker_url}", file=sys.stderr)
+        print(f"  Tracker: {tracker_url} (source: {tracker_src})", file=sys.stderr)
         print("============================================================", file=sys.stderr)
         for key, shas, detail in not_found:
             shas_str = ", ".join(shas)
             print(f"  - {key} (commits: {shas_str}): {detail}", file=sys.stderr)
         print("Create/verify the issue on the authoritative tracker before pushing.", file=sys.stderr)
+        print(
+            "Hint: for collaborative task IDs use task#<N> or BFT-<N> (not [<PROJ>-<N>]); "
+            "DAO ledger IDs (S/R/T/G/B/D/J12xx-*) are auto-ignored; for non-tracker prefixes "
+            "configure git config dao.trackerPrefixes or dao.trackerIgnorePrefixes.",
+            file=sys.stderr,
+        )
         return 1
 
     if unreachable:
         print("============================================================", file=sys.stderr)
-        print(f"[dao pre-push] WARN: tracker unreachable at {tracker_url}", file=sys.stderr)
+        print(f"[dao pre-push] WARN: tracker unreachable at {tracker_url} (source: {tracker_src})", file=sys.stderr)
         for key, shas, detail in unreachable:
             shas_str = ", ".join(shas)
             print(f"  - {key} (commits: {shas_str}): {detail}", file=sys.stderr)
@@ -304,4 +518,8 @@ if __name__ == "__main__":
     sys.exit(main())
 '
 
-exec "$PY_BIN" -c "$PY_SCRIPT" "$REMOTE_NAME" "$REMOTE_URL"
+if [ -n "${PY_ARG}" ]; then
+  exec "$PY_BIN" "$PY_ARG" -c "$PY_SCRIPT" "$REMOTE_NAME" "$REMOTE_URL"
+else
+  exec "$PY_BIN" -c "$PY_SCRIPT" "$REMOTE_NAME" "$REMOTE_URL"
+fi

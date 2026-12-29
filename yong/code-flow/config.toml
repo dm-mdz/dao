@@ -15,6 +15,18 @@ synonyms = [
 [gate]
 strict_no_waive = ["G-no-stub", "G-core-path", "G-live-seam", "G-idle-cpu-1pct", "G-doubt-reconciled"]
 require_artifacts_stages = ["做", "S4"]
+# DAO-142: 4 项机械硬拦截 + 节拍耦合 5|7 工作区硬上限（仅 code-flow 启用；ti 与其他流默认 0/false）
+max_active_carriages = 5
+max_active_carriages_sprint = 9
+max_worktrees = 5
+max_worktrees_sprint = 7
+max_integration_branches = 1
+rc_cut_train_limit = 3
+rc_cut_train_limit_sprint = 5
+tracker_check_on_start = true
+tracker_timeout_ms = 1500
+s5a_merge_backlog_limit = 2
+verify_worktree_cleanup_on_finish = true
 
 [problems]
 bottom_line = [

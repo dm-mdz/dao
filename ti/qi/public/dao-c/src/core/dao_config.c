@@ -154,6 +154,11 @@ static void dao__cfg_score_default(dm_out dao_cfg_score_st *pstS)
   pstS->dHyst = 3.0;
   pstS->u64LongUnusedDays = 60u;
   pstS->u8GoodEffect = 4u;
+  pstS->bRequireExtForGood = DM_FALSE;
+  pstS->dNaPenaltyBelow = 0.0;
+  pstS->u32LongUnusedMinFlowTasks = 0u;
+  pstS->u32LongUnusedTaskWindow = 0u;
+  pstS->bLongUnusedFlowOwnedOnly = DM_FALSE;
   return;
 }
 
@@ -256,8 +261,21 @@ dao_err_code_et dao_config_default(dm_out dao_config_st *pstCfg)
   pstCfg->stGate.bBlockP2OnlyFail = DM_FALSE;
   pstCfg->stGate.u32MaxReworkRounds = 2u;
   pstCfg->stGate.u32P0MaxReworkRounds = 2u;
+  pstCfg->stGate.u32P0HardCeilingRounds = 0u;
   pstCfg->stGate.u32DirectorMaxUnlocks = 0u;
+  pstCfg->stGate.u32DirectorMaxP0NewRootUnlocks = 0u;
   pstCfg->stGate.dReworkOverlapThreshold = 0.50;
+  pstCfg->stGate.u32MaxActiveCarriages = 0u;
+  pstCfg->stGate.u32MaxActiveCarriagesSprint = 0u;
+  pstCfg->stGate.u32MaxWorktrees = 0u;
+  pstCfg->stGate.u32MaxWorktreesSprint = 0u;
+  pstCfg->stGate.u32MaxIntegrationBranches = 0u;
+  pstCfg->stGate.u32RcCutTrainLimit = 0u;
+  pstCfg->stGate.u32RcCutTrainLimitSprint = 0u;
+  pstCfg->stGate.bTrackerCheckOnStart = DM_FALSE;
+  pstCfg->stGate.u32TrackerTimeoutMs = 1500u;
+  pstCfg->stGate.u32S5aMergeBacklogLimit = 0u;
+  pstCfg->stGate.bVerifyWorktreeCleanupOnFinish = DM_FALSE;
 
   pstCfg->stCtxHealth.u32YellowCompacts = 3u;
   pstCfg->stCtxHealth.u32RedCompacts = 5u;
@@ -275,6 +293,11 @@ dao_err_code_et dao_config_default(dm_out dao_config_st *pstCfg)
   pstCfg->stModelEval.dWeakPassRate = 0.6;
   pstCfg->stModelEval.dWeakMismatchRate = 0.35;
   pstCfg->stModelEval.dWeakScore = 55.0;
+
+  pstCfg->stJudgeHook.bEnabled = DM_FALSE;
+  pstCfg->stJudgeHook.pcEndpoint = dao_strdup_tag("", DAO_MEM_TAG_TOML);
+  pstCfg->stJudgeHook.u32TimeoutMs = 5000u;
+  pstCfg->stJudgeHook.bFailClosed = DM_FALSE;
 
   pstCfg->bGuardLocked = DM_FALSE;
 
@@ -364,6 +387,7 @@ void dao_config_free(dm_io dao_config_st *pstCfg)
 
   dao_mem_free(pstCfg->pcRecordsDir);
   dao_mem_free(pstCfg->pcWorkDir);
+  dao_mem_free(pstCfg->stJudgeHook.pcEndpoint);
   dao_json_free(pstCfg->pstMergedTree);
   memset(pstCfg, 0, sizeof(*pstCfg));
   return;
@@ -461,11 +485,21 @@ static void dao__cfg_apply_cards_gate(dm_in const dao_json_st *pstRoot, dm_io da
         (uint32)dao__cfg_size(pstGate, "max_rework_rounds", pstCfg->stGate.u32MaxReworkRounds);
     pstCfg->stGate.u32P0MaxReworkRounds =
         (uint32)dao__cfg_size(pstGate, "p0_max_rework_rounds", pstCfg->stGate.u32P0MaxReworkRounds);
+    pstCfg->stGate.u32P0HardCeilingRounds = (uint32)dao__cfg_size(
+        pstGate, "p0_hard_ceiling_rounds", pstCfg->stGate.u32P0HardCeilingRounds);
     pstCfg->stGate.u32DirectorMaxUnlocks = (uint32)dao__cfg_size(
         pstGate, "director_max_unlocks", pstCfg->stGate.u32DirectorMaxUnlocks);
+    pstCfg->stGate.u32DirectorMaxP0NewRootUnlocks = (uint32)dao__cfg_size(
+        pstGate, "director_max_p0_new_root_unlocks",
+        pstCfg->stGate.u32DirectorMaxP0NewRootUnlocks);
     if ((pstCfg->stGate.u32MaxReworkRounds > 0u) && (0u == pstCfg->stGate.u32P0MaxReworkRounds))
     {
       pstCfg->stGate.u32P0MaxReworkRounds = pstCfg->stGate.u32MaxReworkRounds;
+    }
+    if ((pstCfg->stGate.u32P0HardCeilingRounds > 0u) &&
+        (pstCfg->stGate.u32P0HardCeilingRounds < pstCfg->stGate.u32P0MaxReworkRounds))
+    {
+      pstCfg->stGate.u32P0HardCeilingRounds = pstCfg->stGate.u32P0MaxReworkRounds;
     }
     if (NULL != dao_json_obj_get(pstGate, "rework_overlap_threshold"))
     {
@@ -475,6 +509,72 @@ static void dao__cfg_apply_cards_gate(dm_in const dao_json_st *pstRoot, dm_io da
         dThr = 0.50;
       }
       pstCfg->stGate.dReworkOverlapThreshold = dThr;
+    }
+    if (NULL != dao_json_obj_get(pstGate, "max_active_carriages"))
+    {
+      pstCfg->stGate.u32MaxActiveCarriages =
+          (uint32)dao__cfg_size(pstGate, "max_active_carriages", 0u);
+    }
+    if (NULL != dao_json_obj_get(pstGate, "max_active_carriages_sprint"))
+    {
+      pstCfg->stGate.u32MaxActiveCarriagesSprint =
+          (uint32)dao__cfg_size(pstGate, "max_active_carriages_sprint", 0u);
+    }
+    if (NULL != dao_json_obj_get(pstGate, "max_worktrees"))
+    {
+      pstCfg->stGate.u32MaxWorktrees = (uint32)dao__cfg_size(pstGate, "max_worktrees", 0u);
+    }
+    if (NULL != dao_json_obj_get(pstGate, "max_worktrees_sprint"))
+    {
+      pstCfg->stGate.u32MaxWorktreesSprint =
+          (uint32)dao__cfg_size(pstGate, "max_worktrees_sprint", 0u);
+    }
+    if (NULL != dao_json_obj_get(pstGate, "max_integration_branches"))
+    {
+      pstCfg->stGate.u32MaxIntegrationBranches =
+          (uint32)dao__cfg_size(pstGate, "max_integration_branches", 0u);
+    }
+    if (NULL != dao_json_obj_get(pstGate, "rc_cut_train_limit"))
+    {
+      pstCfg->stGate.u32RcCutTrainLimit =
+          (uint32)dao__cfg_size(pstGate, "rc_cut_train_limit", 0u);
+    }
+    if (NULL != dao_json_obj_get(pstGate, "rc_cut_train_limit_sprint"))
+    {
+      pstCfg->stGate.u32RcCutTrainLimitSprint =
+          (uint32)dao__cfg_size(pstGate, "rc_cut_train_limit_sprint", 0u);
+    }
+    {
+      const dao_json_st *pstTc = dao_json_obj_get(pstGate, "tracker_check_on_start");
+      if ((NULL != pstTc) && (DAO_JSON_BOOL == pstTc->eType))
+      {
+        pstCfg->stGate.bTrackerCheckOnStart = pstTc->u.bVal;
+      }
+    }
+    if (NULL != dao_json_obj_get(pstGate, "tracker_timeout_ms"))
+    {
+      uint32 u32Ms = (uint32)dao__cfg_size(pstGate, "tracker_timeout_ms", 1500u);
+      if (u32Ms < 200u)
+      {
+        u32Ms = 200u;
+      }
+      if (u32Ms > 2000u)
+      {
+        u32Ms = 2000u;
+      }
+      pstCfg->stGate.u32TrackerTimeoutMs = u32Ms;
+    }
+    if (NULL != dao_json_obj_get(pstGate, "s5a_merge_backlog_limit"))
+    {
+      pstCfg->stGate.u32S5aMergeBacklogLimit =
+          (uint32)dao__cfg_size(pstGate, "s5a_merge_backlog_limit", 0u);
+    }
+    {
+      const dao_json_st *pstVw = dao_json_obj_get(pstGate, "verify_worktree_cleanup_on_finish");
+      if ((NULL != pstVw) && (DAO_JSON_BOOL == pstVw->eType))
+      {
+        pstCfg->stGate.bVerifyWorktreeCleanupOnFinish = pstVw->u.bVal;
+      }
     }
     if ((NULL != pstReq) && (DAO_JSON_OBJ == pstReq->eType) && (pstReq->u.stObj.uLen > 0u))
     {
@@ -641,6 +741,10 @@ static void dao__cfg_apply_score(dm_in const dao_json_st *pstRoot, dm_io dao_cfg
   }
   pstS->dInflate = dao__cfg_double(pstSc, "inflate", pstS->dInflate);
   pstS->dSelfMin = dao__cfg_double(pstSc, "self_min", pstS->dSelfMin);
+  if (pstS->dSelfMin > pstS->dSrcSelf)
+  {
+    pstS->dSelfMin = pstS->dSrcSelf;
+  }
   pstSub = dao_json_obj_get(pstSc, "level");
   if ((NULL != pstSub) && (DAO_JSON_OBJ == pstSub->eType))
   {
@@ -658,6 +762,32 @@ static void dao__cfg_apply_score(dm_in const dao_json_st *pstRoot, dm_io dao_cfg
   pstS->dHyst = dao__cfg_double(pstSc, "hyst", pstS->dHyst);
   pstS->u64LongUnusedDays = (uint64)dao__cfg_size(pstSc, "long_unused_days", 60u);
   pstS->u8GoodEffect = (uint8)dao__cfg_size(pstSc, "good_effect", 4u);
+  {
+    const dao_json_st *pstReqExt = dao_json_obj_get(pstSc, "require_ext_for_good");
+    const dao_json_st *pstFlowOwn = dao_json_obj_get(pstSc, "long_unused_flow_owned_only");
+    double dNaPen = dao__cfg_double(pstSc, "na_penalty_below", pstS->dNaPenaltyBelow);
+    if ((NULL != pstReqExt) && (DAO_JSON_BOOL == pstReqExt->eType))
+    {
+      pstS->bRequireExtForGood = pstReqExt->u.bVal;
+    }
+    if (dNaPen < 0.0)
+    {
+      dNaPen = 0.0;
+    }
+    if (dNaPen > 0.5)
+    {
+      dNaPen = 0.5;
+    }
+    pstS->dNaPenaltyBelow = dNaPen;
+    pstS->u32LongUnusedMinFlowTasks = (uint32)dao__cfg_size(
+        pstSc, "long_unused_min_flow_tasks", (size_t)pstS->u32LongUnusedMinFlowTasks);
+    pstS->u32LongUnusedTaskWindow = (uint32)dao__cfg_size(pstSc, "long_unused_task_window",
+                                                          (size_t)pstS->u32LongUnusedTaskWindow);
+    if ((NULL != pstFlowOwn) && (DAO_JSON_BOOL == pstFlowOwn->eType))
+    {
+      pstS->bLongUnusedFlowOwnedOnly = pstFlowOwn->u.bVal;
+    }
+  }
   pstSub = dao_json_obj_get(pstSc, "bands");
   if ((NULL != pstSub) && (DAO_JSON_OBJ == pstSub->eType))
   {
@@ -910,6 +1040,36 @@ static void dao__cfg_apply_misc(dm_in const dao_json_st *pstRoot, dm_io dao_conf
           dao__cfg_double(pstMe, "weak_mismatch_rate", pstCfg->stModelEval.dWeakMismatchRate);
       pstCfg->stModelEval.dWeakScore =
           dao__cfg_double(pstMe, "weak_score", pstCfg->stModelEval.dWeakScore);
+    }
+    {
+      const dao_json_st *pstJh = dao_json_obj_get(pstRoot, "judge_hook");
+      if ((NULL != pstJh) && (DAO_JSON_OBJ == pstJh->eType))
+      {
+        const dao_json_st *pstEn = dao_json_obj_get(pstJh, "enabled");
+        const dao_json_st *pstFc = dao_json_obj_get(pstJh, "fail_closed");
+        if ((NULL != pstEn) && (DAO_JSON_BOOL == pstEn->eType))
+        {
+          pstCfg->stJudgeHook.bEnabled = pstEn->u.bVal;
+        }
+        dao__cfg_str_replace(&pstCfg->stJudgeHook.pcEndpoint, pstJh, "endpoint");
+        if (NULL != dao_json_obj_get(pstJh, "timeout_ms"))
+        {
+          uint32 u32Ms = (uint32)dao__cfg_size(pstJh, "timeout_ms", 5000u);
+          if (u32Ms < 500u)
+          {
+            u32Ms = 500u;
+          }
+          if (u32Ms > 15000u)
+          {
+            u32Ms = 15000u;
+          }
+          pstCfg->stJudgeHook.u32TimeoutMs = u32Ms;
+        }
+        if ((NULL != pstFc) && (DAO_JSON_BOOL == pstFc->eType))
+        {
+          pstCfg->stJudgeHook.bFailClosed = pstFc->u.bVal;
+        }
+      }
     }
   }
   return;

@@ -5,6 +5,7 @@ mode: 固定
 title: 视频制作流公共默认偏好包（0 层默认规格，供一次性短视频直用与私有频道偏好包继承）
 parent: [shi-workflow-general]
 uses: [qi-qa, qi-render-and-review]
+pin_cards: [shu-transitions, shu-rhythm, shu-narrative-techniques, shu-shot-design, shu-color, shu-motion-compositing]
 use_when: 承接视频流一次性短视频/样片制作（无需建私有频道包），或作为各私有频道/栏目偏好包（L1/L2）的 0 层默认基线时
 not_when: 需要具体频道品牌视觉、固定人设或栏目私有既定事实时（应建立或选用 shi/private/pack/ 下的 L1/L2 偏好包并就近覆盖）
 problem_types: ["无频道包时缺默认规格", "偏好包继承层级失控", "公共卡混入私密频道信息"]
@@ -12,8 +13,8 @@ preconditions:
   - 已选定视频制作流通用流程势（shi-workflow-general）
   - 已确认本次任务属一次性视频（直走本包）或需在私有偏好包中就近覆盖
 lifecycle: 在用
-version: 1
-derived_from: W-PACK 平台偏好包定型；挂接 shi-workflow-general 作为 video-flow 0 层公共默认偏好包
+version: 2
+derived_from: W-PACK 平台偏好包定型；DAO-135 按 dao-ti-03 势库解耦规则经 pin_cards 置顶 6 张核心视听创作阳卡，确保各岗检索必命中且势卡零硬编码阳卡
 ---
 # shi-video-pack-default 视频制作流公共默认偏好包（0 层）
 
@@ -49,6 +50,7 @@ derived_from: W-PACK 平台偏好包定型；挂接 shi-workflow-general 作为 
 - **画面与封装**：MP4（H.264 / AAC），1920×1080（或竖屏任务显式指定 1080×1920），30fps，Rec.709，无黑帧/花屏/音画不同步。
 - **声音与字幕**：人声主体响度目标 `-14 LUFS`（容差 `±1.5 LU`），真峰值 `≤ -1 dBTP`；字幕无错别字、不遮挡主体、安全区留白清晰可读。
 - **审片与回收**：成片必须过基础 QA（`qi-qa`）与单整片审片交付（`qi-render-and-review`），交付前核对重型工具优雅退出。
+- **核心影视语法阳卡默认置顶（`pin_cards`）**：按 `dao-ti-03` 势库解耦规则，势卡只锁阴类刚性底线、不硬编码阳类审美卡；本 0 层默认包通过 `pin_cards` 为符合调用者 `--role` 与 `--anchor` 资格的 6 张核心创作阳卡（`shu-transitions`、`shu-rhythm`、`shu-narrative-techniques`、`shu-shot-design`、`shu-color`、`shu-motion-compositing`）提供置顶加权。示例：叙事技法查 `dao search "叙事" --anchor dao-12 --pack shi-video-pack-default`，转场/节奏/镜头查 `--anchor dao-13`，调色/合成查 `--anchor dao-14`。
 
 ## 做到什么算好
 

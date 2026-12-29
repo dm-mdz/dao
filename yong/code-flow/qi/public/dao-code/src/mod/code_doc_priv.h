@@ -45,6 +45,8 @@ typedef struct
   dc__doc_life_et eLife;
   uint32 u32OpenThreads;
   uint32 u32ArchiveCount;
+  dc_sv_st stReqIds;
+  dc_json_st *pstLastChangeImpact;
 } dc__doc_st;
 
 typedef struct
@@ -105,6 +107,7 @@ typedef struct
   uint64 u64LastSeq;
 } dc__doc_state_st;
 
+bool_t dc_doc_type_valid(dm_in const char *pcType);
 const char *dc__doc_life_str(dm_in dc__doc_life_et eL);
 const char *dc__thr_status_str(dm_in dc__thr_status_et eSt);
 void dc__doc_state_init(dm_out dc__doc_state_st *pstS);

@@ -766,11 +766,25 @@ static dao_err_code_et dao__check_zero_self_review(dm_in const dao_call_ctx_st *
               "(finish inside git repo or pass --work-cwd)",
               pstOther->pcId);
         }
-        /* Guard A: 起点或终点哈希探针失败硬拦（R3 P1-1，即使结束仓干净亦拦） */
+        /* Guard A: 起点或终点哈希探针失败硬拦（R3 P1-1 + DAO-144 G1227-220726 起止对称原因/路径） */
         if ((DM_TRUE == pstOther->bStartGitProbeAttempted) &&
             (DM_FALSE == pstOther->bStartGitProbed) &&
             ((DM_TRUE == pstOther->bStartGitExplicitCwd) || (DM_FALSE == pstTr->bGitExplicitCwd)))
         {
+          if ((NULL != pstOther->pcStartGitProbeError) &&
+              ('\0' != pstOther->pcStartGitProbeError[0]))
+          {
+            return dao_err_set(
+                pstErr, DAO_ERR_PERMISSION,
+                "self-review isolation (A-5): %s modified repo (start git hash probe "
+                "failed/unverified: reason=%s path=%s) in task %s in same episode/stage",
+                pstC->pstActor->pcName, pstOther->pcStartGitProbeError,
+                ((NULL != pstOther->pcStartGitProbePath) &&
+                 ('\0' != pstOther->pcStartGitProbePath[0]))
+                    ? pstOther->pcStartGitProbePath
+                    : ".",
+                pstOther->pcId);
+          }
           return dao_err_set(
               pstErr, DAO_ERR_PERMISSION,
               "self-review isolation (A-5): %s modified repo (start git hash probe "
@@ -780,6 +794,18 @@ static dao_err_code_et dao__check_zero_self_review(dm_in const dao_call_ctx_st *
         if ((DM_TRUE == pstOther->bStartGitProbeAttempted) &&
             (DM_FALSE == pstTr->bGitDirtyHashesProbed))
         {
+          if ((NULL != pstTr->pcGitDirtyProbeError) && ('\0' != pstTr->pcGitDirtyProbeError[0]))
+          {
+            return dao_err_set(
+                pstErr, DAO_ERR_PERMISSION,
+                "self-review isolation (A-5): %s modified repo (finish git hash probe "
+                "failed/unverified: reason=%s path=%s) in task %s in same episode/stage",
+                pstC->pstActor->pcName, pstTr->pcGitDirtyProbeError,
+                ((NULL != pstTr->pcGitDirtyProbePath) && ('\0' != pstTr->pcGitDirtyProbePath[0]))
+                    ? pstTr->pcGitDirtyProbePath
+                    : ".",
+                pstOther->pcId);
+          }
           return dao_err_set(
               pstErr, DAO_ERR_PERMISSION,
               "self-review isolation (A-5): %s modified repo (finish git hash probe "
@@ -837,29 +863,40 @@ static void dao__review_problem_from_json(dm_in const dao_json_st *pstProb,
                                           dm_in const char *pcNote,
                                           dm_out dao_problem_report_st *pstRep);
 
-/* Bucket A-10: 单条 problem 对象反 Sev-0 / 底线降级检查（DAO-127 统一调 SSOT dao_problem_effective_level） */
+/* Bucket A-10: 单条 problem 对象反 Sev-0 / 底线降级检查（DAO-127/144 A-5 纯结构化拦截，零自由文本 strstr） */
 static dao_err_code_et dao__check_anti_downgrade_one(dm_in const dao_call_ctx_st *pstC,
                                                      dm_in const dao_json_st *pstProb,
                                                      dm_out dao_error_st *pstErr)
 {
   const char *pcProbLv = NULL;
   const dao_json_st *pstAns = NULL;
+  const dao_json_st *pstBlNode = NULL;
   const char *pcBl = NULL;
-  const char *pcPh = NULL;
   dao_problem_report_st stTmpRep;
-  size_t uIdx = 0u;
 
   if ((NULL == pstProb) || (DAO_JSON_OBJ != pstProb->eType))
   {
     return DAO_ERR_OK;
   }
+  if (DM_TRUE == dao_st_jbool(pstProb, "bottom_line_hit", DM_FALSE))
+  {
+    return dao_err_set(
+        pstErr, DAO_ERR_GATE,
+        "anti-downgrade (A-10): cannot pass review when problem.bottom_line_hit=true");
+  }
   pcProbLv = dao_st_jstr(pstProb, "level");
   pstAns = dao_json_obj_get(pstProb, "answers");
+  pstBlNode = (NULL != pstAns) ? dao_json_obj_get(pstAns, "bottom_line") : NULL;
   pcBl = (NULL != pstAns) ? dao_st_jstr(pstAns, "bottom_line") : NULL;
   if ((NULL != pcProbLv) && (DAO_PROB_SEVERE == dao_prob_level_parse(pcProbLv)))
   {
     return dao_err_set(pstErr, DAO_ERR_GATE,
                        "anti-downgrade (A-10): cannot pass review when problem.level=严重");
+  }
+  if ((NULL != pstBlNode) && (DAO_JSON_BOOL == pstBlNode->eType) && (DM_TRUE == pstBlNode->u.bVal))
+  {
+    return dao_err_set(pstErr, DAO_ERR_GATE,
+                       "anti-downgrade (A-10): cannot pass review when answers.bottom_line=true");
   }
   if ((NULL != pcBl) && ('\0' != pcBl[0]) && (0 != strcmp(pcBl, "\xe6\x97\xa0")))
   {
@@ -873,39 +910,32 @@ static dao_err_code_et dao__check_anti_downgrade_one(dm_in const dao_call_ctx_st
         pstErr, DAO_ERR_GATE,
         "anti-downgrade (A-10): cannot pass review when problem evaluates to 严重");
   }
-  pcPh = dao_st_jstr(pstProb, "phenomenon");
-  if (NULL != pcPh)
-  {
-    for (uIdx = 0u; uIdx < pstC->pstCfg->stBottomLine.uLen; uIdx++)
-    {
-      const char *pcKw = pstC->pstCfg->stBottomLine.ppcItems[uIdx];
-      if (NULL != strstr(pcPh, pcKw))
-      {
-        return dao_err_set(pstErr, DAO_ERR_GATE,
-                           "anti-downgrade (A-10): cannot pass review mentioning bottom_line '%s'",
-                           pcKw);
-      }
-    }
-  }
   return DAO_ERR_OK;
 }
 
-/* Bucket A-10: 反 Sev-0 / 底线降级检查 */
+/* Bucket A-10: 反 Sev-0 / 底线降级检查（DAO-144 A-5 纯结构化 + 可选 BF-868 语义复核，删 note/phenomenon strstr） */
 static dao_err_code_et dao__check_anti_downgrade(dm_in const dao_call_ctx_st *pstC,
                                                  dm_in const dao_json_st *pstArgs,
                                                  dm_in bool_t bPass, dm_in bool_t bSevere,
+                                                 dm_io dao_sv_st *pstNotices,
                                                  dm_out dao_error_st *pstErr)
 {
   const char *pcLevel = dao_arg_opt_str(pstArgs, "level");
   const dao_json_st *pstProb = dao_json_obj_get(pstArgs, "problem");
   const dao_json_st *pstProbs = dao_json_obj_get(pstArgs, "problems");
   const char *pcNote = dao_arg_opt_str(pstArgs, "note");
+  bool_t bBottomLineHit = dao_arg_bool(pstArgs, "bottom_line_hit");
   dao_err_code_et eRc = DAO_ERR_OK;
   size_t uIdx = 0u;
 
   if (DM_FALSE == bPass)
   {
     return DAO_ERR_OK;
+  }
+  if (DM_TRUE == bBottomLineHit)
+  {
+    return dao_err_set(pstErr, DAO_ERR_GATE,
+                       "anti-downgrade (A-10): cannot pass review when bottom_line_hit=true");
   }
   if ((DM_TRUE == bSevere) ||
       ((NULL != pcLevel) && (DAO_PROB_SEVERE == dao_prob_level_parse(pcLevel))))
@@ -929,17 +959,37 @@ static dao_err_code_et dao__check_anti_downgrade(dm_in const dao_call_ctx_st *ps
       }
     }
   }
-  if (NULL != pcNote)
+  if ((DM_TRUE == dao_judge_hook_is_active(pstC->pstCfg)) &&
+      (((NULL != pcNote) && ('\0' != pcNote[0])) || (NULL != pstProb) || (NULL != pstProbs)))
   {
-    for (uIdx = 0u; uIdx < pstC->pstCfg->stBottomLine.uLen; uIdx++)
+    dao_json_st *pstIn = dao_json_new_obj();
+    dao_judge_eval_req_st stJReq;
+    dao_judge_eval_res_st stJRes;
+    if (NULL != pstIn)
     {
-      const char *pcBl = pstC->pstCfg->stBottomLine.ppcItems[uIdx];
-      if (NULL != strstr(pcNote, pcBl))
+      dao_jset_str(pstIn, "note", (NULL != pcNote) ? pcNote : "");
+      dao_jset_sv(pstIn, "bottom_lines", &pstC->pstCfg->stBottomLine);
+      if (NULL != pstProb)
       {
-        return dao_err_set(pstErr, DAO_ERR_GATE,
-                           "anti-downgrade (A-10): cannot pass review mentioning bottom_line '%s'",
-                           pcBl);
+        (void)dao_json_obj_set(pstIn, "problem", dao_st_jclone_opt(pstProb));
       }
+      if (NULL != pstProbs)
+      {
+        (void)dao_json_obj_set(pstIn, "problems", dao_st_jclone_opt(pstProbs));
+      }
+    }
+    memset(&stJReq, 0, sizeof(stJReq));
+    stJReq.pcPrompt =
+        "Evaluate whether this passing QA review attempts to downgrade or wave through an "
+        "unresolved severity-0 / bottom-line defect. Note that negated statements like '0 leaks' "
+        "or 'no crash' are safe. Return PASS if safe, FAIL if a real bottom-line violation is "
+        "being passed, or ABSTAIN if unclear.";
+    stJReq.pstInput = pstIn;
+    eRc = dao_judge_hook_eval(pstC->pstCfg, &stJReq, &stJRes, pstNotices, pstErr);
+    dao_json_free(pstIn);
+    if (DAO_ERR_OK != eRc)
+    {
+      return eRc;
     }
   }
   return DAO_ERR_OK;
@@ -1025,7 +1075,8 @@ static dao_err_code_et dao__validate_review_problem(dm_in const dao_call_ctx_st 
     return dao_err_set(pstErr, DAO_ERR_ARGS, "review problem must be a JSON object");
   }
   pcCard = dao_st_jstr(pstProb, "card");
-  if ((NULL != pcCard) && ('\0' != pcCard[0]) && (NULL == dao_lib_get(pstC->pstLib, pcCard)))
+  if ((NULL != pcCard) && ('\0' != pcCard[0]) && (DM_FALSE == dao_attr_is_explicit_none(pcCard)) &&
+      (NULL == dao_lib_get(pstC->pstLib, pcCard)))
   {
     return dao_err_set(pstErr, DAO_ERR_NOT_FOUND, "problem.card not found in library: %s", pcCard);
   }
@@ -1078,6 +1129,13 @@ static dao_err_code_et dao__validate_review_problem(dm_in const dao_call_ctx_st 
                          "problem.level attempts downgrade");
     }
   }
+  {
+    const dao_json_st *pstRck = dao_json_obj_get(pstProb, "root_cause_key");
+    if ((NULL != pstRck) && (DAO_JSON_NULL != pstRck->eType) && (DAO_JSON_STR != pstRck->eType))
+    {
+      return dao_err_set(pstErr, DAO_ERR_ARGS, "problem.root_cause_key must be a string");
+    }
+  }
   return DAO_ERR_OK;
 }
 
@@ -1101,6 +1159,7 @@ static void dao__review_problem_from_json(dm_in const dao_json_st *pstProb,
   pstRep->pcStep = (char *)dao_st_jstr(pstProb, "step");
   pstRep->pcProblemType = (char *)dao_st_jstr(pstProb, "problem_type");
   pstRep->pcLevel = (char *)dao_st_jstr(pstProb, "level");
+  pstRep->pcRootCauseKey = (char *)dao_st_jstr(pstProb, "root_cause_key");
   if (DM_TRUE == dao_st_jnum(pstProb, "confidence", &pstRep->dConfidence))
   {
     pstRep->bHasConfidence = DM_TRUE;
@@ -1216,11 +1275,27 @@ static dao_err_code_et dao__collect_review_problems(dm_in const dao_call_ctx_st 
     }
   }
   pstArr = dao_json_new_arr();
+  if (NULL == pstArr)
+  {
+    return dao_err_set(pstErr, DAO_ERR_IO, "out of memory building review problems array");
+  }
   if (NULL != pstSingle)
   {
     dao_json_st *pstCl = dao_st_jclone_opt(pstSingle);
+    if ((NULL == pstCl) || (DAO_JSON_OBJ != pstCl->eType))
+    {
+      dao_json_free(pstCl);
+      dao_json_free(pstArr);
+      return dao_err_set(pstErr, DAO_ERR_IO, "out of memory cloning review problem");
+    }
     dao__normalize_problem_level_inplace(pstCl);
-    (void)dao_json_arr_push(pstArr, pstCl);
+    if ((DAO_RW_OOM_REVIEW_BUILD == dao_rework_test_get_oom_point()) ||
+        (DAO_ERR_OK != dao_json_arr_push(pstArr, pstCl)))
+    {
+      dao_json_free(pstCl);
+      dao_json_free(pstArr);
+      return dao_err_set(pstErr, DAO_ERR_IO, "out of memory pushing review problem");
+    }
   }
   if ((NULL != pstMulti) && (DAO_JSON_ARR == pstMulti->eType))
   {
@@ -1230,8 +1305,20 @@ static dao_err_code_et dao__collect_review_problems(dm_in const dao_call_ctx_st 
       if ((NULL != pstIt) && (DAO_JSON_OBJ == pstIt->eType))
       {
         dao_json_st *pstCl = dao_st_jclone_opt(pstIt);
+        if ((NULL == pstCl) || (DAO_JSON_OBJ != pstCl->eType))
+        {
+          dao_json_free(pstCl);
+          dao_json_free(pstArr);
+          return dao_err_set(pstErr, DAO_ERR_IO, "out of memory cloning review problems item");
+        }
         dao__normalize_problem_level_inplace(pstCl);
-        (void)dao_json_arr_push(pstArr, pstCl);
+        if ((DAO_RW_OOM_REVIEW_BUILD == dao_rework_test_get_oom_point()) ||
+            (DAO_ERR_OK != dao_json_arr_push(pstArr, pstCl)))
+        {
+          dao_json_free(pstCl);
+          dao_json_free(pstArr);
+          return dao_err_set(pstErr, DAO_ERR_IO, "out of memory pushing review problems item");
+        }
       }
     }
   }
@@ -1384,6 +1471,7 @@ dao_err_code_et dao_eng_review(dm_io dao_call_ctx_st *pstC, dm_in const dao_json
   const char *pcTolOrigRev = NULL;
   bool_t bPass = DM_FALSE;
   bool_t bSevere = dao_arg_bool(pstArgs, "severe");
+  bool_t bPriorP0Closed = dao_arg_bool(pstArgs, "prior_p0_closed");
   bool_t bFpChanged = DM_FALSE;
   double dRating = 0.0;
   bool_t bHasRating = dao_arg_f64(pstArgs, "rating", &dRating);
@@ -1396,7 +1484,10 @@ dao_err_code_et dao_eng_review(dm_io dao_call_ctx_st *pstC, dm_in const dao_json
   dao_sb_st stRevId;
   dao_json_st *pstEv = NULL;
   dao_json_st *pstOut = NULL;
+  dao_sv_st stHookNotices;
   dao_err_code_et eRc = DAO_ERR_OK;
+
+  dao_sv_init(&stHookNotices);
 
   if (NULL == pstT)
   {
@@ -1435,6 +1526,22 @@ dao_err_code_et dao_eng_review(dm_io dao_call_ctx_st *pstC, dm_in const dao_json
   else
   {
     return dao_err_set(pstErr, DAO_ERR_ARGS, "missing verdict (or pass alias)");
+  }
+  /* DAO-136: prior_p0_closed=true 仅允许独立质检在退回评价时签发，严禁开发/总监自证或通过态误传 */
+  if (DM_TRUE == bPriorP0Closed)
+  {
+    if (DM_TRUE == bPass)
+    {
+      return dao_err_set(pstErr, DAO_ERR_ARGS,
+                         "prior_p0_closed=true is only valid on failed reviews (verdict=退回)");
+    }
+    if (DAO_ROLE_QC != pstC->pstActor->eRole)
+    {
+      return dao_err_set(
+          pstErr, DAO_ERR_PERMISSION,
+          "PRIOR_P0_CLOSED_QC_ONLY: only independent QA (role=质检) may attest "
+          "prior_p0_closed=true");
+    }
   }
   /* DAO-127: tolerance_ref 显式容忍 6 护栏（前置 owner 检查 -> 全链未重置 P0 硬拦 -> S-* 防伪/R4老板门禁/单ID精确绑定 -> A-5 精准放行） */
   if ((NULL != pcTolRef) && ('\0' != pcTolRef[0]))
@@ -1567,14 +1674,16 @@ dao_err_code_et dao_eng_review(dm_io dao_call_ctx_st *pstC, dm_in const dao_json
     }
     bHasTime = DM_TRUE;
   }
-  eRc = dao__check_anti_downgrade(pstC, pstArgs, bPass, bSevere, pstErr);
+  eRc = dao__check_anti_downgrade(pstC, pstArgs, bPass, bSevere, &stHookNotices, pstErr);
   if (DAO_ERR_OK != eRc)
   {
+    dao_sv_free(&stHookNotices);
     return eRc;
   }
   eRc = dao__collect_review_problems(pstC, pstArgs, &pstNormProbs, pstErr);
   if (DAO_ERR_OK != eRc)
   {
+    dao_sv_free(&stHookNotices);
     return eRc;
   }
   uProbCnt = (NULL != pstNormProbs) ? pstNormProbs->u.stArr.uLen : 0u;
@@ -1603,8 +1712,8 @@ dao_err_code_et dao_eng_review(dm_io dao_call_ctx_st *pstC, dm_in const dao_json
         dao_err_set_hint(
             pstErr,
             "problems='[{\"phenomenon\":\"...\",\"reason\":\"...\",\"level\":\"P1\","
-            "\"card\":\"...\"}]' (level: P0/严重 | P1/中 | P2/小, or "
-            "answers:{visible,scope,bottom_line})");
+            "\"card\":\"<card_id>|none\"}]' (card fault: <card_id>; pure impl/code bug: \"none\"; "
+            "level: P0/严重 | P1/中 | P2/小, or answers:{visible,scope,bottom_line})");
         return DAO_ERR_GATE;
       }
     }
@@ -1654,38 +1763,147 @@ dao_err_code_et dao_eng_review(dm_io dao_call_ctx_st *pstC, dm_in const dao_json
   dao_sb_init(&stRevId);
   (void)dao_cctx_new_id(pstC, "R", &stRevId);
   pstEv = dao_json_new_obj();
-  dao_jset_str(pstEv, "id", stRevId.pcData);
-  dao_jset_str(pstEv, "src", dao__src_of_role(pstC->pstActor->eRole));
-  dao_jset_str(pstEv, "task", pstT->pcId);
-  dao_jset_opt_str(pstEv, "output", dao_arg_opt_str(pstArgs, "output"));
-  if (DM_TRUE == bHasTime)
+  if (NULL == pstEv)
   {
-    dao_jset_num(pstEv, "time", dTime);
+    dao_sv_free(&stHookNotices);
+    dao_json_free(pstNormProbs);
+    dao_sb_free(&stRevId);
+    return dao_err_set(pstErr, DAO_ERR_IO, "out of memory allocating review event");
   }
-  dao_jset_opt_str(pstEv, "episode", dao_arg_opt_str(pstArgs, "episode"));
-  dao_jset_bool(pstEv, "pass", bPass);
-  if (DM_TRUE == bHasRating)
   {
-    dao_jset_int(pstEv, "rating", (int64)dRating);
-  }
-  dao_jset_bool(pstEv, "severe", bSevere);
-  dao_jset_bool(pstEv, "fingerprint_changed", bFpChanged);
-  dao_jset_str(pstEv, "note", (NULL != pcNote) ? pcNote : "");
-  if (DM_TRUE == bValidTolRef)
-  {
-    dao_jset_bool(pstEv, "tolerated", DM_TRUE);
-    dao_jset_str(pstEv, "tolerance_ref", pcTolRef);
-    dao_jset_str(pstEv, "tolerated_orig_review", (NULL != pcTolOrigRev) ? pcTolOrigRev : "");
+    bool_t bEvOk = DM_TRUE;
+    dao_json_st *pstV = NULL;
+
+    pstV = dao_json_new_str((NULL != stRevId.pcData) ? stRevId.pcData : "");
+    if ((NULL == pstV) || (DAO_ERR_OK != dao_json_obj_set(pstEv, "id", pstV)))
+    {
+      dao_json_free(pstV);
+      bEvOk = DM_FALSE;
+    }
+    pstV = dao_json_new_str(dao__src_of_role(pstC->pstActor->eRole));
+    if ((DM_FALSE == bEvOk) || (NULL == pstV) ||
+        (DAO_ERR_OK != dao_json_obj_set(pstEv, "src", pstV)))
+    {
+      dao_json_free(pstV);
+      bEvOk = DM_FALSE;
+    }
+    pstV = dao_json_new_str((NULL != pstT->pcId) ? pstT->pcId : "");
+    if ((DM_FALSE == bEvOk) || (NULL == pstV) ||
+        (DAO_ERR_OK != dao_json_obj_set(pstEv, "task", pstV)))
+    {
+      dao_json_free(pstV);
+      bEvOk = DM_FALSE;
+    }
+    dao_jset_opt_str(pstEv, "output", dao_arg_opt_str(pstArgs, "output"));
+    if (DM_TRUE == bHasTime)
+    {
+      dao_jset_num(pstEv, "time", dTime);
+    }
+    dao_jset_opt_str(pstEv, "episode", dao_arg_opt_str(pstArgs, "episode"));
+    pstV = dao_json_new_bool(bPass);
+    if ((DM_FALSE == bEvOk) || (NULL == pstV) ||
+        (DAO_ERR_OK != dao_json_obj_set(pstEv, "pass", pstV)))
+    {
+      dao_json_free(pstV);
+      bEvOk = DM_FALSE;
+    }
+    if (DM_TRUE == bHasRating)
+    {
+      dao_jset_int(pstEv, "rating", (int64)dRating);
+    }
+    pstV = dao_json_new_bool(bSevere);
+    if ((DM_FALSE == bEvOk) || (NULL == pstV) ||
+        (DAO_ERR_OK != dao_json_obj_set(pstEv, "severe", pstV)))
+    {
+      dao_json_free(pstV);
+      bEvOk = DM_FALSE;
+    }
+    if (DM_TRUE == bPriorP0Closed)
+    {
+      pstV = dao_json_new_bool(DM_TRUE);
+      if ((DM_FALSE == bEvOk) || (NULL == pstV) ||
+          (DAO_ERR_OK != dao_json_obj_set(pstEv, "prior_p0_closed", pstV)))
+      {
+        dao_json_free(pstV);
+        bEvOk = DM_FALSE;
+      }
+    }
+    pstV = dao_json_new_bool(bFpChanged);
+    if ((DM_FALSE == bEvOk) || (NULL == pstV) ||
+        (DAO_ERR_OK != dao_json_obj_set(pstEv, "fingerprint_changed", pstV)))
+    {
+      dao_json_free(pstV);
+      bEvOk = DM_FALSE;
+    }
+    pstV = dao_json_new_str((NULL != pcNote) ? pcNote : "");
+    if ((DM_FALSE == bEvOk) || (NULL == pstV) ||
+        (DAO_ERR_OK != dao_json_obj_set(pstEv, "note", pstV)))
+    {
+      dao_json_free(pstV);
+      bEvOk = DM_FALSE;
+    }
+    if (DM_TRUE == bValidTolRef)
+    {
+      pstV = dao_json_new_bool(DM_TRUE);
+      if ((DM_FALSE == bEvOk) || (NULL == pstV) ||
+          (DAO_ERR_OK != dao_json_obj_set(pstEv, "tolerated", pstV)))
+      {
+        dao_json_free(pstV);
+        bEvOk = DM_FALSE;
+      }
+      pstV = dao_json_new_str((NULL != pcTolRef) ? pcTolRef : "");
+      if ((DM_FALSE == bEvOk) || (NULL == pstV) ||
+          (DAO_ERR_OK != dao_json_obj_set(pstEv, "tolerance_ref", pstV)))
+      {
+        dao_json_free(pstV);
+        bEvOk = DM_FALSE;
+      }
+      pstV = dao_json_new_str((NULL != pcTolOrigRev) ? pcTolOrigRev : "");
+      if ((DM_FALSE == bEvOk) || (NULL == pstV) ||
+          (DAO_ERR_OK != dao_json_obj_set(pstEv, "tolerated_orig_review", pstV)))
+      {
+        dao_json_free(pstV);
+        bEvOk = DM_FALSE;
+      }
+    }
+    if (DM_FALSE == bEvOk)
+    {
+      dao_sv_free(&stHookNotices);
+      dao_json_free(pstEv);
+      dao_json_free(pstNormProbs);
+      dao_sb_free(&stRevId);
+      return dao_err_set(pstErr, DAO_ERR_IO, "out of memory populating review event");
+    }
   }
   if (uProbCnt > 0u)
   {
-    (void)dao_json_obj_set(pstEv, "problem", dao_st_jclone_opt(pstNormProbs->u.stArr.ppstItems[0]));
-    (void)dao_json_obj_set(pstEv, "problems", dao_st_jclone_opt(pstNormProbs));
+    dao_json_st *pstFirst = dao_st_jclone_opt(pstNormProbs->u.stArr.ppstItems[0]);
+    dao_json_st *pstAll = dao_st_jclone_opt(pstNormProbs);
+    if ((NULL == pstFirst) || (DAO_JSON_OBJ != pstFirst->eType) || (NULL == pstAll) ||
+        (DAO_JSON_ARR != pstAll->eType) || (pstAll->u.stArr.uLen != uProbCnt) ||
+        (DAO_ERR_OK != dao_json_obj_set(pstEv, "problem", pstFirst)))
+    {
+      dao_json_free(pstFirst);
+      dao_json_free(pstAll);
+      dao_json_free(pstEv);
+      dao_json_free(pstNormProbs);
+      dao_sb_free(&stRevId);
+      return dao_err_set(pstErr, DAO_ERR_IO, "out of memory attaching review problem");
+    }
+    if (DAO_ERR_OK != dao_json_obj_set(pstEv, "problems", pstAll))
+    {
+      dao_json_free(pstAll);
+      dao_json_free(pstEv);
+      dao_json_free(pstNormProbs);
+      dao_sb_free(&stRevId);
+      return dao_err_set(pstErr, DAO_ERR_IO, "out of memory attaching review problems");
+    }
   }
   eRc = dao_cctx_emit(pstC, "reviewed", pstT->pcId, pstEv, pstErr);
   dao_json_free(pstEv);
   if (DAO_ERR_OK != eRc)
   {
+    dao_sv_free(&stHookNotices);
     dao_json_free(pstNormProbs);
     dao_sb_free(&stRevId);
     return eRc;
@@ -1739,6 +1957,23 @@ dao_err_code_et dao_eng_review(dm_io dao_call_ctx_st *pstC, dm_in const dao_json
     }
     dao_sb_free(&stSrcKey);
     (void)dao_json_obj_set(pstOut, "follow_ups", pstFups);
+    {
+      bool_t bMissingCard = (0u == uProbCnt) ? DM_TRUE : DM_FALSE;
+      for (uP = 0u; (DM_FALSE == bMissingCard) && (uP < uProbCnt); uP++)
+      {
+        const char *pcProbCard = dao_st_jstr(pstNormProbs->u.stArr.ppstItems[uP], "card");
+        if ((NULL == pcProbCard) || ('\0' == pcProbCard[0]))
+        {
+          bMissingCard = DM_TRUE;
+        }
+      }
+      if (DM_TRUE == bMissingCard)
+      {
+        dao_jset_str(pstOut, "attribution_hint",
+                     "pass problem.card=<card_id> (card fault) or card=none (pure impl bug) to "
+                     "avoid unmatched attribution judgments");
+      }
+    }
     /* DAO-023 / DAO-088: 检查全部已规整 problems[0..N-1]，同卡 30 天内已有未闭环「没照卡做」再报 -> 强制标 reattribution_required */
     {
       bool_t bHasOffScript = (DAO_REASON_OFF_SCRIPT == dao_reason_parse(stRep.pcReason))
@@ -1784,6 +2019,10 @@ dao_err_code_et dao_eng_review(dm_io dao_call_ctx_st *pstC, dm_in const dao_json
             continue;
           }
           pcTargetCard = stChkRep.pcCard;
+          if ((NULL != pcTargetCard) && (DM_TRUE == dao_attr_is_explicit_none(pcTargetCard)))
+          {
+            continue;
+          }
           if (((NULL == pcTargetCard) || ('\0' == pcTargetCard[0])) && (stChosen.uLen > 0u))
           {
             pcTargetCard = stChosen.ppcItems[0];
@@ -1855,10 +2094,13 @@ dao_err_code_et dao_eng_review(dm_io dao_call_ctx_st *pstC, dm_in const dao_json
       }
       if (eCurLv >= DAO_PROB_MEDIUM)
       {
-        dao_rework_attach_review_breaker(pstC, pstT, eCurLv, pstOut);
+        dao_rework_attach_review_breaker(pstC, pstT, eCurLv, bSevere, bPriorP0Closed, pstNormProbs,
+                                         pstOut);
       }
     }
   }
+  dao_code_gates_append_notices(&stHookNotices, pstOut);
+  dao_sv_free(&stHookNotices);
   dao_json_free(pstNormProbs);
   dao_sb_free(&stRevId);
   *ppstOut = pstOut;
@@ -2171,9 +2413,179 @@ static void dao__void_misused_nocard_draft(dm_io dao_call_ctx_st *pstC,
   return;
 }
 
+static dao_err_code_et dao__judge_batch(dm_io dao_call_ctx_st *pstC,
+                                        dm_in const dao_json_st *pstArgs,
+                                        dm_in const char *pcBatchFilter,
+                                        dm_out dao_json_st **ppstOut, dm_out dao_error_st *pstErr)
+{
+  const dao_json_st *pstAnsArg = dao_json_obj_get(pstArgs, "answer");
+  const dao_json_st *pstDryArg = dao_json_obj_get(pstArgs, "dry_run");
+  const dao_json_st *pstLimArg = dao_json_obj_get(pstArgs, "limit");
+  const char *pcVerdict = dao_arg_opt_str(pstArgs, "verdict");
+  const char *pcNote = dao_arg_opt_str(pstArgs, "note");
+  bool_t bDryRun = DM_TRUE;
+  size_t uLimit = 0u;
+  dao_json_st *pstResolvedAns = NULL;
+  dao_sv_st stSamples;
+  size_t uMatched = 0u;
+  size_t uClosed = 0u;
+  size_t uIdx = 0u;
+  dao_json_st *pstOut = NULL;
+  dao_err_code_et eRc = DAO_ERR_OK;
+
+  if ((DAO_ROLE_DIRECTOR != pstC->pstActor->eRole) && (DAO_ROLE_USER != pstC->pstActor->eRole))
+  {
+    return dao_err_set(pstErr, DAO_ERR_PERMISSION,
+                       "only director or user can run dao_judge batch_filter");
+  }
+  if ((0 != dao_strcasecmp(pcBatchFilter, "unmatched_attr")) &&
+      (0 != dao_strcasecmp(pcBatchFilter, "no_match")))
+  {
+    return dao_err_set(pstErr, DAO_ERR_ARGS,
+                       "unknown batch_filter '%s' (allowed: unmatched_attr|no_match)",
+                       pcBatchFilter);
+  }
+
+  /* R-3: dry_run 默认 DM_TRUE，绝不调 dao_arg_bool 防缺省退化为 false 误落账 */
+  if ((NULL != pstDryArg) && (DAO_JSON_NULL != pstDryArg->eType))
+  {
+    if (DAO_JSON_BOOL == pstDryArg->eType)
+    {
+      bDryRun = dao_st_jbool(pstArgs, "dry_run", DM_TRUE);
+    }
+    else if (DAO_JSON_STR == pstDryArg->eType)
+    {
+      const char *pcD = pstDryArg->u.pcStr;
+      if ((0 == dao_strcasecmp(pcD, "false")) || (0 == strcmp(pcD, "0")) ||
+          (0 == dao_strcasecmp(pcD, "no")) || (0 == strcmp(pcD, "\xe5\x90\xa6")))
+      {
+        bDryRun = DM_FALSE;
+      }
+      else if ((0 == dao_strcasecmp(pcD, "true")) || (0 == strcmp(pcD, "1")) ||
+               (0 == dao_strcasecmp(pcD, "yes")) || (0 == strcmp(pcD, "\xe6\x98\xaf")))
+      {
+        bDryRun = DM_TRUE;
+      }
+      else
+      {
+        return dao_err_set(pstErr, DAO_ERR_ARGS,
+                           "invalid dry_run value '%s' (allowed: true/false)", pcD);
+      }
+    }
+    else
+    {
+      return dao_err_set(pstErr, DAO_ERR_ARGS, "dry_run must be a boolean");
+    }
+  }
+
+  if ((NULL != pstLimArg) && (DAO_JSON_NULL != pstLimArg->eType))
+  {
+    double dLim = 0.0;
+    if ((DM_FALSE == dao_arg_f64(pstArgs, "limit", &dLim)) || (dLim < 1.0))
+    {
+      return dao_err_set(pstErr, DAO_ERR_ARGS, "limit must be a positive integer");
+    }
+    uLimit = (size_t)dLim;
+  }
+
+  if ((NULL != pcVerdict) && ('\0' != pcVerdict[0]))
+  {
+    if ((0 == dao_strcasecmp(pcVerdict, "none")) || (0 == dao_strcasecmp(pcVerdict, "impl_bug")) ||
+        (0 == dao_strcasecmp(pcVerdict, "off_script")))
+    {
+      pstResolvedAns = dao_json_new_obj();
+      dao_jset_str(pstResolvedAns, "reason", "\xe6\xb2\xa1\xe7\x85\xa7\xe5\x8d\xa1\xe5\x81\x9a");
+      (void)dao_json_obj_set(pstResolvedAns, "card", dao_json_new_null());
+    }
+    else
+    {
+      return dao_err_set(pstErr, DAO_ERR_ARGS,
+                         "unknown batch verdict '%s' (allowed: none|impl_bug|off_script)",
+                         pcVerdict);
+    }
+  }
+  else if ((NULL != pstAnsArg) && (DAO_JSON_OBJ == pstAnsArg->eType))
+  {
+    pstResolvedAns = dao_st_jclone_opt(pstAnsArg);
+  }
+  else if (DM_FALSE == bDryRun)
+  {
+    return dao_err_set(pstErr, DAO_ERR_ARGS,
+                       "batch_filter with dry_run=false requires verdict=none|impl_bug|off_script "
+                       "or answer object");
+  }
+
+  if ((DM_FALSE == bDryRun) &&
+      ((NULL == pcNote) || (dao_utf8_trimmed_char_count(pcNote) < 4u)))
+  {
+    dao_json_free(pstResolvedAns);
+    return dao_err_set(pstErr, DAO_ERR_GATE,
+                       "batch judge with dry_run=false requires note (>= 4 chars)");
+  }
+
+  dao_sv_init(&stSamples);
+  for (uIdx = 0u; uIdx < pstC->pstState->uJudgsLen; uIdx++)
+  {
+    const dao_judgment_st *pstJ = &pstC->pstState->pstJudgs[uIdx];
+    if ((pstJ->uResLen > 0u) || (DM_TRUE == dao_review_judg_moot(pstC->pstState, pstJ)))
+    {
+      continue;
+    }
+    if ((NULL == pstJ->pcKind) || (0 != strcmp(pstJ->pcKind, "\xe5\xbd\x92\xe5\x9b\xa0")))
+    {
+      continue;
+    }
+    if ((NULL == pstJ->pcNote) ||
+        (NULL == strstr(pstJ->pcNote, "matched no chain sentence above attr_match")))
+    {
+      continue;
+    }
+    uMatched++;
+    if (stSamples.uLen < 5u)
+    {
+      (void)dao_sv_push(&stSamples, pstJ->pcId);
+    }
+    if ((DM_FALSE == bDryRun) && ((0u == uLimit) || (uClosed < uLimit)))
+    {
+      dao_json_st *pstEv = dao_json_new_obj();
+      dao_jset_str(pstEv, "judgment", pstJ->pcId);
+      (void)dao_json_obj_set(pstEv, "answer", dao_st_jclone_opt(pstResolvedAns));
+      dao_jset_str(pstEv, "note", pcNote);
+      dao_jset_bool(pstEv, "override", DM_FALSE);
+      dao_jset_str(pstEv, "batch_filter", pcBatchFilter);
+      eRc = dao_cctx_emit(pstC, "judged", pstJ->pcTask, pstEv, pstErr);
+      dao_json_free(pstEv);
+      if (DAO_ERR_OK != eRc)
+      {
+        dao_sv_free(&stSamples);
+        dao_json_free(pstResolvedAns);
+        return eRc;
+      }
+      uClosed++;
+    }
+  }
+
+  pstOut = dao_json_new_obj();
+  dao_jset_str(pstOut, "batch_filter", pcBatchFilter);
+  dao_jset_bool(pstOut, "dry_run", bDryRun);
+  dao_jset_int(pstOut, "matched_count", (int64)uMatched);
+  dao_jset_int(pstOut, "closed_count", (int64)uClosed);
+  dao_jset_sv(pstOut, "sample_ids", &stSamples);
+  if ((NULL != pcVerdict) && ('\0' != pcVerdict[0]))
+  {
+    dao_jset_str(pstOut, "verdict", pcVerdict);
+  }
+  dao_sv_free(&stSamples);
+  dao_json_free(pstResolvedAns);
+  *ppstOut = pstOut;
+  return DAO_ERR_OK;
+}
+
 dao_err_code_et dao_eng_judge(dm_io dao_call_ctx_st *pstC, dm_in const dao_json_st *pstArgs,
                               dm_out dao_json_st **ppstOut, dm_out dao_error_st *pstErr)
 {
+  const char *pcBatchFilter = dao_arg_opt_str(pstArgs, "batch_filter");
+  const char *pcJudgOpt = dao_arg_opt_str(pstArgs, "judgment");
   const char *pcId = NULL;
   const dao_json_st *pstAns = dao_json_obj_get(pstArgs, "answer");
   const char *pcNote = dao_arg_opt_str(pstArgs, "note");
@@ -2183,6 +2595,16 @@ dao_err_code_et dao_eng_judge(dm_io dao_call_ctx_st *pstC, dm_in const dao_json_
   dao_json_st *pstOut = NULL;
   bool_t bOverride = DM_FALSE;
   dao_err_code_et eRc = DAO_ERR_OK;
+
+  if ((NULL != pcBatchFilter) && ('\0' != pcBatchFilter[0]))
+  {
+    if ((NULL != pcJudgOpt) && ('\0' != pcJudgOpt[0]))
+    {
+      return dao_err_set(pstErr, DAO_ERR_ARGS,
+                         "batch_filter and judgment are mutually exclusive");
+    }
+    return dao__judge_batch(pstC, pstArgs, pcBatchFilter, ppstOut, pstErr);
+  }
 
   eRc = dao_arg_req_str(pstArgs, "judgment", "judgment id", &pcId, pstErr);
   if (DAO_ERR_OK != eRc)

@@ -12,8 +12,8 @@ preconditions:
   - 已读体层四维基线（shi-ti-base-roles / shi-ti-base-common）与研发施工通规（shi-code-team-common）
   - 已明确项目形态（纯 C11 单栈或跨端多栈）、车次规划与固定工作区目录边界
 lifecycle: 在用
-version: 17
-derived_from: dao 0.2.1 研发分工总纲（v15–v16 DAO-122/129 10s 老坑棘轮；v17 DAO-130 全卡零黑话与车次车厢统一口径）
+version: 20
+derived_from: dao 0.2.1 研发分工总纲（v15–v20 DAO-122–148 10s 老坑棘轮、4 项硬拦与三档版本 1:1）
 ---
 # shi-code-team 软件研发团队分工总纲
 
@@ -74,7 +74,8 @@ flowchart TD
    - **研发流组织弹性上限**：常态设 `1–3` 位领域架构师；重型多车次峰值按 `fa-code-batch-train` 经授权可扩展至 **`≤ 4` 位领域架构师**各管己线，**测试负责人与质检负责人全局各唯一 1 人**（忙时仅扩下属执行员），每位二级负责人直管建议 `≤ 7` 人、硬上限 `≤ 9` 人；动态活跃并发仍受 `fa-ti-orchestrate` 甜点双模式（Mode A `5/7`、明批冲刺 `≤ 9`、重构建 `≤ 2`）约束。
    - **全档禁 0 审计**：小型任务（`≤ 2` 文件）与轻通道（`2–8` 文件，禁引擎/顶层契约/跨端状态机）均须 10–30 行简设 → S3 前置合审 → 单测真验 → S5 收尾独立审；**分档永不裁设计、测试、真验与禁跳审，禁薄主控代设计岗**。
 2. **8 个清晰岗位**：**`领域架构师`**（`shi-code-team-arch`，本域详设契约、产后设计一致性把关与带队）；执行线 `核心`（`shi-code-team-core`）、`前端壳`（`shi-code-team-fe`）、`移动`（`shi-code-team-mobile`）、`≥ 3` 域按需 **`串联集成`**（`shi-code-team-integrate`）与 `发布`（`shi-code-team-release`）；监督线 **`测试（QC）`**（`shi-code-team-test`，唯一测总领队、域内缺陷直通架构师）与 **`审计/质检（QA）`**（`shi-code-team-qa`，唯一质总领队、首选常驻 Clean）。纯 C11 启 `架构/核心/测试/质检/发布`。
-3. **四段式派活、固定工作区定额与模型中立**：① 目标、刻意省略项与**双标调度与规模（`expected_scale`/`parent_task`，第 X 车次与 A/B/C 车厢继承真实体量禁降档，详 `fa-code-batch-train`）**；② 零重叠白名单、工作区定额 `≤ N`、三层分支（`main`/`trunk`/`proj/<name>`）5 步双关与单写合流队列、两类小修锚点及内网 RC 4 锁（详 `shu-code-worktree-merge`，永久禁直推 `main`/公网）；③ 在途 `[tiny-hotfix]` 守 `shu-ti-boundary-whitelist`（工头亲改零自审），模型按配额动态定档禁私切，宽泛授权附 4 字段《明确放行令》（`shu-ti-handoff`）；④ 验收命令与 `≤ 20` 行电报体回报。
+3. **四段式派活、按车次共享工作区（`5/7`）与模型中立**：① 目标、刻意省略项与**双标调度与规模（`expected_scale`/`parent_task`，第 X 车次与 A/B/C 车厢继承真实体量禁降档，详 `fa-code-batch-train`）**；② 零重叠白名单、**1 项目 1 共享开发支 + 1 车次 1 共享 worktree（联动上限 `1+3/5+1=5/7`，不硬死 `<=5`，禁按人/单/返修/SHA 增殖）**、三层分支（`main`/`trunk`/`proj/<name>`）5 步双关与单写合流队列、两类小修锚点及内网 RC 4 锁（详 `shu-code-worktree-merge`，永久禁直推 `main`/公网）；③ 在途 `[tiny-hotfix]` 守 `shu-ti-boundary-whitelist`（工头亲改零自审），模型按配额动态定档禁私切，宽泛授权附 4 字段《明确放行令》（`shu-ti-handoff`）；④ 验收命令与 `≤ 20` 行电报体回报。
+   - **引擎 4 项机械硬拦（`DAO-142`）**：研发流由 `yong/code-flow/config.toml` `[gate]` 与 `.githooks/commit-msg` 1.5s 左移查单机械护栏（`GATE1`..`GATE4`，含合流/发布交账 `prunable==0` 核销，正本见 `qi-code-build-gates` 做法·五与 `fa-code-branch-issue-merge`）。
 4. **4 层分轮测试与全关口独立审计（唯一正本指针）**：
    - 测试守 **L1 单测（开发）→ L2a 联调（架构/按需串联）→ S5a 车次定向 L2b（QC）→ S5b 列车全端 L3 验收与 `doubles=none` 封版（QC）**（细则见 `shi-code-team-test` 与 `fa-code-verify`）；多物理机按设备并发分片、测完即释（`shu-code-cli-multidevice-qa`），合入 RC 前加挂 `<10–30s` 真机老坑门禁棘轮（`shu-code-floor-guard-ratchet`，绝不替代 `L3-live`）；
    - 全部审计关口（禁跳审、3 类免审、锁点①②③互斥审、S5a 车次代码审、S5b 发版前整机终审、4 类作业场景对齐、常驻 QA Clean 解耦、双侧护栏、客观规格偏离与 DFX/反浅表 P1 必拦、分级裁决）以 **`shi-code-team-qa`** 与 **`shu-ti-blind-review`** 为唯一正本，严禁在本卡重复抄写。
@@ -84,9 +85,9 @@ flowchart TD
 
 1. 按 4 档甜点表与 `fa-code-batch-train` 车次规则定岗位阵型（常态 `1–3` 域架构师，重型经授权 `≤ 4` 位；唯一测/质总；常态并发 `≤ 5/7`、明批冲刺 `≤ 9`）
 2. 直连领域架构师（草稿不审）过锁点①②③审；开工前冻契约、落《业务链路装配表》与四段派活单
-3. 核开发在固定命名工作区严守 `shu-code-worktree-merge` 5 步双关与不可变快照交接（禁未过双关提前合 `trunk`、禁直推 `main`/公网、禁私改受控底座与既有测试）
+3. 核开发在车次共享工作区（`5/7`）严守 `shu-code-worktree-merge` 5 步双关与不可变快照交接（禁未过双关提前合 `trunk`、禁直推 `main`/公网、禁私改受控底座与既有测试）
 4. 领域架构师（完成产后设计一致性把关）或 `≥ 3` 域按需 `shi-code-team-integrate` 过 L2a，交 `shi-code-team-test` 跑 S5a/S5b 实测（域内缺陷直通对应架构师）
-5. 全绿后由 `shi-code-team-qa` 冷盲审（常驻 Clean 优先，按分级裁决：P0 连败 2 轮报老板、P1 第 3 轮交总监裁决/第 4 轮报老板、P2 记账放行；满 3/5 车次封箱补整机终审），凭 PASS 派 `shi-code-team-release` 合入 `proj/<name>`（日常小修合 `trunk`）、封箱反合 `trunk` 并经用户批准合 `main` 打 Tag 封板
+5. 全绿后由 `shi-code-team-qa` 冷盲审（常驻 Clean 优先，核 0 未授权源码升版并按分级裁决：P0 连败 2 轮报老板、P1 第 3 轮交总监/第 4 轮报老板、P2 放行；满 3/5 车次封箱补整机终审），凭 PASS 派 `shi-code-team-release` 合入 `proj/<name>`（内测非 `rc`，日常小修合 `trunk`）、封箱反合 `trunk` 打 `vX.Y.Z-rc.N` 并仅在用户批准合 `main` 打 `vX.Y.Z` Tag 时升源码版本号封板
 6. 收官核四账与 `dao model-stats` 交用户拍板
 
 ## AI 做不到的
@@ -123,4 +124,4 @@ flowchart TD
 
 ## 来源与继承
 
-- 研发团队根势（`parent: []`），直挂 `common/arch/test/qa/release`（5 张）；`core/fe/mobile/integrate` 挂 `shi-code-team-common` 下（4 张）；v4–v15（DAO-098–122）。
+- 研发团队根势（`parent: []`），直挂 `common/arch/test/qa/release`（5 张）；`core/fe/mobile/integrate` 挂 `shi-code-team-common` 下（4 张）；v4–v18（DAO-098–142）。

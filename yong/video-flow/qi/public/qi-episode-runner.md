@@ -11,8 +11,8 @@ preconditions:
   - 工程目录与本期脚本（events<期>.py、aud<期>.py）已就绪，AE 图形工程 fx/G_v1/图形_v1.aep 已在界面建好
   - 跨平台编排脚本 run_episode.py、preflight.py、resolve_guard.py、_xplat.py（内置 send_notify()）、timing_same.py 可用
 lifecycle: 在用
-version: 3
-derived_from: qi-episode-runner v2；v3（DAO-069）修正 _xplat.py send_notify() 通知契约与 --root 主参（兼容 -P 与旧别名）
+version: 4
+derived_from: qi-episode-runner v3；新增机制与频道策略解耦的外置 JSON 配置契约（profile.py）
 ---
 # qi-episode-runner 整链出片编排与音频快出
 
@@ -21,6 +21,7 @@ derived_from: qi-episode-runner v2；v3（DAO-069）修正 _xplat.py send_notify
 1. **出错按严重程度分级，不一刀切**：后面步骤强依赖其产物的核心环节出错立刻停下；非阻断辅助检查记入 `run_issues` 继续跑完再逐条裁决。
 2. **只改声音走 `audfast`，不重编码画面**：先校验逐段旁白时间零偏移（容差 1 帧），再混音套回上版画面；时间一变立刻切整片重出。
 3. **改输入必过生效闸，禁命令行引号转义毁 JSON**：改读音/关键词后用脚本实测生效；链脚本改 JSON 必须用独立 `.py` 文件（UTF-8 无 BOM）。
+4. **机制与频道策略解耦**：跨频道通用底层工具统一通过 `${RUNTIME_ROOT}/tools/vtools_v1/profile.py` 读取外置频道 JSON 配置（`canvas`、`color`、`motion.push_pct`、`matte`、`fonts`、`delivery`）并展开环境变量占位符；代码模块严禁硬编码具体频道风格、字体、LUT 或本机路径，且保持版本目录隔离。
 
 ## 执行清单
 
@@ -87,4 +88,4 @@ python3 tools_root/hfz45/run_episode.py --root <工程根> --ver <ver> --from au
 
 ## 来源与继承
 
-- 挂 `shu-cutting` 下，从 `qi-timeline-assembly` v2 整链编排（`run_episode`/`preflight`/`resolve_guard`/`_xplat.py` `send_notify()`/出错分级/`audfast`/`timing_same.py`）正交拆出；v2（`DAO-067`）统一切跨平台 Python 入口并清私有审片工具名；v3（`DAO-069`）修正通知入口为 `_xplat.py` `send_notify()` 并统一 `--root` 主参。
+- 挂 `shu-cutting` 下，从 `qi-timeline-assembly` v2 整链编排（`run_episode`/`preflight`/`resolve_guard`/`_xplat.py` `send_notify()`/出错分级/`audfast`/`timing_same.py`）正交拆出；v2（`DAO-067`）统一切跨平台 Python 入口并清私有审片工具名；v3（`DAO-069`）修正通知入口为 `_xplat.py` `send_notify()` 并统一 `--root` 主参；v4 新增跨频道外置配置（`profile.py`）机制与策略解耦契约。

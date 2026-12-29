@@ -837,6 +837,22 @@ static char *dao__find_task_shi_card(dm_in const dao_lib_st *pstLib, dm_in const
  * 3. 跨层自动归因主入口
  * ========================================================================== */
 
+bool_t dao_attr_is_explicit_none(dm_in const char *pcCard)
+{
+  if ((NULL == pcCard) || ('\0' == pcCard[0]))
+  {
+    return DM_FALSE;
+  }
+  if ((0 == dao_strcasecmp(pcCard, "none")) || (0 == dao_strcasecmp(pcCard, "impl")) ||
+      (0 == dao_strcasecmp(pcCard, "impl_bug")) || (0 == dao_strcasecmp(pcCard, "no_card")) ||
+      (0 == strcmp(pcCard, "\xe6\x97\xa0\xe5\x8d\xa1\xe8\xb4\xa3\xe4\xbb\xbb")) ||
+      (0 == strcmp(pcCard, "\xe6\x97\xa0")))
+  {
+    return DM_TRUE;
+  }
+  return DM_FALSE;
+}
+
 static void dao__eval_from_cands(dm_in const dao_attr_eval_req_st *pstReq,
                                  dm_in dao_reason_et eGivenR, dm_in bool_t bNotWrittenMode,
                                  dm_io dao_attr_eval_res_st *pstOut)
@@ -851,10 +867,12 @@ static void dao__eval_from_cands(dm_in const dao_attr_eval_req_st *pstReq,
     pstOut->eReason = (DAO_REASON_NONE != eGivenR) ? eGivenR : DAO_REASON_UNKNOWN;
     pstOut->dConfidence = (DAO_REASON_NONE != eGivenR) ? 0.3 : 0.2;
     pstOut->bNeedJudgment = DM_TRUE;
-    pstOut->pcNote = dao_strdup_tag((DM_TRUE == bNotWrittenMode)
-                                        ? "not-written reason matched no non-qi card"
-                                        : "phenomenon matched no chain sentence above attr_match",
-                                    DAO_MEM_TAG_SERVICE);
+    pstOut->pcNote = dao_strdup_tag(
+        (DM_TRUE == bNotWrittenMode)
+            ? "not-written reason matched no non-qi card"
+            : "phenomenon matched no chain sentence above attr_match; pass "
+              "problem.card=<card_id> or card=\"none\" for pure impl bug",
+        DAO_MEM_TAG_SERVICE);
     return;
   }
 
@@ -941,6 +959,18 @@ void dao_attr_evaluate(dm_in const dao_attr_eval_req_st *pstReq,
   }
   pstOut->eLevel = dao_problem_effective_level(pstRep, pstReq->bSevereFlag, pstReq->pstCfg, NULL);
 
+  /* 显式声明 card="none"/"impl"/"impl_bug"/"no_card"/"无卡责任"/"无" -> 确定性零卡责（0 扣分、0 judgment、0 bigram） */
+  if (DM_TRUE == dao_attr_is_explicit_none(pcGivenCard))
+  {
+    pstOut->pcCard = NULL;
+    pstOut->eReason = (DAO_REASON_NONE != eGivenR) ? eGivenR : DAO_REASON_OFF_SCRIPT;
+    pstOut->dConfidence = 1.0;
+    pstOut->bNeedJudgment = DM_FALSE;
+    pstOut->pcNote =
+        dao_strdup_tag("explicit card=none (pure implementation defect)", DAO_MEM_TAG_SERVICE);
+    return;
+  }
+
   /* 风格问题固定归到势卡 */
   if (DAO_REASON_STYLE == eGivenR)
   {
@@ -972,6 +1002,64 @@ void dao_attr_evaluate(dm_in const dao_attr_eval_req_st *pstReq,
     return;
   }
 
+  /* R-2: 显式给出卡但省略 reason 时，按清单勾选态确定性判别（0 bigram 猜词，防空指针与误判 OFF_SCRIPT） */
+  if ((NULL != pcGivenCard) && (DAO_REASON_NONE == eGivenR))
+  {
+    const dao_card_st *pstGiven = dao_lib_get(pstReq->pstLib, pcGivenCard);
+    bool_t bHasExplicitSel = DM_FALSE;
+    bool_t bHasAutoSel = DM_FALSE;
+    bool_t bAuto = DM_FALSE;
+    size_t uPass = 0u;
+    size_t uS = 0u;
+
+    for (uPass = 0u; uPass < 2u; uPass++)
+    {
+      const dao_step_st *pstArr =
+          (0u == uPass) ? pstReq->pstTask->pstSteps : pstReq->pstTask->pstSide;
+      size_t uLen = (0u == uPass) ? pstReq->pstTask->uStepsLen : pstReq->pstTask->uSideLen;
+      for (uS = 0u; uS < uLen; uS++)
+      {
+        if ((DAO_STEP_SELECTED == pstArr[uS].eHow) && (NULL != pstArr[uS].pcCard) &&
+            (0 == strcmp(pstArr[uS].pcCard, pcGivenCard)))
+        {
+          if (NULL != pstArr[uS].pcAutoBy)
+          {
+            bHasAutoSel = DM_TRUE;
+          }
+          else
+          {
+            bHasExplicitSel = DM_TRUE;
+          }
+        }
+      }
+    }
+    bAuto = ((DM_TRUE == bHasAutoSel) && (DM_FALSE == bHasExplicitSel)) ? DM_TRUE : DM_FALSE;
+
+    pstOut->pcCard = dao_strdup_tag(pcGivenCard, DAO_MEM_TAG_SERVICE);
+    pstOut->eReason = DAO_REASON_CARD_WRONG;
+    if ((NULL != pstGiven) && (DM_TRUE == pstReq->pstTask->bHasBackfill) && (DM_FALSE == bAuto))
+    {
+      dao_marks_stat_st stMs;
+      memset(&stMs, 0, sizeof(stMs));
+      dao_prob_marks_stat(pstGiven, &pstReq->pstTask->stBackfill, &stMs);
+      if (((stMs.uTicked > 0u) || (stMs.uNotApp > 0u)) && (stMs.uApplicable > 0u) &&
+          (stMs.uTicked < stMs.uApplicable))
+      {
+        pstOut->eReason = DAO_REASON_OFF_SCRIPT;
+      }
+    }
+    pstOut->dConfidence =
+        ((NULL != pstRep) && (DM_TRUE == pstRep->bHasConfidence)) ? pstRep->dConfidence : 0.85;
+    if ((pstOut->dConfidence < pstReq->pstCfg->stProblems.dConfidence) ||
+        ((DM_TRUE == bSelf) && (DM_FALSE == dao_reason_deducts(pstOut->eReason))))
+    {
+      pstOut->bNeedJudgment = DM_TRUE;
+      pstOut->pcNote = dao_strdup_tag("self-selected non-deducting reason or low confidence",
+                                      DAO_MEM_TAG_SERVICE);
+    }
+    return;
+  }
+
   /* 构造 现象 + 问题类型 文本，逐层逐句打分 */
   dao_sb_init(&stPhen);
   if ((NULL != pstRep) && (NULL != pstRep->pcPhenomenon))
@@ -989,20 +1077,7 @@ void dao_attr_evaluate(dm_in const dao_attr_eval_req_st *pstReq,
 
   bNotWrittenMode =
       ((DAO_REASON_NOT_WRITTEN == eGivenR) && (NULL == pcGivenCard)) ? DM_TRUE : DM_FALSE;
-  if ((NULL != pcGivenCard) && (DAO_REASON_NONE == eGivenR))
-  {
-    const dao_card_st *pstGiven = dao_lib_get(pstReq->pstLib, pcGivenCard);
-    if (NULL != pstGiven)
-    {
-      astChain[0].pstCard = pstGiven;
-      astChain[0].bAuto = DM_FALSE;
-      uChainN = 1u;
-    }
-  }
-  else
-  {
-    uChainN = dao__collect_chain_cards(pstReq->pstLib, pstReq->pstTask, bNotWrittenMode, astChain);
-  }
+  uChainN = dao__collect_chain_cards(pstReq->pstLib, pstReq->pstTask, bNotWrittenMode, astChain);
   for (uIdx = 0u; uIdx < uChainN; uIdx++)
   {
     if (DM_TRUE == bNotWrittenMode)

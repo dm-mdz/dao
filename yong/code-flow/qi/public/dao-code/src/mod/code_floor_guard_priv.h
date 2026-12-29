@@ -87,6 +87,11 @@ bool_t dc_fg_is_mechanical_part_filename(dm_in const char *pcPath);
 void dc_fg_check_cat7_foster(dm_in const dc__fg_file_st *pstFile,
                              dm_io dc__fg_findings_st *pstFs);
 
+bool_t dc_fg_csec_path_eligible(dm_in const char *pcPath, dm_out bool_t *pbIsCImplOut);
+
+void dc_fg_check_cat8_csec(dm_in const dc__fg_file_st *pstFile,
+                           dm_io dc__fg_findings_st *pstFs);
+
 #ifdef __cplusplus
 }
 #endif

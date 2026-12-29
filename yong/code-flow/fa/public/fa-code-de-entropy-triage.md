@@ -4,7 +4,8 @@ layer: 法
 mode: 创新
 title: 架构降熵体检与轻重分诊法
 parent: [dao-code-arch]
-uses: [shu-code-deep-module-simplify, shu-code-floor-guard-ratchet, shu-code-state-decouple, shu-code-worktree-merge, qi-code-build-gates]
+uses: [fa-code-design-review, shu-code-floor-guard-ratchet, shu-code-state-decouple, shu-code-worktree-merge, qi-code-build-gates]
+gates: [G-behavior-preserved]
 roles: [架构, 核心, 前端壳, 移动, 串联集成, 测试, 质检]
 use_when: 开发期重型降熵（shi-code-de-entropy）五维体检排期，或上线期稳态巡检（shi-code-maint-loop）轻升重分诊、隔离修复与复盘时
 not_when: 新功能从零设计（fa-code-design-review）；批次黑盒审计（fa-code-macro-qa-audit）；30 分钟线上止血（shi-code-hotfix）
@@ -14,8 +15,8 @@ preconditions:
   - 已明确作业场景（场景 3 shi-code-de-entropy 或场景 4 shi-code-maint-loop）
   - 具备自动化测试套件与隔离 git worktree
 lifecycle: 在用
-version: 6
-derived_from: 继承 dao-code-arch；v6（DAO-105）对齐批次与作业场景术语、D-5 指针收口至 qi-code-build-gates（保留技术术语「新旧双轨」）
+version: 7
+derived_from: 继承 dao-code-arch；v6（DAO-105）；v7（DAO-147）零损合入原 shu-code-deep-module-simplify 保行为简化边界、反过简 4 陷阱与 Rule of 500
 ---
 # fa-code-de-entropy-triage 架构降熵体检与轻重分诊法
 
@@ -37,7 +38,7 @@ derived_from: 继承 dao-code-arch；v6（DAO-105）对齐批次与作业场景�
 3. 轻重分诊：重型降熵排三阶骨肉序（一阶数量级追问+锁四不变量）；稳态巡检过 5 红线，触线转重型降熵
 4. 查历史防误杀，冗余守保留举证，大重构先补核心契约测
 5. 大重构切片验真且四不变量零退化再放量；删旧测前先迁唯一安全/生命周期断言至活测试，再删死文件/废分支并二次探测级联孤儿（禁留旧骨头/压行/寄养）；Worktree `1 题 = 1 提交`
-6. 过三测谎，跑 `qi-code-build-gates`、全测与性能检交 6 项对照表，高频坏味道固为门禁/棘轮，巡检复发 `≥ 2` 次推进化队列
+6. 过三测谎，跑 `qi-code-build-gates`、全测与性能检交 6 项对照表，重构/简化交 `G-behavior-preserved`（非重构纯体检显式 `waive` 标 `N/A`），高频坏味道固为门禁/棘轮，巡检复发 `≥ 2` 次推进化队列
 
 ## AI 做不到的
 
@@ -51,7 +52,7 @@ derived_from: 继承 dao-code-arch；v6（DAO-105）对齐批次与作业场景�
 | --- | --- | --- | --- |
 | **① 骨架与边界** | 职责打架、主脊截断、跨层乱跳、绕底座造轮子 | 一阶 | 数量级追问+白板定骨架，补契约测再重构，收归底座 |
 | **② 多源与重复** | 平行状态/协议、重复逻辑、新旧双轨并存 | 二阶 | 定唯一真相源（`shu-code-state-decouple`），当场删净旧码 |
-| **③ 冗余与僵尸** | 薄转发壳、零生产引用死文件（动态导入/barrel/路由+级联孤儿）、只测死码旧测、废分支、假高级冗余 | 二/三阶 | 保留举证+定期全仓零引用扫描与级联二次探测；删旧测先迁唯一安全/生命周期断言至活测试再清零（豁免一次性原型与公共 SDK 导出入口，`shu-code-deep-module-simplify`） |
+| **③ 冗余与僵尸** | 薄转发壳、零生产引用死文件（动态导入/barrel/路由+级联孤儿）、只测死码旧测、废分支、假高级冗余 | 二/三阶 | 保留举证+定期全仓零引用扫描与级联二次探测；删旧测先迁唯一安全/生命周期断言至活测试再清零（豁免一次性原型与公共 SDK 导出入口，深模块 4 试金石见 `fa-code-design-review` 原则 10，保行为简化守下节硬边界） |
 | **④ 复杂度与边界** | 超长文件/函数、隐式全局态、吞错、缺并发校验 | 二/三阶 | 按业务域/复杂度拆文件（`shu-code-worktree-merge`），高内聚单域走审计白名单（不豁免函数红线），禁压行/跨文件寄养/转移、补错误处理 |
 | **⑤ 门禁缺口** | 倒挂旧门禁、未自动化规矩、测试盲区、静态告警 | 全程 | 对齐正本+补契约测，下沉 linter/CI/棘轮（`shu-code-floor-guard-ratchet`） |
 
@@ -73,6 +74,12 @@ derived_from: 继承 dao-code-arch；v6（DAO-105）对齐批次与作业场景�
 | 4. 测试通过率与耗时 | 基线 → 100% 通过与耗时 | 全量测试原始输出 |
 | 5. 空载 CPU/内存（涉性能） | 基线 → `<1% CPU` | 采样监控实录 |
 | 6. 新增防回归门禁 | 既有数 → +N 项门禁/棘轮 | 脚本与拦截自测 |
+
+### 保行为简化硬边界、反过简 4 陷阱与 Rule of 500（零损合入自已退役 `shu-code-deep-module-simplify`）
+
+- **Chesterton 6 问、保行为简化五序与单步验证回滚（`G-behavior-preserved`）**：简化前先答 6 问（职责 / 调用与被调方 / 边界错误路径 / 护航测试 / 历史或平台性能缘由 / `git blame`）；按「① 行为 100% 等价（输出/错误/副作用/顺序不变，**既有测试零修改全绿**）→ ② 循既有风格 → ③ 清晰胜炫技 → ④ 守反过简 4 陷阱 → ⑤ 严控范围与业务新功能分单」执行，**每改 1 处即跑 1 次测试，失败立即回滚（`git revert`）**。`dao finish` 对重构/简化必交 `evidence.G-behavior-preserved`（零修改测试全绿 + 0 新告警 + 单步测试/回滚实证）；纯只读体检/非代码重构显式填 `waive.G-behavior-preserved="N/A: 非代码重构/简化任务"` 放行，不影响无关工作。
+- **严禁 4 类过度简化陷阱**：① 过度内联吞掉承载重要业务概念的命名辅助函数；② 为省行数把两段不相关逻辑硬揉成一个大函数；③ 盲删承担 2+ 适配器的真测试/扩展接缝或错误处理；④ 为省行数堆砌嵌套三元表达式或难读链式表达式。
+- **Rule of 500 自动化**：机械性重构改动超过 **500 行**一律改用脚本/codemod/AST 变换执行，杜绝人工手改出错。
 
 ## 做到什么算好
 

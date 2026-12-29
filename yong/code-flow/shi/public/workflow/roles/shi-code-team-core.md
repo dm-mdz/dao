@@ -33,7 +33,7 @@ sequenceDiagram
     Core->>Core: 核查 git diff（0 越界、0 删改旧断言、守后端行数红线）
     Core->>DAO: 调一步 dao finish 提交不可变快照与门禁实测证据
     DAO-->>Core: 确认言行对账无 MISMATCH 与水位正常
-    Core-->>Int: 交付不可变快照清单（<commit_sha>+sha256）供横向串联与实测
+    Core-->>Int: 交付不可变快照（<commit_sha>，Git 免逐文件 sha256）供横向串联与实测
 ```
 
 ## 执行流程图

@@ -33,7 +33,7 @@ sequenceDiagram
     Mob->>Mob: 实体真机安装并完成 3 连杀进程冷启 5 秒内在线实图留证
     Mob->>DAO: 调一步 dao finish 提交不可变快照、真机截图与门禁证据
     DAO-->>Mob: 确认言行对账无 MISMATCH 与水位正常
-    Mob-->>Int: 交付不可变快照清单（<commit_sha>+sha256）与真机实图供串联与测试
+    Mob-->>Int: 交付不可变快照（<commit_sha>，Git 免逐文件 sha256）与真机实图供串联与测试
 ```
 
 ## 执行流程图

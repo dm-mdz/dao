@@ -430,8 +430,17 @@ static void test_tc_code_03_doc_archive(dm_io dc_ctx_st *pstCtx, dm_in const cha
                                             &stErr),
            "TC-CODE-03: archived baseline rejects new threads");
 
+  DC_CHECK(DC_ERR_ARGS == dc__tcall_err(pstCtx, "doc.revise",
+                                        "{\"project\":\"ALPHA\",\"stage_id\":\"P1\","
+                                        "\"doc_id\":\"DOC-A1\"}",
+                                        &stErr),
+           "TC-CODE-03: doc.revise without change_impact returns 400");
+
   eRc = dc__tcall(pstCtx, "dev-01", "doc.revise",
-                  "{\"project\":\"ALPHA\",\"stage_id\":\"P1\",\"doc_id\":\"DOC-A1\"}", &pstJ);
+                  "{\"project\":\"ALPHA\",\"stage_id\":\"P1\",\"doc_id\":\"DOC-A1\","
+                  "\"change_impact\":{\"modules\":\"core\",\"code\":\"src/doc.c\","
+                  "\"tcs\":\"TC-01\",\"compat\":\"N/A\"}}",
+                  &pstJ);
   DC_CHECK((DC_ERR_OK == eRc) && (2 == dc_jget_int(pstJ, "version", 0)) &&
                (0 == strcmp(dc_jget_str(pstJ, "lifecycle"), "DRAFT")),
            "TC-CODE-03: doc.revise derives v2 DRAFT");
@@ -464,17 +473,35 @@ static void test_tc_code_04_tc_review(dm_io dc_ctx_st *pstCtx, dm_out char acRun
   dc_error_st stErr;
   dc_err_code_et eRc = DC_ERR_OK;
 
+  DC_CHECK(DC_ERR_ARGS == dc__tcall_err(pstCtx, "tc.create",
+                                        "{\"project\":\"ALPHA\",\"stage_id\":\"P1\","
+                                        "\"tc_key\":\"TC-01\",\"title\":\"Happy path\","
+                                        "\"steps\":\"Run test\",\"expected\":\"Exit 0\"}",
+                                        &stErr),
+           "TC-CODE-04: tc.create missing priority/preconditions returns 400");
+
   DC_CHECK(DC_ERR_OK == dc__tcall(pstCtx, "qa-01", "tc.create",
                                   "{\"project\":\"ALPHA\",\"stage_id\":\"P1\",\"tc_key\":\"TC-01\","
                                   "\"title\":\"Happy path\",\"linked_doc_id\":\"DOC-A1\","
+                                  "\"priority\":\"P1\",\"preconditions\":\"env ready\","
                                   "\"steps\":\"Run test\",\"expected\":\"Exit 0\"}",
                                   &pstJ),
            "TC-CODE-04: create TC-01");
   dc_json_free(pstJ);
 
+  DC_CHECK(DC_ERR_ARGS == dc__tcall_err(pstCtx, "tc.create",
+                                        "{\"project\":\"ALPHA\",\"stage_id\":\"P1\","
+                                        "\"tc_key\":\"TC-02\",\"title\":\"Error path\","
+                                        "\"priority\":\"P1\",\"preconditions\":\"   \","
+                                        "\"steps\":\"Bad\",\"expected\":\"1\"}",
+                                        &stErr),
+           "TC-CODE-04: tc.create blank preconditions returns 400");
+
   DC_CHECK(DC_ERR_OK == dc__tcall(pstCtx, "qa-01", "tc.create",
                                   "{\"project\":\"ALPHA\",\"stage_id\":\"P1\",\"tc_key\":\"TC-02\","
-                                  "\"title\":\"Error path\",\"steps\":\"Bad\",\"expected\":\"1\"}",
+                                  "\"title\":\"Error path\",\"priority\":\"P1\","
+                                  "\"preconditions\":\"env ready\","
+                                  "\"steps\":\"Bad\",\"expected\":\"1\"}",
                                   &pstJ),
            "TC-CODE-04: create TC-02");
   dc_json_free(pstJ);
@@ -829,9 +856,18 @@ static void test_tc_code_08_recurrence(dm_io dc_ctx_st *pstCtx, dm_in const char
   DC_CHECK(DC_ERR_CONFLICT == dc__tcall_err(pstCtx, "tracker.create", stArgs.pcData, &stErr),
            "TC-CODE-08: non-existent regression_tc_key in stage rejected (409)");
 
+  DC_CHECK(DC_ERR_ARGS == dc__tcall_err(pstCtx, "tc.create",
+                                        "{\"project\":\"ALPHA\",\"stage_id\":\"P2\","
+                                        "\"tc_key\":\"TC-REG-1\",\"title\":\"Anti-recurrence\","
+                                        "\"preconditions\":\"p2 ready\","
+                                        "\"steps\":\"run\",\"expected\":\"ok\"}",
+                                        &stErr),
+           "TC-CODE-08: tc.create missing priority returns 400");
+
   DC_CHECK(DC_ERR_OK == dc__tcall(pstCtx, "qa-01", "tc.create",
                                   "{\"project\":\"ALPHA\",\"stage_id\":\"P2\","
                                   "\"tc_key\":\"TC-REG-1\",\"title\":\"Anti-recurrence\","
+                                  "\"priority\":\"P0\",\"preconditions\":\"p2 ready\","
                                   "\"steps\":\"run\",\"expected\":\"ok\"}",
                                   &pstJ),
            "TC-CODE-08: create regression_tc_key in ALPHA/P2");
@@ -1141,6 +1177,472 @@ static void test_tc_061_branch_and_parent(dm_io dc_ctx_st *pstCtx, dm_in const c
   return;
 }
 
+static void dc__write_file(dm_in const char *pcPath, dm_in const char *pcText)
+{
+  (void)dm_fs_write_atomic(pcPath, pcText, strlen(pcText), 0644);
+  return;
+}
+
+static void test_dao145_deterministic_gates(dm_io dc_ctx_st *pstCtx, dm_in const char *pcData,
+                                            dm_in const char *pcRepo)
+{
+  dc_json_st *pstJ = NULL;
+  dc_error_st stErr;
+  dc_sb_st stP;
+  dc_sb_st stArgs;
+  static const char *const s_apcDocTypes[9] = {"SOW", "PRD", "HLD", "LLD",  "ICD",
+                                               "STP", "STR", "RN",  "OTHER"};
+  size_t uI = 0u;
+
+  dc_sb_init(&stP);
+  dc_sb_init(&stArgs);
+
+  DC_CHECK(DC_ERR_OK == dc__tcall(pstCtx, "arch-145", "scope.stage_create",
+                                  "{\"project\":\"ALPHA\",\"stage_id\":\"D145\","
+                                  "\"title\":\"DAO-145 Stage\"}",
+                                  &pstJ),
+           "DAO-145: create stage D145");
+  dc_json_free(pstJ);
+
+  /* V-01: 9 doc_type whitelist + invalid doc_type rejected + doc.scan auto-inference */
+  DC_CHECK(DC_ERR_ARGS == dc__tcall_err(pstCtx, "doc.register",
+                                        "{\"project\":\"ALPHA\",\"stage_id\":\"D145\","
+                                        "\"doc_id\":\"DOC-BAD\",\"doc_type\":\"FOO\","
+                                        "\"rel_path\":\"docx/bad.md\",\"title\":\"Bad\"}",
+                                        &stErr),
+           "V-01: doc.register rejects unknown doc_type FOO (400)");
+  for (uI = 0u; uI < 9u; uI++)
+  {
+    dc_sb_clear(&stArgs);
+    (void)dc_sb_appendf(&stArgs,
+                        "{\"project\":\"ALPHA\",\"stage_id\":\"D145\","
+                        "\"doc_id\":\"DOC-T%zu\",\"doc_type\":\"%s\","
+                        "\"rel_path\":\"docx/t%zu.md\",\"title\":\"Doc %s\","
+                        "\"req_ids\":[\"SR-01\",\"AR-01-02\"]}",
+                        uI, s_apcDocTypes[uI], uI, s_apcDocTypes[uI]);
+    DC_CHECK(DC_ERR_OK == dc__tcall(pstCtx, "arch-145", "doc.register", stArgs.pcData, &pstJ),
+             "V-01: doc.register accepts valid 9-type enum");
+    dc_json_free(pstJ);
+  }
+  DC_CHECK(DC_ERR_ARGS == dc__tcall_err(pstCtx, "doc.classify",
+                                        "{\"project\":\"ALPHA\",\"stage_id\":\"D145\","
+                                        "\"doc_id\":\"DOC-T0\",\"doc_type\":\"FOO\"}",
+                                        &stErr),
+           "V-01: doc.classify rejects invalid doc_type FOO (400)");
+  DC_CHECK(DC_ERR_OK == dc__tcall(pstCtx, "arch-145", "doc.classify",
+                                  "{\"project\":\"ALPHA\",\"stage_id\":\"D145\","
+                                  "\"doc_id\":\"DOC-T0\",\"doc_type\":\"ICD\"}",
+                                  &pstJ),
+           "V-01: doc.classify accepts ICD");
+  dc_json_free(pstJ);
+
+  /* doc.scan auto-inference: ICD/STP/STR/RN without false positive on string.md/warn.md */
+  {
+    static const struct
+    {
+      const char *pcName;
+      const char *pcExpType;
+    } s_astScan[6] = {
+        {"api_icd.md", "ICD"},       {"sys_stp.md", "STP"},
+        {"qa_str.md", "STR"},        {"v1_release_notes.md", "RN"},
+        {"string.md", "OTHER"},      {"warn.md", "OTHER"},
+    };
+    dc_sb_st stScanRepo;
+    dc_sb_st stDocxDir;
+    dc_sb_init(&stScanRepo);
+    dc_sb_init(&stDocxDir);
+    (void)dc_plat_path_join(&stScanRepo, pcRepo, "scan145");
+    (void)dc_plat_path_join(&stDocxDir, stScanRepo.pcData, "docx");
+    (void)dm_fs_mkdir_p(stDocxDir.pcData, 0755);
+    for (uI = 0u; uI < 6u; uI++)
+    {
+      dc_sb_clear(&stP);
+      (void)dc_plat_path_join(&stP, stDocxDir.pcData, s_astScan[uI].pcName);
+      dc__write_file(stP.pcData, "# Doc\n");
+    }
+    dc_sb_clear(&stArgs);
+    (void)dc_sb_appendf(&stArgs,
+                        "{\"project\":\"ALPHA\",\"stage_id\":\"D145\",\"project_root\":\"%s\"}",
+                        stScanRepo.pcData);
+    DC_CHECK(DC_ERR_OK == dc__tcall(pstCtx, "arch-145", "doc.scan", stArgs.pcData, &pstJ),
+             "V-01: doc.scan succeeds on ICD/STP/STR/RN/string/warn");
+    dc_json_free(pstJ);
+    DC_CHECK(DC_ERR_OK == dc__tcall(pstCtx, "arch-145", "doc.list",
+                                    "{\"project\":\"ALPHA\",\"stage_id\":\"D145\"}", &pstJ),
+             "V-01: doc.list after doc.scan");
+    {
+      const dc_json_st *pstArr = dc_json_obj_get(pstJ, "docs");
+      for (uI = 0u; uI < 6u; uI++)
+      {
+        size_t uJ = 0u;
+        bool_t bMatched = DM_FALSE;
+        for (uJ = 0u; (NULL != pstArr) && (uJ < pstArr->u.stArr.uLen); uJ++)
+        {
+          const dc_json_st *pstRow = pstArr->u.stArr.ppstItems[uJ];
+          const char *pcRel = dc_jget_str(pstRow, "rel_path");
+          const char *pcTp = dc_jget_str(pstRow, "doc_type");
+          if ((NULL != pcRel) && (NULL != strstr(pcRel, s_astScan[uI].pcName)) &&
+              (NULL != pcTp) && (0 == strcmp(pcTp, s_astScan[uI].pcExpType)))
+          {
+            bMatched = DM_TRUE;
+            break;
+          }
+        }
+        DC_CHECK(DM_TRUE == bMatched, "V-01: doc.scan inferred exact expected doc_type");
+      }
+    }
+    dc_json_free(pstJ);
+    dc_sb_free(&stDocxDir);
+    dc_sb_free(&stScanRepo);
+  }
+
+  /* V-02: req_ids validation + DRAFT zero constraint + ARCHIVED doc.revise change_impact gate */
+  DC_CHECK(DC_ERR_ARGS == dc__tcall_err(pstCtx, "doc.register",
+                                        "{\"project\":\"ALPHA\",\"stage_id\":\"D145\","
+                                        "\"doc_id\":\"DOC-BADREQ\",\"doc_type\":\"PRD\","
+                                        "\"rel_path\":\"docx/r.md\",\"title\":\"BadReq\","
+                                        "\"req_ids\":[\"bad id with spaces\"]}",
+                                        &stErr),
+           "V-02: invalid req_ids element rejected (400)");
+  dc_sb_clear(&stP);
+  (void)dc_plat_path_join(&stP, pcRepo, "docx");
+  (void)dm_fs_mkdir_p(stP.pcData, 0755);
+  dc_sb_clear(&stP);
+  (void)dc_plat_path_join(&stP, pcRepo, "docx/t4.md");
+  dc__write_file(stP.pcData, "# ICD v1\n");
+  DC_CHECK(DC_ERR_OK == dc__tcall(pstCtx, "arch-145", "doc.lifecycle",
+                                  "{\"project\":\"ALPHA\",\"stage_id\":\"D145\","
+                                  "\"doc_id\":\"DOC-T4\",\"lifecycle\":\"IN_REVIEW\"}",
+                                  &pstJ),
+           "V-02: DRAFT->IN_REVIEW needs 0 change_impact");
+  dc_json_free(pstJ);
+  DC_CHECK(DC_ERR_OK == dc__tcall(pstCtx, "arch-145", "doc.lifecycle",
+                                  "{\"project\":\"ALPHA\",\"stage_id\":\"D145\","
+                                  "\"doc_id\":\"DOC-T4\",\"lifecycle\":\"APPROVED\"}",
+                                  &pstJ),
+           "V-02: IN_REVIEW->APPROVED");
+  dc_json_free(pstJ);
+  DC_CHECK(DC_ERR_OK == dc__tcall(pstCtx, "arch-145", "doc.archive",
+                                  "{\"project\":\"ALPHA\",\"stage_id\":\"D145\","
+                                  "\"doc_id\":\"DOC-T4\"}",
+                                  &pstJ),
+           "V-02: archive DOC-T4");
+  dc_json_free(pstJ);
+  DC_CHECK(DC_ERR_ARGS == dc__tcall_err(pstCtx, "doc.revise",
+                                        "{\"project\":\"ALPHA\",\"stage_id\":\"D145\","
+                                        "\"doc_id\":\"DOC-T4\",\"change_impact\":{}}",
+                                        &stErr),
+           "V-02: doc.revise rejects empty change_impact {} (400)");
+  DC_CHECK(DC_ERR_ARGS == dc__tcall_err(pstCtx, "doc.revise",
+                                        "{\"project\":\"ALPHA\",\"stage_id\":\"D145\","
+                                        "\"doc_id\":\"DOC-T4\",\"change_impact\":{"
+                                        "\"modules\":\"m\",\"code\":\"c\",\"tcs\":\"t\","
+                                        "\"compat\":\"   \"}}",
+                                        &stErr),
+           "V-02: doc.revise rejects whitespace-only change_impact.compat (400)");
+  DC_CHECK(DC_ERR_OK == dc__tcall(pstCtx, "arch-145", "doc.revise",
+                                  "{\"project\":\"ALPHA\",\"stage_id\":\"D145\","
+                                  "\"doc_id\":\"DOC-T4\",\"change_impact\":{"
+                                  "\"modules\":\"mod_a\",\"code\":\"src/a.c\",\"tcs\":\"TC-1\","
+                                  "\"compat\":\"N/A\"},\"req_ids\":[\"SR-09\"]}",
+                                  &pstJ),
+           "V-02: doc.revise accepts change_impact with compat=N/A");
+  dc_json_free(pstJ);
+  DC_CHECK(DC_ERR_OK == dc__tcall(pstCtx, "arch-145", "doc.get",
+                                  "{\"project\":\"ALPHA\",\"stage_id\":\"D145\","
+                                  "\"doc_id\":\"DOC-T4\"}",
+                                  &pstJ),
+           "V-02: doc.get returns persisted change_impact + req_ids");
+  {
+    const dc_json_st *pstImp = dc_json_obj_get(pstJ, "change_impact");
+    const dc_json_st *pstReqs = dc_json_obj_get(pstJ, "req_ids");
+    DC_CHECK((NULL != pstImp) && (0 == strcmp(dc_jget_str(pstImp, "compat"), "N/A")) &&
+                 (NULL != pstReqs) && (1u == pstReqs->u.stArr.uLen) &&
+                 (0 == strcmp(pstReqs->u.stArr.ppstItems[0]->u.stStr.pcData, "SR-09")),
+             "V-02: doc.get persisted change_impact.compat=N/A and updated req_ids");
+  }
+  dc_json_free(pstJ);
+
+  /* V-03 & V-04: tc.create 6-element gate + test_kind 5 enums + integer test_kind_summary */
+  DC_CHECK(DC_ERR_ARGS == dc__tcall_err(pstCtx, "tc.create",
+                                        "{\"project\":\"ALPHA\",\"stage_id\":\"D145\","
+                                        "\"tc_key\":\"TC-BADK\",\"title\":\"BadKind\","
+                                        "\"priority\":\"P1\",\"preconditions\":\"ok\","
+                                        "\"steps\":\"1\",\"expected\":\"2\","
+                                        "\"test_kind\":\"happy\"}",
+                                        &stErr),
+           "V-03: invalid test_kind=happy rejected (400)");
+  DC_CHECK(DC_ERR_ARGS == dc__tcall_err(pstCtx, "tc.create",
+                                        "{\"project\":\"ALPHA\",\"stage_id\":\"D145\","
+                                        "\"tc_key\":\"TC-EMPK\",\"title\":\"EmptyKind\","
+                                        "\"priority\":\"P1\",\"preconditions\":\"ok\","
+                                        "\"steps\":\"1\",\"expected\":\"2\","
+                                        "\"test_kind\":\"\"}",
+                                        &stErr),
+           "V-03: explicit empty test_kind rejected (400)");
+  DC_CHECK(DC_ERR_ARGS == dc__tcall_err(pstCtx, "tc.create",
+                                        "{\"project\":\"ALPHA\",\"stage_id\":\"D145\","
+                                        "\"tc_key\":\"TC-BADR\",\"title\":\"BadReq\","
+                                        "\"priority\":\"P1\",\"preconditions\":\"ok\","
+                                        "\"steps\":\"1\",\"expected\":\"2\","
+                                        "\"req_id\":\"bad req id\"}",
+                                        &stErr),
+           "V-03: invalid req_id rejected (400)");
+  {
+    static const struct
+    {
+      const char *pcKey;
+      const char *pcKind;
+      const char *pcReq;
+    } s_astTcs[5] = {
+        {"TC-K1", NULL, "SR-01"},      {"TC-K2", "positive", "SR-01"},
+        {"TC-K3", "negative", "SR-02"}, {"TC-K4", "boundary", "SR-02"},
+        {"TC-K5", "fault", "SR-03"},
+    };
+    for (uI = 0u; uI < 5u; uI++)
+    {
+      dc_sb_clear(&stArgs);
+      if (NULL == s_astTcs[uI].pcKind)
+      {
+        (void)dc_sb_appendf(&stArgs,
+                            "{\"project\":\"ALPHA\",\"stage_id\":\"D145\",\"tc_key\":\"%s\","
+                            "\"title\":\"Case %zu\",\"priority\":\"P1\",\"preconditions\":\"ready\","
+                            "\"steps\":\"run\",\"expected\":\"ok\",\"req_id\":\"%s\"}",
+                            s_astTcs[uI].pcKey, uI, s_astTcs[uI].pcReq);
+      }
+      else
+      {
+        (void)dc_sb_appendf(&stArgs,
+                            "{\"project\":\"ALPHA\",\"stage_id\":\"D145\",\"tc_key\":\"%s\","
+                            "\"title\":\"Case %zu\",\"priority\":\"P1\",\"preconditions\":\"ready\","
+                            "\"steps\":\"run\",\"expected\":\"ok\",\"test_kind\":\"%s\","
+                            "\"req_id\":\"%s\"}",
+                            s_astTcs[uI].pcKey, uI, s_astTcs[uI].pcKind, s_astTcs[uI].pcReq);
+      }
+      DC_CHECK(DC_ERR_OK == dc__tcall(pstCtx, "qa-145", "tc.create", stArgs.pcData, &pstJ),
+               "V-03: tc.create succeeds");
+      if (NULL == s_astTcs[uI].pcKind)
+      {
+        DC_CHECK(0 == strcmp(dc_jget_str(pstJ, "test_kind"), "positive"),
+                 "V-03: omitted test_kind defaults to positive");
+      }
+      dc_json_free(pstJ);
+      dc_sb_clear(&stArgs);
+      (void)dc_sb_appendf(&stArgs,
+                          "{\"project\":\"ALPHA\",\"stage_id\":\"D145\",\"tc_key\":\"%s\","
+                          "\"status\":\"IN_REVIEW\"}",
+                          s_astTcs[uI].pcKey);
+      (void)dc__tcall(pstCtx, "qa-145", "tc.review", stArgs.pcData, &pstJ);
+      dc_json_free(pstJ);
+      dc_sb_clear(&stArgs);
+      (void)dc_sb_appendf(&stArgs,
+                          "{\"project\":\"ALPHA\",\"stage_id\":\"D145\",\"tc_key\":\"%s\","
+                          "\"status\":\"APPROVED\"}",
+                          s_astTcs[uI].pcKey);
+      (void)dc__tcall(pstCtx, "qa-lead", "tc.review", stArgs.pcData, &pstJ);
+      dc_json_free(pstJ);
+    }
+  }
+  DC_CHECK(DC_ERR_OK == dc__tcall(pstCtx, "qa-145", "tc.run_create",
+                                  "{\"project\":\"ALPHA\",\"stage_id\":\"D145\","
+                                  "\"run_id\":\"RUN-5\",\"title\":\"Run 5\"}",
+                                  &pstJ),
+           "V-04: tc.run_create 5 cases");
+  {
+    const dc_json_st *pstSum = dc_json_obj_get(pstJ, "test_kind_summary");
+    DC_CHECK((NULL != pstSum) && (5 == dc_jget_int(pstSum, "total", -1)) &&
+                 (2 == dc_jget_int(pstSum, "positive", -1)) &&
+                 (3 == dc_jget_int(pstSum, "negative_family", -1)) &&
+                 (60 == dc_jget_int(pstSum, "negative_ratio_pct", -1)) &&
+                 (40 == dc_jget_int(pstSum, "floor_pct", -1)) &&
+                 (DM_TRUE == dc_jget_bool(pstSum, "meets_floor", DM_FALSE)),
+             "V-04: 5-case run test_kind_summary = 60% meets_floor=true");
+  }
+  dc_json_free(pstJ);
+
+  DC_CHECK(DC_ERR_OK == dc__tcall(pstCtx, "qa-145", "tc.run_create",
+                                  "{\"project\":\"ALPHA\",\"stage_id\":\"D145\","
+                                  "\"run_id\":\"RUN-3\",\"title\":\"Run 3\","
+                                  "\"tc_keys\":[\"TC-K1\",\"TC-K2\",\"TC-K3\"]}",
+                                  &pstJ),
+           "V-04: tc.run_create 3 cases (2 pos + 1 neg)");
+  {
+    const dc_json_st *pstSum = dc_json_obj_get(pstJ, "test_kind_summary");
+    DC_CHECK((NULL != pstSum) && (3 == dc_jget_int(pstSum, "total", -1)) &&
+                 (33 == dc_jget_int(pstSum, "negative_ratio_pct", -1)) &&
+                 (DM_FALSE == dc_jget_bool(pstSum, "meets_floor", DM_TRUE)),
+             "V-04: 3-case run test_kind_summary = 33% meets_floor=false");
+  }
+  dc_json_free(pstJ);
+
+  DC_CHECK(DC_ERR_OK == dc__tcall(pstCtx, "qa-145", "tc.list",
+                                  "{\"project\":\"ALPHA\",\"stage_id\":\"D145\","
+                                  "\"req_id\":\"SR-NONE\"}",
+                                  &pstJ),
+           "V-04: tc.list empty filter 0-div safe");
+  {
+    const dc_json_st *pstSum = dc_json_obj_get(pstJ, "test_kind_summary");
+    DC_CHECK((NULL != pstSum) && (0 == dc_jget_int(pstSum, "total", -1)) &&
+                 (0 == dc_jget_int(pstSum, "negative_ratio_pct", -1)) &&
+                 (DM_FALSE == dc_jget_bool(pstSum, "meets_floor", DM_TRUE)),
+             "V-04: empty tc.list test_kind_summary = 0% meets_floor=false");
+  }
+  dc_json_free(pstJ);
+
+  /* V-05 & V-06: tracker strict_bug_fields, kind=cr + N/A opt-out, patch guard, injected_stage + pce_summary */
+  DC_CHECK(DC_ERR_ARGS == dc__tcall_err(pstCtx, "tracker.create",
+                                        "{\"project\":\"ALPHA\",\"stage_id\":\"D145\","
+                                        "\"title\":\"Strict missing\",\"strict_bug_fields\":true,"
+                                        "\"version_ref\":\"v1\",\"repro_freq\":\"always\","
+                                        "\"env\":\"win11\",\"description\":\"d\","
+                                        "\"actual\":\"crash\"}",
+                                        &stErr),
+           "V-05: strict_bug_fields=true rejects missing expected (400)");
+  DC_CHECK(DC_ERR_OK == dc__tcall(pstCtx, "qa-145", "tracker.create",
+                                  "{\"project\":\"ALPHA\",\"stage_id\":\"D145\","
+                                  "\"issue_key\":\"ISS-S7\",\"title\":\"Strict 7 bug\","
+                                  "\"severity\":\"P0\",\"strict_bug_fields\":true,"
+                                  "\"version_ref\":\"abc1234\",\"repro_freq\":\"always\","
+                                  "\"env\":\"win11\",\"description\":\"steps\","
+                                  "\"actual\":\"crash\",\"expected\":\"no crash\"}",
+                                  &pstJ),
+           "V-05: strict_bug_fields=true passes with all 7 elements");
+  dc_json_free(pstJ);
+  DC_CHECK(DC_ERR_ARGS == dc__tcall_err(pstCtx, "tracker.create",
+                                        "{\"project\":\"ALPHA\",\"stage_id\":\"D145\","
+                                        "\"kind\":\"cr\",\"title\":\"CR missing compat\","
+                                        "\"capability_scope\":\"shared eval\"}",
+                                        &stErr),
+           "V-05: kind=cr without compat_impact returns 400");
+  DC_CHECK(DC_ERR_OK == dc__tcall(pstCtx, "arch-145", "tracker.create",
+                                  "{\"project\":\"ALPHA\",\"stage_id\":\"D145\","
+                                  "\"issue_key\":\"ISS-CR1\",\"kind\":\"cr\","
+                                  "\"title\":\"Shared eval API\","
+                                  "\"capability_scope\":\"multi-caller eval\","
+                                  "\"compat_impact\":\"N/A\"}",
+                                  &pstJ),
+           "V-05: kind=cr with compat_impact=N/A succeeds");
+  dc_json_free(pstJ);
+  DC_CHECK(DC_ERR_ARGS == dc__tcall_err(pstCtx, "tracker.patch",
+                                        "{\"project\":\"ALPHA\",\"stage_id\":\"D145\","
+                                        "\"issue_key\":\"ISS-CR1\",\"compat_impact\":\"  \"}",
+                                        &stErr),
+           "V-05: tracker.patch rejects clearing compat_impact on kind=cr (400)");
+
+  /* Transition ISS-S7 to CLOSED with injected_stage=S2 + test invalid injected_stage=S9 */
+  DC_CHECK(DC_ERR_OK == dc__tcall(pstCtx, "dev-145", "tracker.transition",
+                                  "{\"project\":\"ALPHA\",\"stage_id\":\"D145\","
+                                  "\"issue_key\":\"ISS-S7\",\"action\":\"submit_dev\","
+                                  "\"commit\":\"1234567\",\"note\":\"fixed\"}",
+                                  &pstJ),
+           "V-06: submit_dev ISS-S7");
+  dc_json_free(pstJ);
+  DC_CHECK(DC_ERR_OK == dc__tcall(pstCtx, "qa-145", "tracker.transition",
+                                  "{\"project\":\"ALPHA\",\"stage_id\":\"D145\","
+                                  "\"issue_key\":\"ISS-S7\",\"action\":\"reporter_pass\"}",
+                                  &pstJ),
+           "V-06: reporter_pass ISS-S7");
+  dc_json_free(pstJ);
+  DC_CHECK(DC_ERR_ARGS == dc__tcall_err(pstCtx, "tracker.transition",
+                                        "{\"project\":\"ALPHA\",\"stage_id\":\"D145\","
+                                        "\"issue_key\":\"ISS-S7\",\"action\":\"mark_committed\","
+                                        "\"injected_stage\":\"S9\"}",
+                                        &stErr),
+           "V-06: invalid injected_stage=S9 returns 400");
+  DC_CHECK(DC_ERR_OK == dc__tcall(pstCtx, "rel-145", "tracker.transition",
+                                  "{\"project\":\"ALPHA\",\"stage_id\":\"D145\","
+                                  "\"issue_key\":\"ISS-S7\",\"action\":\"mark_committed\","
+                                  "\"injected_stage\":\"S2\"}",
+                                  &pstJ),
+           "V-06: mark_committed with injected_stage=S2 succeeds");
+  dc_json_free(pstJ);
+  DC_CHECK(DC_ERR_OK == dc__tcall(pstCtx, "qa-145", "tracker.list",
+                                  "{\"project\":\"ALPHA\",\"stage_id\":\"D145\","
+                                  "\"injected_stage\":\"S2\"}",
+                                  &pstJ),
+           "V-06: tracker.list filters by injected_stage=S2");
+  {
+    const dc_json_st *pstPce = dc_json_obj_get(pstJ, "pce_summary");
+    DC_CHECK((1u == dc_json_obj_get(pstJ, "issues")->u.stArr.uLen) && (NULL != pstPce) &&
+                 (1 == dc_jget_int(pstPce, "closed_p0_p1_bugs", -1)) &&
+                 (1 == dc_jget_int(pstPce, "S2", -1)),
+             "V-06: tracker.list pce_summary counts closed P0/P1 S2 bug");
+  }
+  dc_json_free(pstJ);
+
+  /* V-07: Legacy pre-DAO-145 JSONL replay across doc.jsonl, tc.jsonl, tracker.jsonl */
+  DC_CHECK(DC_ERR_OK == dc__tcall(pstCtx, "arch-145", "scope.stage_create",
+                                  "{\"project\":\"ALPHA\",\"stage_id\":\"LEG145\","
+                                  "\"title\":\"Legacy Replay\"}",
+                                  &pstJ),
+           "V-07: create stage LEG145");
+  dc_json_free(pstJ);
+  dc_sb_clear(&stP);
+  (void)dc_sb_appendf(&stP, "%s/projects/ALPHA/stages/LEG145/doc.jsonl", pcData);
+  dc__write_file(stP.pcData,
+                 "{\"seq\":1,\"ev_id\":\"EV-D1\",\"ts\":1000,\"device\":\"old\",\"actor\":\"a\","
+                 "\"project\":\"ALPHA\",\"stage_id\":\"LEG145\",\"kind\":\"doc_registered\","
+                 "\"data\":{\"doc_id\":\"DOC-OLD\",\"doc_type\":\"CUSTOM\","
+                 "\"rel_path\":\"docx/old.md\",\"title\":\"Old\",\"version\":1,"
+                 "\"lifecycle\":\"DRAFT\"}}\n");
+  dc_sb_clear(&stP);
+  (void)dc_sb_appendf(&stP, "%s/projects/ALPHA/stages/LEG145/tc.jsonl", pcData);
+  dc__write_file(stP.pcData,
+                 "{\"seq\":1,\"ev_id\":\"EV-T1\",\"ts\":1000,\"device\":\"old\",\"actor\":\"a\","
+                 "\"project\":\"ALPHA\",\"stage_id\":\"LEG145\",\"kind\":\"tc_created\","
+                 "\"data\":{\"tc_key\":\"TC-OLD\",\"title\":\"Old TC\",\"steps\":\"s\","
+                 "\"expected\":\"e\",\"status\":\"DRAFT\"}}\n");
+  dc_sb_clear(&stP);
+  (void)dc_sb_appendf(&stP, "%s/projects/ALPHA/stages/LEG145/tracker.jsonl", pcData);
+  dc__write_file(stP.pcData,
+                 "{\"seq\":1,\"ev_id\":\"EV-I1\",\"ts\":1000,\"device\":\"old\",\"actor\":\"a\","
+                 "\"project\":\"ALPHA\",\"stage_id\":\"LEG145\",\"kind\":\"issue_created\","
+                 "\"data\":{\"issue_key\":\"ISS-OLD\",\"title\":\"Old P1\",\"severity\":\"P1\","
+                 "\"area\":\"core\",\"description\":\"d\",\"reporter_id\":\"r\"}}\n"
+                 "{\"seq\":2,\"ev_id\":\"EV-I2\",\"ts\":1001,\"device\":\"old\",\"actor\":\"a\","
+                 "\"project\":\"ALPHA\",\"stage_id\":\"LEG145\",\"kind\":\"issue_transitioned\","
+                 "\"data\":{\"issue_key\":\"ISS-OLD\",\"action\":\"mark_committed\","
+                 "\"from_status\":\"VERIFIED\",\"to_status\":\"CLOSED\"}}\n");
+  DC_CHECK(DC_ERR_OK == dc__tcall(pstCtx, "qa-145", "doc.get",
+                                  "{\"project\":\"ALPHA\",\"stage_id\":\"LEG145\","
+                                  "\"doc_id\":\"DOC-OLD\"}",
+                                  &pstJ),
+           "V-07: legacy doc.jsonl loads cleanly");
+  {
+    const char *pcLegacyType = dc_jget_str(pstJ, "doc_type");
+    DC_CHECK((NULL != pcLegacyType) && (0 == strcmp(pcLegacyType, "CUSTOM")) &&
+                 (NULL != dc_json_obj_get(pstJ, "req_ids")) &&
+                 (NULL == dc_json_obj_get(pstJ, "change_impact")),
+             "V-07: legacy doc keeps CUSTOM doc_type, empty req_ids, no change_impact");
+  }
+  dc_json_free(pstJ);
+  DC_CHECK(DC_ERR_OK == dc__tcall(pstCtx, "qa-145", "tc.list",
+                                  "{\"project\":\"ALPHA\",\"stage_id\":\"LEG145\"}", &pstJ),
+           "V-07: legacy tc.jsonl loads cleanly");
+  {
+    const dc_json_st *pstSum = dc_json_obj_get(pstJ, "test_kind_summary");
+    DC_CHECK((1 == dc_jget_int(pstSum, "total", -1)) &&
+                 (1 == dc_jget_int(pstSum, "positive", -1)) &&
+                 (0 == dc_jget_int(pstSum, "negative_family", -1)),
+             "V-07: legacy tc defaults to positive (no Goodhart inflation)");
+  }
+  dc_json_free(pstJ);
+  DC_CHECK(DC_ERR_OK == dc__tcall(pstCtx, "qa-145", "tracker.list",
+                                  "{\"project\":\"ALPHA\",\"stage_id\":\"LEG145\"}", &pstJ),
+           "V-07: legacy tracker.jsonl loads cleanly");
+  {
+    const dc_json_st *pstPce = dc_json_obj_get(pstJ, "pce_summary");
+    DC_CHECK((1 == dc_jget_int(pstPce, "closed_p0_p1_bugs", -1)) &&
+                 (1 == dc_jget_int(pstPce, "unattributed", -1)),
+             "V-07: legacy closed P1 bug counted as unattributed in pce_summary");
+  }
+  dc_json_free(pstJ);
+
+  dc_sb_free(&stArgs);
+  dc_sb_free(&stP);
+  return;
+}
+
 int main(void)
 {
   dc_sb_st stRoot;
@@ -1170,6 +1672,7 @@ int main(void)
     test_tc_code_07_tracker_fsm(pstCtx, acOriginIssue);
     test_tc_code_08_recurrence(pstCtx, acOriginIssue);
     test_tc_061_branch_and_parent(pstCtx, stData.pcData, acOriginIssue);
+    test_dao145_deterministic_gates(pstCtx, stData.pcData, stRepo.pcData);
     dc_ctx_free(pstCtx);
   }
 

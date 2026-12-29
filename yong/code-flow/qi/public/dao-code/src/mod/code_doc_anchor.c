@@ -119,6 +119,29 @@ static const char *dc__infer_doc_type(dm_in const char *pcRelPath)
     {
       pcRes = "LLD";
     }
+    else if (DM_TRUE == dc__has_token_ci(stLow.pcData, "icd"))
+    {
+      pcRes = "ICD";
+    }
+    else if ((DM_TRUE == dc__has_token_ci(stLow.pcData, "stp")) ||
+             (DM_TRUE == dc__has_token_ci(stLow.pcData, "test_plan")) ||
+             (DM_TRUE == dc__has_token_ci(stLow.pcData, "test-plan")))
+    {
+      pcRes = "STP";
+    }
+    else if ((DM_TRUE == dc__has_token_ci(stLow.pcData, "str")) ||
+             (DM_TRUE == dc__has_token_ci(stLow.pcData, "test_report")) ||
+             (DM_TRUE == dc__has_token_ci(stLow.pcData, "test-report")))
+    {
+      pcRes = "STR";
+    }
+    else if ((DM_TRUE == dc__has_token_ci(stLow.pcData, "rn")) ||
+             (DM_TRUE == dc__has_token_ci(stLow.pcData, "release_notes")) ||
+             (DM_TRUE == dc__has_token_ci(stLow.pcData, "release-notes")) ||
+             (DM_TRUE == dc__has_token_ci(stLow.pcData, "changelog")))
+    {
+      pcRes = "RN";
+    }
   }
   dc_sb_free(&stLow);
   return pcRes;

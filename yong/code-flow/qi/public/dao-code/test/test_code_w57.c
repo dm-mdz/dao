@@ -544,14 +544,23 @@ static void w57__verify_tc_cases(dm_io dc_ctx_st *pstCtx)
   W57_CHECK(DC_ERR_ARGS == w57__call(pstCtx, "qa", "tc.create",
                                      "{\"project_code\":\"APP\",\"stage_id\":\"P1\","
                                      "\"title\":\"BadPrio\",\"priority\":\"P9\","
+                                     "\"preconditions\":\"ready\","
                                      "\"steps\":\"1\",\"expected\":\"2\"}",
                                      &pstJ),
             "tc.create rejects invalid priority P9");
+  dc_json_free(pstJ);
+  W57_CHECK(DC_ERR_ARGS == w57__call(pstCtx, "qa", "tc.create",
+                                     "{\"project_code\":\"APP\",\"stage_id\":\"P1\","
+                                     "\"title\":\"NoPre\",\"priority\":\"P1\","
+                                     "\"steps\":\"1\",\"expected\":\"2\"}",
+                                     &pstJ),
+            "tc.create rejects missing preconditions (400)");
   dc_json_free(pstJ);
   W57_CHECK(DC_ERR_OK == w57__call(pstCtx, "qa1", "tc.create",
                                    "{\"project_code\":\"APP\",\"stage_id\":\"P1\","
                                    "\"tc_key\":\"TC-1\",\"title\":\"Login\",\"suite\":\"auth\","
                                    "\"target_device\":\"mac\",\"priority\":\"P0\","
+                                   "\"preconditions\":\"auth ready\","
                                    "\"author_name\":\"qa1\",\"steps\":\"1\",\"expected\":\"ok\"}",
                                    &pstJ),
             "tc.create TC-1 with extended fields");
@@ -560,6 +569,7 @@ static void w57__verify_tc_cases(dm_io dc_ctx_st *pstCtx)
                                    "{\"project_code\":\"APP\",\"stage_id\":\"P1\","
                                    "\"tc_key\":\"TC-2\",\"title\":\"Sync\",\"suite\":\"sync\","
                                    "\"target_device\":\"ios\",\"priority\":\"P2\","
+                                   "\"preconditions\":\"sync ready\","
                                    "\"steps\":\"1\",\"expected\":\"ok\"}",
                                    &pstJ),
             "tc.create TC-2");
@@ -568,6 +578,7 @@ static void w57__verify_tc_cases(dm_io dc_ctx_st *pstCtx)
                                    "{\"project_code\":\"APP\",\"stage_id\":\"P1\","
                                    "\"tc_key\":\"TC-3\",\"title\":\"Old\",\"suite\":\"auth\","
                                    "\"target_device\":\"mac\",\"priority\":\"P3\","
+                                   "\"preconditions\":\"old ready\","
                                    "\"steps\":\"1\",\"expected\":\"ok\"}",
                                    &pstJ),
             "tc.create TC-3 for DEPRECATED");
@@ -1501,11 +1512,39 @@ static void test_http_uploads_and_routes(dm_in const char *pcBin, dm_in const ch
               "HTTP-W57: PATCH /api/projects/WEB1/stages/S1 returns 200");
   }
   dc_sb_clear(&stBody);
-  (void)dc_sb_append(&stBody, "{\"project_code\":\"WEB1\",\"stage_id\":\"S1\",\"tc_key\":\"TC-W1\","
-                              "\"title\":\"Case 1\",\"steps\":\"1\",\"expected\":\"2\"}");
+  (void)dc_sb_append(&stBody, "{\"project_code\":\"WEB1\",\"stage_id\":\"S1\",\"tc_key\":\"TC-W0\","
+                              "\"title\":\"Missing Fields\",\"steps\":\"1\",\"expected\":\"2\"}");
+  {
+    w57__hreq_st stR = {u16Port, "POST", "/api/cases", stTok.pcData, &stBody};
+    W57_CHECK(400 == w57__http_req(&stR, &stResp),
+              "HTTP-W57: POST /api/cases without priority/preconditions returns 400");
+  }
+  dc_sb_clear(&stBody);
+  (void)dc_sb_append(&stBody,
+                     "{\"project_code\":\"WEB1\",\"stage_id\":\"S1\",\"tc_key\":\"TC-W1\","
+                     "\"title\":\"Case 1\",\"priority\":\"P1\",\"preconditions\":\"web ready\","
+                     "\"test_kind\":\"negative\",\"steps\":\"1\",\"expected\":\"2\"}");
   {
     w57__hreq_st stR = {u16Port, "POST", "/api/cases", stTok.pcData, &stBody};
     W57_CHECK(200 == w57__http_req(&stR, &stResp), "HTTP-W57: POST /api/cases");
+  }
+  dc_sb_clear(&stBody);
+  (void)dc_sb_append(&stBody, "{\"project_code\":\"WEB1\",\"stage_id\":\"S1\",\"kind\":\"cr\","
+                              "\"title\":\"CR bad\",\"capability_scope\":\"shared\"}");
+  {
+    w57__hreq_st stR = {u16Port, "POST", "/api/issues", stTok.pcData, &stBody};
+    W57_CHECK(400 == w57__http_req(&stR, &stResp),
+              "HTTP-W57: POST /api/issues kind=cr missing compat_impact returns 400");
+  }
+  dc_sb_clear(&stBody);
+  (void)dc_sb_append(&stBody, "{\"project_code\":\"WEB1\",\"stage_id\":\"S1\","
+                              "\"issue_key\":\"ISS-WCR1\",\"kind\":\"cr\","
+                              "\"title\":\"CR greenfield\",\"capability_scope\":\"shared\","
+                              "\"compat_impact\":\"N/A\"}");
+  {
+    w57__hreq_st stR = {u16Port, "POST", "/api/issues", stTok.pcData, &stBody};
+    W57_CHECK(200 == w57__http_req(&stR, &stResp),
+              "HTTP-W57: POST /api/issues kind=cr with compat_impact=N/A returns 200");
   }
   {
     w57__hreq_st stR = {u16Port, "GET", "/api/cases/TC-W1?project_code=WEB1&stage_id=S1",

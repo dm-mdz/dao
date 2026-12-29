@@ -492,6 +492,10 @@ static void sd__test_tc01_to_tc07(void)
            "TC-119-02 error contains SCALE_DOWNGRADE_BLOCKED");
   SD_CHECK(NULL != strstr(stErr.acMessage, "source=expected_scale"),
            "TC-119-02 error contains source=expected_scale");
+  SD_CHECK(NULL != strstr(stErr.acHint, "[SCALE_OVERRIDE=GRANTED]"),
+           "TC-119-02 hint contains [SCALE_OVERRIDE=GRANTED]");
+  SD_CHECK(NULL == strstr(stErr.acHint, "scale_override:"),
+           "TC-119-02 hint does not contain stale scale_override:");
 
   /* invalid expected_scale -> DAO_ERR_ARGS */
   eRc = sd__call(
@@ -953,7 +957,7 @@ static void sd__test_tc01_to_tc07(void)
     (void)dao_sb_appendf(
         &stArgs,
         "{\"action\":\"记录\",\"scope\":\"本期\",\"scope_value\":\"ep-ov-exact-punct\","
-        "\"content\":\"scale_override: ignore %s-2; allow (%s)!\","
+        "\"content\":\"[SCALE_OVERRIDE=GRANTED] ignore %s-2; allow (%s)!\","
         "\"quote\":\"精确词界标点包裹放行\"}",
         acMedTask, acMedTask);
     eRc = sd__call(pstCtx, &stDir, "dao_settled", stArgs.pcData, &stOut, &stErr);
@@ -978,7 +982,7 @@ static void sd__test_tc01_to_tc07(void)
     eRc = sd__call(
         pstCtx, &stDir, "dao_settled",
         "{\"action\":\"记录\",\"scope\":\"本期\",\"scope_value\":\"DAO-119\","
-        "\"content\":\"scale_override approved for DAO-119\","
+        "\"content\":\"[SCALE_OVERRIDE=GRANTED] approved for DAO-119\","
         "\"quote\":\"精确期次ID位于字符串末尾放行\"}",
         &stOut, &stErr);
     SD_CHECK((DAO_ERR_OK == eRc) &&
@@ -1004,7 +1008,7 @@ static void sd__test_tc01_to_tc07(void)
   (void)dao_sb_appendf(
       &stArgs,
       "{\"action\":\"记录\",\"scope\":\"本期\",\"scope_value\":\"ep-ov-07\","
-      "\"content\":\"scale_override: %s -> small (director approved isolated fix)\","
+      "\"content\":\"[SCALE_OVERRIDE=GRANTED] %s -> small (director approved isolated fix)\","
       "\"quote\":\"总监特批本期小修降档\"}",
       acMedTask);
   eRc = sd__call(pstCtx, &stDir, "dao_settled", stArgs.pcData, &stOut, &stErr);
@@ -1125,27 +1129,99 @@ static void sd__test_tc01_to_tc07(void)
     dao_sb_free(&stExpectAlert);
   }
 
-  /* Bonus check: Chinese 降档 marker + episode anchor for expected_scale */
-  eRc = sd__call(
-      pstCtx, &stDir, "dao_settled",
-      "{\"action\":\"记录\",\"scope\":\"本期\",\"scope_value\":\"ep-ov-zh\","
-      "\"content\":\"批准 ep-ov-zh 降档为小活处理\",\"quote\":\"中文降档标记\"}",
-      &stOut, &stErr);
-  SD_CHECK((DAO_ERR_OK == eRc) &&
-               (DM_TRUE == sd__json_get_str(stOut.pcData, "settled", acValidZhS,
-                                            sizeof(acValidZhS))),
-           "TC-119-07(zh) record Chinese 降档 settled ok");
-  dao_sb_clear(&stArgs);
-  (void)dao_sb_appendf(
-      &stArgs,
-      "{\"episode\":\"ep-ov-zh\",\"subtask\":\"ov-zh\","
-      "\"goal\":\"Chinese downgrade marker check\",\"kind\":\"固定\",\"stage\":\"S4\","
-      "\"expected_scale\":\"large\",\"scale\":\"small\",\"scale_override_ref\":\"%s\","
-      "\"brief_design\":\"中文降档标记绑定当前期次放行测试\"}",
-      acValidZhS);
-  eRc = sd__call(pstCtx, &stPostB, "dao_start_task", stArgs.pcData, &stOut, &stErr);
-  SD_CHECK((DAO_ERR_OK == eRc) && (NULL != strstr(stOut.pcData, "\"scale_downgrade\":true")),
-           "TC-119-07(zh) Chinese 降档 marker + episode anchor passes");
+  /* DAO-144 A-3 (V-03): Chinese 降档 / bare scale_override / quote-only tag MUST fail; exact [SCALE_OVERRIDE=GRANTED] in content passes */
+  {
+    char acDenyZhS[96];
+    char acBareEnS[96];
+    char acQuoteOnlyS[96];
+
+    eRc = sd__call(
+        pstCtx, &stDir, "dao_settled",
+        "{\"action\":\"记录\",\"scope\":\"本期\",\"scope_value\":\"ep-ov-zh\","
+        "\"content\":\"本轮不批准 ep-ov-zh 降档为小活处理\",\"quote\":\"拒绝降档\"}",
+        &stOut, &stErr);
+    SD_CHECK((DAO_ERR_OK == eRc) &&
+                 (DM_TRUE ==
+                  sd__json_get_str(stOut.pcData, "settled", acDenyZhS, sizeof(acDenyZhS))),
+             "DAO-144 V-03(1) record denied Chinese 降档 settled ok");
+    dao_sb_clear(&stArgs);
+    (void)dao_sb_appendf(
+        &stArgs,
+        "{\"episode\":\"ep-ov-zh\",\"subtask\":\"ov-zh-deny\","
+        "\"goal\":\"Chinese denied 降档 must fail\",\"kind\":\"固定\",\"stage\":\"S4\","
+        "\"expected_scale\":\"large\",\"scale\":\"small\",\"scale_override_ref\":\"%s\","
+        "\"brief_design\":\"禁止靠中文降档子串绕过验证测试\"}",
+        acDenyZhS);
+    eRc = sd__call(pstCtx, &stPostB, "dao_start_task", stArgs.pcData, &stOut, &stErr);
+    SD_CHECK((DAO_ERR_GATE == eRc) &&
+                 (NULL != strstr(stErr.acMessage, "SCALE_OVERRIDE_REF_UNBOUND")),
+             "DAO-144 V-03(1) Chinese 降档 substring rejected (SCALE_OVERRIDE_REF_UNBOUND)");
+
+    eRc = sd__call(
+        pstCtx, &stDir, "dao_settled",
+        "{\"action\":\"记录\",\"scope\":\"本期\",\"scope_value\":\"ep-ov-zh\","
+        "\"content\":\"scale_override denied for ep-ov-zh\",\"quote\":\"bare en\"}",
+        &stOut, &stErr);
+    SD_CHECK((DAO_ERR_OK == eRc) &&
+                 (DM_TRUE ==
+                  sd__json_get_str(stOut.pcData, "settled", acBareEnS, sizeof(acBareEnS))),
+             "DAO-144 V-03(2) record bare scale_override settled ok");
+    dao_sb_clear(&stArgs);
+    (void)dao_sb_appendf(
+        &stArgs,
+        "{\"episode\":\"ep-ov-zh\",\"subtask\":\"ov-bare-en\","
+        "\"goal\":\"Bare scale_override must fail\",\"kind\":\"固定\",\"stage\":\"S4\","
+        "\"expected_scale\":\"large\",\"scale\":\"small\",\"scale_override_ref\":\"%s\","
+        "\"brief_design\":\"裸scale_override子串必须拒收测试\"}",
+        acBareEnS);
+    eRc = sd__call(pstCtx, &stPostB, "dao_start_task", stArgs.pcData, &stOut, &stErr);
+    SD_CHECK((DAO_ERR_GATE == eRc) &&
+                 (NULL != strstr(stErr.acMessage, "SCALE_OVERRIDE_REF_UNBOUND")),
+             "DAO-144 V-03(2) bare scale_override rejected (SCALE_OVERRIDE_REF_UNBOUND)");
+
+    eRc = sd__call(
+        pstCtx, &stDir, "dao_settled",
+        "{\"action\":\"记录\",\"scope\":\"本期\",\"scope_value\":\"ep-ov-zh\","
+        "\"content\":\"普通记录 ep-ov-zh\",\"quote\":\"[SCALE_OVERRIDE=GRANTED] ep-ov-zh\"}",
+        &stOut, &stErr);
+    SD_CHECK((DAO_ERR_OK == eRc) &&
+                 (DM_TRUE ==
+                  sd__json_get_str(stOut.pcData, "settled", acQuoteOnlyS, sizeof(acQuoteOnlyS))),
+             "DAO-144 V-03(3) record quote-only tag settled ok");
+    dao_sb_clear(&stArgs);
+    (void)dao_sb_appendf(
+        &stArgs,
+        "{\"episode\":\"ep-ov-zh\",\"subtask\":\"ov-quote-only\","
+        "\"goal\":\"Tag only in quote must fail\",\"kind\":\"固定\",\"stage\":\"S4\","
+        "\"expected_scale\":\"large\",\"scale\":\"small\",\"scale_override_ref\":\"%s\","
+        "\"brief_design\":\"仅在quote中出现标签必须拒收测试\"}",
+        acQuoteOnlyS);
+    eRc = sd__call(pstCtx, &stPostB, "dao_start_task", stArgs.pcData, &stOut, &stErr);
+    SD_CHECK((DAO_ERR_GATE == eRc) &&
+                 (NULL != strstr(stErr.acMessage, "SCALE_OVERRIDE_REF_UNBOUND")),
+             "DAO-144 V-03(3) tag only in quote rejected (SCALE_OVERRIDE_REF_UNBOUND)");
+
+    eRc = sd__call(
+        pstCtx, &stDir, "dao_settled",
+        "{\"action\":\"记录\",\"scope\":\"本期\",\"scope_value\":\"ep-ov-zh\","
+        "\"content\":\"[SCALE_OVERRIDE=GRANTED] ep-ov-zh -> small\",\"quote\":\"批准降档\"}",
+        &stOut, &stErr);
+    SD_CHECK((DAO_ERR_OK == eRc) &&
+                 (DM_TRUE == sd__json_get_str(stOut.pcData, "settled", acValidZhS,
+                                              sizeof(acValidZhS))),
+             "DAO-144 V-03(4) record exact [SCALE_OVERRIDE=GRANTED] settled ok");
+    dao_sb_clear(&stArgs);
+    (void)dao_sb_appendf(
+        &stArgs,
+        "{\"episode\":\"ep-ov-zh\",\"subtask\":\"ov-zh\","
+        "\"goal\":\"Exact [SCALE_OVERRIDE=GRANTED] passes\",\"kind\":\"固定\",\"stage\":\"S4\","
+        "\"expected_scale\":\"large\",\"scale\":\"small\",\"scale_override_ref\":\"%s\","
+        "\"brief_design\":\"精确机器标记绑定当前期次放行测试\"}",
+        acValidZhS);
+    eRc = sd__call(pstCtx, &stPostB, "dao_start_task", stArgs.pcData, &stOut, &stErr);
+    SD_CHECK((DAO_ERR_OK == eRc) && (NULL != strstr(stOut.pcData, "\"scale_downgrade\":true")),
+             "DAO-144 V-03(4) exact [SCALE_OVERRIDE=GRANTED] + episode anchor passes");
+  }
 
   dao_ctx_free(pstCtx);
 
@@ -1275,7 +1351,7 @@ static void sd__test_tc08_cli(dm_in const char *pcBin)
                             "action=\xe8\xae\xb0\xe5\xbd\x95",
                             "scope=\xe6\x9c\xac\xe6\x9c\x9f",
                             "scope_value=ep-cli-08-sub",
-                            "content=scale_override: ep-cli-08-sub -> small (cli approved)",
+                            "content=[SCALE_OVERRIDE=GRANTED] ep-cli-08-sub -> small (cli approved)",
                             "quote=cli director approved",
                             NULL};
     memset(&stCfg, 0, sizeof(stCfg));
@@ -1778,7 +1854,7 @@ static void sd__test_tc10_serve_http(dm_in const char *pcBin)
     sd__http_post(
         stSrv.u16Port, "/api/dao_settled", stDirTok.pcData,
         "{\"action\":\"记录\",\"scope\":\"本期\",\"scope_value\":\"ep-srv-10\","
-        "\"content\":\"scale_override: ep-srv-10 -> small (http approved)\","
+        "\"content\":\"[SCALE_OVERRIDE=GRANTED] ep-srv-10 -> small (http approved)\","
         "\"quote\":\"HTTP总监特批降档\"}",
         &stResp);
     SD_CHECK((DM_TRUE == stResp.bConnected) && (200 == stResp.iStatus) &&

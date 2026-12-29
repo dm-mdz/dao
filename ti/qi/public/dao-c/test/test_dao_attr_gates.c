@@ -14,6 +14,7 @@
 #include "engine/dao_engine_internal.h"
 
 #include <dm.h>
+#include <dm/adapter.h>
 #include <dm/fs_util.h>
 #include <dm/mem.h>
 
@@ -1056,9 +1057,13 @@ static void dao__test_p1_gates(dm_io dao_ctx_st *pstCtx, dm_in const char *pcRoo
   dao_sb_clear(&stArgs);
   (void)dao_sb_appendf(&stArgs, "{\"task\":\"%s\",\"tokens\":1000}", acTaskA);
   eRc = dao__call(pstCtx, &stDir, "dao_usage", stArgs.pcData, &stOut, &stErr);
+  CHECK((DAO_ERR_OK == eRc) && (NULL != strstr(stOut.pcData, "\"recorded\":false")) &&
+            (NULL != strstr(stOut.pcData, "\"reason_code\":\"EXPLICIT_TASK_NOT_WRITABLE\"")),
+        "P1-11/DAO-138 director passing explicit non-ti task refuses fallback (recorded=false)");
+  eRc = dao__call(pstCtx, &stDir, "dao_usage", "{\"tokens\":1000}", &stOut, &stErr);
   CHECK((DAO_ERR_OK == eRc) && (NULL != strstr(stOut.pcData, "\"recorded\":true")) &&
             (NULL != strstr(stOut.pcData, acTaskB)),
-        "P1-11 director passing other's task falls back to own open ti task");
+        "P1-11/DAO-138 director omitting task auto-selects own open ti task");
   dao_sb_clear(&stArgs);
   (void)dao_sb_appendf(&stArgs, "{\"task\":\"%s\",\"reason\":\"清理体维护任务\"}", acTaskB);
   (void)dao__call(pstCtx, &stDir, "dao_abandon", stArgs.pcData, &stOut, &stErr);
@@ -2113,21 +2118,14 @@ static void dao__test_dao054_finish_coverage_tier_loopback(void)
     CHECK((DAO_ERR_GATE == eRc) && (NULL != strstr(stErr.acMessage, "FINISH_TIER_MISMATCH")),
           "DAO-054 strict task doubles=loopback + effect=5 blocked with FINISH_TIER_MISMATCH");
 
-    /* 硬拦 3 + R-2 专项：各种回环/替身证据 + 绕过攻击串全部被拦 */
+    /* DAO-144 A-1/A-6 (§2.2.1 确定性真值表): 127.0.0.1 永不可被自报标签或 tier=L3-live 绕过，仅正式 waive_approval 可豁免 */
     {
       static const char *const s_apcLoopbackEv[] = {
           "127.0.0.1 0.026ms exit=0",
-          "localhost:8080; exit=0",
-          "loopback test exit=0",
-          "mock_usb exit=0",
-          "回环测试 1ms exit=0",
-          "模拟串口 exit=0",
           "HTTP 200 http://127.0.0.1:8080",
-          "exit=0 loopback test",
-          "port 8080 localhost",
-          "USB3.0 loopback",
-          "cannot loopback exit=0",
-          "mono mock test exit=0"};
+          "[DOUBLES_AUDIT=VERIFIED_NONE] 127.0.0.1 0.026ms exit=0",
+          "[L3-LIVE=VERIFIED] [DOUBLES_AUDIT=VERIFIED_NONE] 127.0.0.1 exit=0",
+          "[L3] real_device usb-c (vs 127.0.0.1 baseline)"};
       size_t uI = 0u;
       for (uI = 0u; uI < (sizeof(s_apcLoopbackEv) / sizeof(s_apcLoopbackEv[0])); uI++)
       {
@@ -2135,13 +2133,13 @@ static void dao__test_dao054_finish_coverage_tier_loopback(void)
         (void)dao_sb_appendf(
             &stArgs,
             "{\"task\":\"%s\",\"achieved\":\"达到\",\"effect\":5,\"result\":\"lb test\","
-            "\"outputs\":[\"%s\"],\"evidence\":[\"%s\"],"
+            "\"outputs\":[\"%s\"],\"evidence\":[\"%s\"],\"tier\":\"L3-live\",\"doubles\":\"none\","
             "\"gate_evidence\":{\"G-core-path\":\"%s\"}}",
             acTask, stArt.pcData, stArt.pcData, s_apcLoopbackEv[uI]);
         eRc = dao__call(pstStrict, &stPost, "dao_finish", stArgs.pcData, &stOut, &stErr);
         CHECK((DAO_ERR_GATE == eRc) &&
                   (NULL != strstr(stErr.acMessage, "FINISH_LOOPBACK_IN_REAL_GATE")),
-              "DAO-054 R-2 loopback/double evidence blocked with FINISH_LOOPBACK_IN_REAL_GATE");
+              "DAO-144 A-1 127.0.0.1 blocked even with L3-live / [DOUBLES_AUDIT=VERIFIED_NONE]");
       }
     }
 
@@ -2167,7 +2165,7 @@ static void dao__test_dao054_finish_coverage_tier_loopback(void)
     CHECK((NULL == stOut.pcData) || (NULL == strstr(stOut.pcData, "\"已完成\"")),
           "DAO-054 rejected strict finish attempts leave zero finished event in ledger");
 
-    /* 0 误杀专项 + 合法放行：逐条新建/完成或用最后一条收尾 */
+    /* 0 误杀专项 + 合法放行（无 127.0.0.1 的长句合规描述均零误杀） */
     {
       static const char *const s_apcSafeEv[] = {
           "rg stub 0 hits",
@@ -2175,7 +2173,7 @@ static void dao__test_dao054_finish_coverage_tier_loopback(void)
           "no mock used, real usb exit=0",
           "非回环实测 1.2ms exit=0",
           "stub=0; exit=0",
-          "[L3] real_device usb-c (vs 127.0.0.1 baseline)"};
+          "[L3-LIVE=VERIFIED] [DOUBLES_AUDIT=VERIFIED_NONE] real usb-c 1.2ms exit=0"};
       size_t uI = 0u;
       for (uI = 0u; uI < (sizeof(s_apcSafeEv) / sizeof(s_apcSafeEv[0])); uI++)
       {
@@ -2512,16 +2510,16 @@ static void dao__test_dao058_l3_script_vs_live(void)
     dao__test_dao058_verify_trace_tier(pstStrict, &stPost, acTask, "L3",
                                        "TC-058-04 trace_snapshot persists tier=L3");
 
-    /* TC-058-06: FINISH_LOOPBACK_IN_REAL_GATE tag boundary checks */
+    /* TC-058-06 (DAO-144 A-1/A-6): 127.0.0.1 is ALWAYS blocked without waive_approval; non-127.0.0.1 L3-live passes cleanly */
     {
       static const char *const s_apcBlockedTagEv[] = {
-          "[L3-script] loopback baseline; exit=0",
-          "[L3-script:DEVHOST] loopback baseline; exit=0",
-          "[L3-live-fake] loopback baseline; exit=0"};
+          "[L3-script] 127.0.0.1 baseline; exit=0",
+          "[L3-live] 127.0.0.1 baseline; exit=0",
+          "[L3-LIVE=VERIFIED] [DOUBLES_AUDIT=VERIFIED_NONE] 127.0.0.1 baseline; exit=0"};
       static const char *const s_apcAllowedTagEv[] = {
-          "[L3-live] real device vs loopback baseline; exit=0",
-          "[L3-live:DEVHOST] real device vs loopback baseline; exit=0",
-          "[L3-\xe5\xae\x9e\xe6\x99\xaf:DEVHOST] real device vs loopback baseline; exit=0"};
+          "[L3-LIVE=VERIFIED] real device verified vs baseline; exit=0",
+          "[L3-LIVE=VERIFIED] [DOUBLES_AUDIT=VERIFIED_NONE] real USB capture; exit=0",
+          "real device usb-hw-01 verified; exit=0"};
       size_t uI = 0u;
 
       dao__test_dao058_start_strict_task(pstStrict, &stPost, "tc06_blk", acTask, sizeof(acTask));
@@ -2530,7 +2528,7 @@ static void dao__test_dao058_l3_script_vs_live(void)
         dao_sb_clear(&stArgs);
         (void)dao_sb_appendf(
             &stArgs,
-            "{\"task\":\"%s\",\"achieved\":\"达到\",\"effect\":5,\"result\":\"fake tag\","
+            "{\"task\":\"%s\",\"achieved\":\"达到\",\"effect\":5,\"result\":\"127 block\","
             "\"outputs\":[\"%s\"],\"evidence\":[\"%s\"],\"checklist\":{\"dao-strict\":[1]},"
             "\"tier\":\"L3-live\",\"doubles\":\"none\","
             "\"gate_evidence\":{\"G-core-path\":\"%s\"}}",
@@ -2538,7 +2536,7 @@ static void dao__test_dao058_l3_script_vs_live(void)
         eRc = dao__call(pstStrict, &stPost, "dao_finish", stArgs.pcData, &stOut, &stErr);
         CHECK((DAO_ERR_GATE == eRc) &&
                   (NULL != strstr(stErr.acMessage, "FINISH_LOOPBACK_IN_REAL_GATE")),
-              "TC-058-06 [L3-script]/[L3-script:DEVHOST]/[L3-live-fake] with loopback blocked");
+              "TC-058-06 DAO-144 127.0.0.1 blocked regardless of L3-live/self-audit tags");
       }
 
       for (uI = 0u; uI < (sizeof(s_apcAllowedTagEv) / sizeof(s_apcAllowedTagEv[0])); uI++)
@@ -2563,7 +2561,7 @@ static void dao__test_dao058_l3_script_vs_live(void)
             acTask, stArt.pcData, stArt.pcData, s_apcAllowedTagEv[uI]);
         CHECK(DAO_ERR_OK ==
                   dao__call(pstStrict, &stPost, "dao_finish", stArgs.pcData, &stOut, &stErr),
-              "TC-058-06 [L3-live]/[L3-live:DEVHOST]/[L3-实景:DEVHOST] with loopback passes");
+              "TC-058-06 DAO-144 non-127.0.0.1 L3-live evidence passes cleanly");
       }
     }
 
@@ -4020,6 +4018,678 @@ static void dao__test_dao073_research_digest_disk_gate(void)
   return;
 }
 
+/* ==========================================================================
+ * DAO-144 V-06: 纯通用 BF-868 Eval Client 回环测试（POST /api/v1/ai/eval + Bearer + 4 通用字段）
+ * ========================================================================== */
+
+typedef struct jh__srv
+{
+  dm_loop_st stLoop;
+  dm_tcp_st stListener;
+  dm_async_st stStopAsync;
+  dm_thread_t tThread;
+  dm_mutex_t tMu;
+  dm_cond_t tCond;
+  uint16 u16Port;
+  bool_t bReady;
+  bool_t bFailed;
+  bool_t bStopReq;
+  int iReqCount;
+  char acRespJson[1024];
+  char acLastReqLine[128];
+  char acLastAuth[160];
+  char acLastBody[4096];
+} jh__srv_st;
+
+typedef struct jh__conn
+{
+  dm_tcp_st stTcp;
+  dm_write_st stWr;
+  jh__srv_st *pstSrv;
+  dao_sb_st stRx;
+  char *pcTx;
+  bool_t bClosing;
+} jh__conn_st;
+
+static void jh__close_cb(dm_io dm_handle_st *pstH)
+{
+  jh__conn_st *pstC = (jh__conn_st *)dm_handle_get_data(pstH);
+  if (NULL != pstC)
+  {
+    dao_sb_free(&pstC->stRx);
+    dao_mem_free(pstC->pcTx);
+    dao_mem_free(pstC);
+  }
+}
+
+static void jh__conn_close(dm_io jh__conn_st *pstC)
+{
+  if ((NULL == pstC) || (DM_TRUE == pstC->bClosing))
+  {
+    return;
+  }
+  pstC->bClosing = DM_TRUE;
+  dm_close((dm_handle_st *)&pstC->stTcp, jh__close_cb);
+}
+
+static void jh__write_cb(dm_io dm_write_st *pstW, dm_in int iSt)
+{
+  jh__conn_st *pstC = (jh__conn_st *)dm_req_get_data((dm_req_st *)pstW);
+  (void)iSt;
+  jh__conn_close(pstC);
+}
+
+static void jh__alloc_cb(dm_io dm_handle_st *pstH, dm_in size_t uSug, dm_out dm_buf_st *pstB)
+{
+  size_t uSz = (uSug > 4096u) ? 4096u : ((uSug < 512u) ? 512u : uSug);
+  (void)pstH;
+  pstB->base = (char *)dao_mem_alloc(uSz, DAO_MEM_TAG_UTIL);
+  pstB->len = (NULL != pstB->base) ? (unsigned int)uSz : 0u;
+}
+
+static void jh__on_read(dm_io dm_stream_st *pstStr, dm_in ssize_t nRead,
+                        dm_in const dm_buf_st *pstBuf)
+{
+  jh__conn_st *pstC = (jh__conn_st *)dm_handle_get_data((dm_handle_st *)pstStr);
+  if (nRead > 0)
+  {
+    const char *pcHdrEnd = NULL;
+    (void)dao_sb_append_n(&pstC->stRx, pstBuf->base, (size_t)nRead);
+    pcHdrEnd = (NULL != pstC->stRx.pcData) ? strstr(pstC->stRx.pcData, "\r\n\r\n") : NULL;
+    if (NULL != pcHdrEnd)
+    {
+      size_t uHdrLen = (size_t)(pcHdrEnd - pstC->stRx.pcData) + 4u;
+      size_t uNeedBody = 0u;
+      const char *pcCl = strstr(pstC->stRx.pcData, "Content-Length:");
+      if (NULL != pcCl)
+      {
+        uNeedBody = (size_t)strtoul(pcCl + 15u, NULL, 10);
+      }
+      if (pstC->stRx.uLen >= (uHdrLen + uNeedBody))
+      {
+        jh__srv_st *pstS = pstC->pstSrv;
+        char acResp[1536];
+        char acRespBody[1024];
+        const char *pcLineEnd = strstr(pstC->stRx.pcData, "\r\n");
+        const char *pcAuth = strstr(pstC->stRx.pcData, "\r\nAuthorization:");
+        dm_mutex_lock(&pstS->tMu);
+        pstS->iReqCount++;
+        pstS->acLastReqLine[0] = '\0';
+        pstS->acLastAuth[0] = '\0';
+        pstS->acLastBody[0] = '\0';
+        if (NULL != pcLineEnd)
+        {
+          size_t uL = (size_t)(pcLineEnd - pstC->stRx.pcData);
+          if (uL >= sizeof(pstS->acLastReqLine))
+          {
+            uL = sizeof(pstS->acLastReqLine) - 1u;
+          }
+          memcpy(pstS->acLastReqLine, pstC->stRx.pcData, uL);
+          pstS->acLastReqLine[uL] = '\0';
+        }
+        if (NULL != pcAuth)
+        {
+          const char *pcV = pcAuth + 16u;
+          const char *pcVe = strstr(pcV, "\r\n");
+          while (' ' == *pcV)
+          {
+            pcV++;
+          }
+          if (NULL != pcVe)
+          {
+            size_t uAl = (size_t)(pcVe - pcV);
+            if (uAl >= sizeof(pstS->acLastAuth))
+            {
+              uAl = sizeof(pstS->acLastAuth) - 1u;
+            }
+            memcpy(pstS->acLastAuth, pcV, uAl);
+            pstS->acLastAuth[uAl] = '\0';
+          }
+        }
+        {
+          size_t uBl = pstC->stRx.uLen - uHdrLen;
+          if (uBl >= sizeof(pstS->acLastBody))
+          {
+            uBl = sizeof(pstS->acLastBody) - 1u;
+          }
+          memcpy(pstS->acLastBody, pstC->stRx.pcData + uHdrLen, uBl);
+          pstS->acLastBody[uBl] = '\0';
+        }
+        (void)snprintf(acRespBody, sizeof(acRespBody), "%s", pstS->acRespJson);
+        dm_mutex_unlock(&pstS->tMu);
+
+        (void)snprintf(
+            acResp, sizeof(acResp),
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\n"
+            "Content-Length: %zu\r\n\r\n%s",
+            strlen(acRespBody), acRespBody);
+        pstC->pcTx = dao_strdup(acResp);
+        if (NULL != pstC->pcTx)
+        {
+          dm_buf_st stOut = dm_buf_init(pstC->pcTx, (unsigned int)strlen(pstC->pcTx));
+          dm_req_set_data((dm_req_st *)&pstC->stWr, pstC);
+          (void)dm_read_stop(pstStr);
+          if (0 != dm_write(&pstC->stWr, pstStr, &stOut, 1u, jh__write_cb))
+          {
+            jh__conn_close(pstC);
+          }
+        }
+        else
+        {
+          jh__conn_close(pstC);
+        }
+      }
+    }
+  }
+  else if (nRead < 0)
+  {
+    jh__conn_close(pstC);
+  }
+  if (NULL != pstBuf->base)
+  {
+    dao_mem_free(pstBuf->base);
+  }
+}
+
+static void jh__on_conn(dm_io dm_stream_st *pstSrvStream, dm_in int iSt)
+{
+  jh__srv_st *pstS = (jh__srv_st *)dm_handle_get_data((dm_handle_st *)pstSrvStream);
+  jh__conn_st *pstC = NULL;
+  if ((iSt < 0) || (DM_TRUE == pstS->bStopReq))
+  {
+    return;
+  }
+  pstC = (jh__conn_st *)dao_mem_calloc(1u, sizeof(*pstC), DAO_MEM_TAG_UTIL);
+  pstC->pstSrv = pstS;
+  dao_sb_init(&pstC->stRx);
+  (void)dm_tcp_init(&pstS->stLoop, &pstC->stTcp);
+  dm_handle_set_data((dm_handle_st *)&pstC->stTcp, pstC);
+  if (0 != dm_accept(pstSrvStream, (dm_stream_st *)&pstC->stTcp))
+  {
+    jh__conn_close(pstC);
+    return;
+  }
+  (void)dm_read_start((dm_stream_st *)&pstC->stTcp, jh__alloc_cb, jh__on_read);
+}
+
+static void jh__stop_cb(dm_io dm_async_st *pstAsync)
+{
+  jh__srv_st *pstS = (jh__srv_st *)dm_handle_get_data((dm_handle_st *)pstAsync);
+  pstS->bStopReq = DM_TRUE;
+  dm_close((dm_handle_st *)&pstS->stListener, NULL);
+  dm_close((dm_handle_st *)&pstS->stStopAsync, NULL);
+}
+
+static void jh__thread(dm_io void *pvArg)
+{
+  jh__srv_st *pstS = (jh__srv_st *)pvArg;
+  struct sockaddr_in stAddr;
+  struct sockaddr_in stBound;
+  int iLen = (int)sizeof(stBound);
+
+  (void)dm_loop_init(&pstS->stLoop);
+  (void)dm_async_init(&pstS->stLoop, &pstS->stStopAsync, jh__stop_cb);
+  dm_handle_set_data((dm_handle_st *)&pstS->stStopAsync, pstS);
+  (void)dm_tcp_init(&pstS->stLoop, &pstS->stListener);
+  dm_handle_set_data((dm_handle_st *)&pstS->stListener, pstS);
+  (void)dm_ip4_addr("127.0.0.1", 0, &stAddr);
+  if ((0 != dm_tcp_bind(&pstS->stListener, (const struct sockaddr *)&stAddr, 0u)) ||
+      (0 != dm_tcp_getsockname(&pstS->stListener, (struct sockaddr *)&stBound, &iLen)) ||
+      (0 != dm_listen((dm_stream_st *)&pstS->stListener, 16, jh__on_conn)))
+  {
+    dm_mutex_lock(&pstS->tMu);
+    pstS->bFailed = DM_TRUE;
+    dm_cond_broadcast(&pstS->tCond);
+    dm_mutex_unlock(&pstS->tMu);
+    dm_close((dm_handle_st *)&pstS->stListener, NULL);
+    dm_close((dm_handle_st *)&pstS->stStopAsync, NULL);
+    (void)dm_run(&pstS->stLoop, DM_RUN_DEFAULT);
+    (void)dm_loop_close(&pstS->stLoop);
+    return;
+  }
+  dm_mutex_lock(&pstS->tMu);
+  pstS->u16Port = (uint16)ntohs(stBound.sin_port);
+  pstS->bReady = DM_TRUE;
+  dm_cond_broadcast(&pstS->tCond);
+  dm_mutex_unlock(&pstS->tMu);
+  (void)dm_run(&pstS->stLoop, DM_RUN_DEFAULT);
+  (void)dm_loop_close(&pstS->stLoop);
+}
+
+static void dao__test_setenv(dm_in const char *pcK, dm_in const char *pcV)
+{
+#ifdef _WIN32
+  (void)_putenv_s(pcK, (NULL != pcV) ? pcV : "");
+#else
+  if ((NULL == pcV) || ('\0' == pcV[0]))
+  {
+    (void)unsetenv(pcK);
+  }
+  else
+  {
+    (void)setenv(pcK, pcV, 1);
+  }
+#endif
+}
+
+static void dao__test_dao144_bf868_judge_hook(void)
+{
+  jh__srv_st stSrv;
+  dao_config_st stCfg;
+  dao_judge_eval_req_st stReq;
+  dao_judge_eval_res_st stRes;
+  dao_sv_st stNotices;
+  dao_error_st stErr;
+  dao_json_st *pstIn = NULL;
+  char acUrl[128];
+  dao_err_code_et eRc = DAO_ERR_OK;
+
+  memset(&stSrv, 0, sizeof(stSrv));
+  (void)dm_mutex_init(&stSrv.tMu);
+  (void)dm_cond_init(&stSrv.tCond);
+  (void)snprintf(
+      stSrv.acRespJson, sizeof(stSrv.acRespJson),
+      "{\"ok\":true,\"output\":{\"verdict\":\"PASS\",\"reason_code\":\"OK\","
+      "\"explanation\":\"verified live\"},\"error\":\"\",\"audit_id\":\"aud-144-1\","
+      "\"elapsed_ms\":18}");
+  (void)dm_thread_create(&stSrv.tThread, jh__thread, &stSrv);
+  dm_mutex_lock(&stSrv.tMu);
+  while ((DM_FALSE == stSrv.bReady) && (DM_FALSE == stSrv.bFailed))
+  {
+    dm_cond_wait(&stSrv.tCond, &stSrv.tMu);
+  }
+  dm_mutex_unlock(&stSrv.tMu);
+  CHECK(DM_TRUE == stSrv.bReady, "V-06 loopback BF-868 eval server started");
+
+  (void)dao_config_default(&stCfg);
+  dao_sv_init(&stNotices);
+  pstIn = dao_json_new_obj();
+  dao_jset_str(pstIn, "evidence", "real usb device exit=0");
+  memset(&stReq, 0, sizeof(stReq));
+  stReq.pcPrompt = "Verify evidence is real-device.";
+  stReq.pstInput = pstIn;
+
+  /* 1. Default enabled=false + no env -> 0 HTTP requests */
+  dao__test_setenv("BOTFLOW_EVAL_URL", "");
+  dao__test_setenv("BOTFLOW_EVAL_TOKEN", "");
+  dao_err_clear(&stErr);
+  eRc = dao_judge_hook_eval(&stCfg, &stReq, &stRes, &stNotices, &stErr);
+  CHECK((DAO_ERR_OK == eRc) && (DAO_JUDGE_DISABLED == stRes.eVerdict) && (0 == stSrv.iReqCount),
+        "V-06 default enabled=false makes 0 HTTP calls");
+
+  /* 1b. enabled=false + BOTH BOTFLOW_EVAL_URL & BOTFLOW_EVAL_TOKEN -> auto-activates */
+  stCfg.stJudgeHook.bEnabled = DM_FALSE;
+  stCfg.stJudgeHook.u32TimeoutMs = 2000u;
+  stCfg.stJudgeHook.bFailClosed = DM_FALSE;
+  (void)snprintf(acUrl, sizeof(acUrl), "http://127.0.0.1:%u", (unsigned)stSrv.u16Port);
+  dao__test_setenv("BOTFLOW_EVAL_URL", acUrl);
+  dao__test_setenv("BOTFLOW_EVAL_TOKEN", "bf868-secret-token");
+  dao_err_clear(&stErr);
+  eRc = dao_judge_hook_eval(&stCfg, &stReq, &stRes, &stNotices, &stErr);
+  CHECK((DAO_ERR_OK == eRc) && (DAO_JUDGE_PASS == stRes.eVerdict) && (1 == stSrv.iReqCount) &&
+            (0 == strcmp(stSrv.acLastReqLine, "POST /api/v1/ai/eval HTTP/1.1")) &&
+            (0 == strcmp(stSrv.acLastAuth, "Bearer bf868-secret-token")),
+        "V-06 enabled=false + BOTFLOW_EVAL_URL+BOTFLOW_EVAL_TOKEN auto-activates generic client");
+
+  /* 2. Enabled + BOTFLOW_EVAL_URL + BOTFLOW_EVAL_TOKEN -> POST /api/v1/ai/eval, Bearer, ONLY 4 generic req fields */
+  stCfg.stJudgeHook.bEnabled = DM_TRUE;
+
+  dao_err_clear(&stErr);
+  eRc = dao_judge_hook_eval(&stCfg, &stReq, &stRes, &stNotices, &stErr);
+  CHECK((DAO_ERR_OK == eRc) && (DAO_JUDGE_PASS == stRes.eVerdict) &&
+            (0 == strcmp(stRes.acAuditId, "aud-144-1")) && (18 == stRes.i64ElapsedMs),
+        "V-06 PASS response parsed cleanly with audit_id + elapsed_ms");
+  CHECK(0 == strcmp(stSrv.acLastReqLine, "POST /api/v1/ai/eval HTTP/1.1"),
+        "V-06 uses POST /api/v1/ai/eval");
+  CHECK(0 == strcmp(stSrv.acLastAuth, "Bearer bf868-secret-token"),
+        "V-06 sends Authorization: Bearer <BOTFLOW_EVAL_TOKEN>");
+  {
+    dao_json_st *pstCap = NULL;
+    dao_error_st stParseErr;
+    dao_err_clear(&stParseErr);
+    CHECK((DAO_ERR_OK == dao_json_parse(stSrv.acLastBody, &pstCap, &stParseErr)) &&
+              (NULL != pstCap) && (DAO_JSON_OBJ == pstCap->eType) &&
+              (4u == pstCap->u.stObj.uLen) && (NULL != dao_json_obj_get(pstCap, "prompt")) &&
+              (NULL != dao_json_obj_get(pstCap, "input")) &&
+              (NULL != dao_json_obj_get(pstCap, "schema")) &&
+              (NULL != dao_json_obj_get(pstCap, "timeout_ms")) &&
+              (NULL == dao_json_obj_get(pstCap, "checkpoint")) &&
+              (NULL == dao_json_obj_get(pstCap, "task_id")) &&
+              (NULL == dao_json_obj_get(pstCap, "episode")) &&
+              (NULL == dao_json_obj_get(pstCap, "redlines")),
+          "V-06 HTTP request body has ONLY 4 generic fields {prompt,input,schema,timeout_ms} and ZERO dao-private fields");
+    dao_json_free(pstCap);
+  }
+
+  /* 3. FAIL verdict -> DAO_ERR_GATE */
+  dm_mutex_lock(&stSrv.tMu);
+  (void)snprintf(
+      stSrv.acRespJson, sizeof(stSrv.acRespJson),
+      "{\"ok\":true,\"output\":{\"verdict\":\"FAIL\",\"reason_code\":\"UNDECLARED_MOCK\","
+      "\"explanation\":\"evidence used mock\"},\"error\":\"\",\"audit_id\":\"aud-144-2\","
+      "\"elapsed_ms\":22}");
+  dm_mutex_unlock(&stSrv.tMu);
+  dao_err_clear(&stErr);
+  eRc = dao_judge_hook_eval(&stCfg, &stReq, &stRes, &stNotices, &stErr);
+  CHECK((DAO_ERR_GATE == eRc) && (DAO_JUDGE_FAIL == stRes.eVerdict) &&
+            (NULL != strstr(stErr.acMessage, "UNDECLARED_MOCK")),
+        "V-06 FAIL verdict returns DAO_ERR_GATE with reason_code");
+
+  /* 4. ABSTAIN verdict: fail_closed=false -> fallback + notice; fail_closed=true -> DAO_ERR_GATE */
+  dm_mutex_lock(&stSrv.tMu);
+  (void)snprintf(
+      stSrv.acRespJson, sizeof(stSrv.acRespJson),
+      "{\"ok\":true,\"output\":{\"verdict\":\"ABSTAIN\",\"reason_code\":\"UNCLEAR\","
+      "\"explanation\":\"need more logs\"},\"error\":\"\",\"audit_id\":\"aud-144-3\","
+      "\"elapsed_ms\":11}");
+  dm_mutex_unlock(&stSrv.tMu);
+  dao_sv_free(&stNotices);
+  dao_sv_init(&stNotices);
+  dao_err_clear(&stErr);
+  eRc = dao_judge_hook_eval(&stCfg, &stReq, &stRes, &stNotices, &stErr);
+  CHECK((DAO_ERR_OK == eRc) && (DAO_JUDGE_FALLBACK == stRes.eVerdict) &&
+            (1u == stNotices.uLen) && (NULL != strstr(stNotices.ppcItems[0], "JUDGE_HOOK_FALLBACK")),
+        "V-06 ABSTAIN with fail_closed=false falls back gracefully with JUDGE_HOOK_FALLBACK notice");
+
+  stCfg.stJudgeHook.bFailClosed = DM_TRUE;
+  dao_err_clear(&stErr);
+  eRc = dao_judge_hook_eval(&stCfg, &stReq, &stRes, &stNotices, &stErr);
+  CHECK(DAO_ERR_GATE == eRc, "V-06 ABSTAIN with fail_closed=true blocks with DAO_ERR_GATE");
+
+  /* 5. ok=false error response (string AND object {code,message}) -> fallback when fail_closed=false */
+  stCfg.stJudgeHook.bFailClosed = DM_FALSE;
+  dm_mutex_lock(&stSrv.tMu);
+  (void)snprintf(stSrv.acRespJson, sizeof(stSrv.acRespJson),
+                 "{\"ok\":false,\"output\":null,\"error\":\"provider busy\","
+                 "\"audit_id\":\"aud-144-4\",\"elapsed_ms\":5}");
+  dm_mutex_unlock(&stSrv.tMu);
+  dao_sv_free(&stNotices);
+  dao_sv_init(&stNotices);
+  dao_err_clear(&stErr);
+  eRc = dao_judge_hook_eval(&stCfg, &stReq, &stRes, &stNotices, &stErr);
+  CHECK((DAO_ERR_OK == eRc) && (DAO_JUDGE_FALLBACK == stRes.eVerdict) && (1u == stNotices.uLen) &&
+            (NULL != strstr(stNotices.ppcItems[0], "provider busy")),
+        "V-06 ok=false string error falls back with JUDGE_HOOK_FALLBACK notice");
+
+  dm_mutex_lock(&stSrv.tMu);
+  (void)snprintf(stSrv.acRespJson, sizeof(stSrv.acRespJson),
+                 "{\"ok\":false,\"output\":null,"
+                 "\"error\":{\"code\":\"RATE_LIMITED\",\"message\":\"quota exceeded\"},"
+                 "\"audit_id\":\"aud-144-5\",\"elapsed_ms\":6}");
+  dm_mutex_unlock(&stSrv.tMu);
+  dao_sv_free(&stNotices);
+  dao_sv_init(&stNotices);
+  dao_err_clear(&stErr);
+  eRc = dao_judge_hook_eval(&stCfg, &stReq, &stRes, &stNotices, &stErr);
+  CHECK((DAO_ERR_OK == eRc) && (DAO_JUDGE_FALLBACK == stRes.eVerdict) && (1u == stNotices.uLen) &&
+            (NULL != strstr(stNotices.ppcItems[0], "RATE_LIMITED")) &&
+            (NULL != strstr(stNotices.ppcItems[0], "quota exceeded")),
+        "V-06 ok=false object error {code,message} parsed cleanly into fallback notice");
+
+  /* 6. Unreachable endpoint -> fallback when fail_closed=false, hard block when fail_closed=true */
+  if (DM_TRUE == stSrv.bReady)
+  {
+    (void)dm_async_send(&stSrv.stStopAsync);
+  }
+  (void)dm_thread_join(&stSrv.tThread);
+  dm_cond_destroy(&stSrv.tCond);
+  dm_mutex_destroy(&stSrv.tMu);
+
+  dao_sv_free(&stNotices);
+  dao_sv_init(&stNotices);
+  dao_err_clear(&stErr);
+  eRc = dao_judge_hook_eval(&stCfg, &stReq, &stRes, &stNotices, &stErr);
+  CHECK((DAO_ERR_OK == eRc) && (DAO_JUDGE_FALLBACK == stRes.eVerdict) && (1u == stNotices.uLen),
+        "V-06 unreachable endpoint falls back deterministically when fail_closed=false");
+
+  stCfg.stJudgeHook.bFailClosed = DM_TRUE;
+  dao_err_clear(&stErr);
+  eRc = dao_judge_hook_eval(&stCfg, &stReq, &stRes, &stNotices, &stErr);
+  CHECK(DAO_ERR_GATE == eRc, "V-06 unreachable endpoint hard blocks when fail_closed=true");
+
+  dao__test_setenv("BOTFLOW_EVAL_URL", "");
+  dao__test_setenv("BOTFLOW_EVAL_TOKEN", "");
+  dao_json_free(pstIn);
+  dao_sv_free(&stNotices);
+  dao_config_free(&stCfg);
+}
+
+static void dao__test_dao144_p1_1_e2e_caller_auto_enable(void)
+{
+  jh__srv_st stSrv;
+  dao_sb_st stRoot;
+  dao_sb_st stP;
+  dao_sb_st stArt;
+  dao_sb_st stArgs;
+  dao_sb_st stOut;
+  dao_actor_st stPost;
+  dao_actor_st stQc;
+  dao_ctx_st *pstStrict = NULL;
+  dao_config_st stCfgCheck;
+  dao_error_st stErr;
+  dao_err_code_et eRc = DAO_ERR_OK;
+  char acUrl[128];
+  char acTask[64];
+
+  memset(&stSrv, 0, sizeof(stSrv));
+  (void)dm_mutex_init(&stSrv.tMu);
+  (void)dm_cond_init(&stSrv.tCond);
+  (void)snprintf(
+      stSrv.acRespJson, sizeof(stSrv.acRespJson),
+      "{\"ok\":true,\"output\":{\"verdict\":\"PASS\",\"reason_code\":\"OK\","
+      "\"explanation\":\"verified live\"},\"error\":null,\"audit_id\":\"aud-p1-1\","
+      "\"elapsed_ms\":12}");
+  (void)dm_thread_create(&stSrv.tThread, jh__thread, &stSrv);
+  dm_mutex_lock(&stSrv.tMu);
+  while ((DM_FALSE == stSrv.bReady) && (DM_FALSE == stSrv.bFailed))
+  {
+    dm_cond_wait(&stSrv.tCond, &stSrv.tMu);
+  }
+  dm_mutex_unlock(&stSrv.tMu);
+  CHECK(DM_TRUE == stSrv.bReady, "P1-1 E2E loopback BF-868 server started");
+
+  dao_sb_init(&stRoot);
+  dao_sb_init(&stP);
+  dao_sb_init(&stArt);
+  dao_sb_init(&stArgs);
+  dao_sb_init(&stOut);
+  dao__actor(&stPost, DAO_ROLE_POST, "实施·p11", DM_FALSE);
+  dao__actor(&stQc, DAO_ROLE_QC, "质检·p11", DM_FALSE);
+  dao__tmp_dir("dao144_p1_1_e2e", &stRoot);
+
+  /* 默认 config.toml 不开启 [judge_hook].enabled（bEnabled == DM_FALSE） */
+  dao_sb_clear(&stP);
+  (void)dao_sb_appendf(&stP, "%s/ti/config.toml", stRoot.pcData);
+  dao__write_file(stP.pcData, "[storage]\ngit_commit = false\n[gate]\nstrict_no_waive = []\n");
+
+  dao_sb_clear(&stP);
+  (void)dao_sb_appendf(&stP, "%s/yong/strict-flow/config.toml", stRoot.pcData);
+  dao__write_file(stP.pcData,
+                  "[session]\nmin_text_chars = 1\n[gate]\nstrict_no_waive = [\"G-core-path\"]\n");
+
+  dao_sb_clear(&stP);
+  (void)dao_sb_appendf(&stP, "%s/yong/strict-flow/dao/public/dao-strict.md", stRoot.pcData);
+  dao__write_file(stP.pcData,
+                  "---\nid: dao-strict\nlayer: 道\nmode: 创新\ntitle: 严门禁道卡\nparent: []\n"
+                  "gates: [G-core-path]\nuse_when: 严格验真\nnot_when: 无\n"
+                  "problem_types: [验真]\npreconditions: [p1]\nlifecycle: 在用\nversion: 1\n---\n"
+                  "# 严门禁道卡\n\n## 执行清单\n- [ ] 实机验证\n");
+
+  (void)dao_sb_appendf(&stArt, "%s/out_p11.txt", stRoot.pcData);
+  dao__write_file(stArt.pcData, "artifact p11\n");
+
+  dao_err_clear(&stErr);
+  memset(&stCfgCheck, 0, sizeof(stCfgCheck));
+  CHECK(DAO_ERR_OK == dao_config_load(stRoot.pcData, "strict-flow", &stCfgCheck, &stErr),
+        "P1-1 E2E load strict-flow config ok");
+  CHECK((DAO_ERR_OK == dao_ctx_open(stRoot.pcData, "strict-flow", &pstStrict, &stErr)) &&
+            (NULL != pstStrict),
+        "P1-1 E2E open strict-flow ctx ok");
+  if (NULL != pstStrict)
+  {
+    CHECK(DM_FALSE == stCfgCheck.stJudgeHook.bEnabled,
+          "P1-1 E2E config default stJudgeHook.bEnabled is DM_FALSE");
+
+    /* (b1) Both env unset -> finish + review make 0 HTTP calls */
+    dao__test_setenv("BOTFLOW_EVAL_URL", "");
+    dao__test_setenv("BOTFLOW_EVAL_TOKEN", "");
+    CHECK(DM_FALSE == dao_judge_hook_is_active(&stCfgCheck),
+          "P1-1 is_active false when enabled=false and both envs unset");
+    dao__test_dao058_start_strict_task(pstStrict, &stPost, "p11_unset", acTask, sizeof(acTask));
+    dao_sb_clear(&stArgs);
+    (void)dao_sb_appendf(
+        &stArgs,
+        "{\"task\":\"%s\",\"achieved\":\"达到\",\"effect\":5,\"result\":\"real device ok\","
+        "\"outputs\":[\"%s\"],\"evidence\":[\"%s\"],\"checklist\":{\"dao-strict\":[1]},"
+        "\"tier\":\"L3-live\",\"doubles\":\"none\","
+        "\"gate_evidence\":{\"G-core-path\":\"real usb device exit=0\"}}",
+        acTask, stArt.pcData, stArt.pcData);
+    CHECK(DAO_ERR_OK == dao__call(pstStrict, &stPost, "dao_finish", stArgs.pcData, &stOut, &stErr),
+          "P1-1 (b1) finish ok with unset envs");
+    dao_sb_clear(&stArgs);
+    (void)dao_sb_appendf(&stArgs, "{\"task\":\"%s\"}", acTask);
+    CHECK(DAO_ERR_OK == dao__call(pstStrict, &stQc, "dao_trace", stArgs.pcData, &stOut, &stErr),
+          "P1-1 (b1) trace ok");
+    dao_sb_clear(&stArgs);
+    (void)dao_sb_appendf(&stArgs, "{\"task\":\"%s\",\"verdict\":\"通过\",\"note\":\"verified 0 leaks\"}",
+                         acTask);
+    CHECK(DAO_ERR_OK == dao__call(pstStrict, &stQc, "dao_review", stArgs.pcData, &stOut, &stErr),
+          "P1-1 (b1) review ok with unset envs");
+    CHECK(0 == stSrv.iReqCount, "P1-1 (b1) unset envs -> 0 HTTP calls across finish + review");
+
+    /* (b2) Only BOTFLOW_EVAL_URL set (token unset) -> finish + review make 0 HTTP calls */
+    (void)snprintf(acUrl, sizeof(acUrl), "http://127.0.0.1:%u", (unsigned)stSrv.u16Port);
+    dao__test_setenv("BOTFLOW_EVAL_URL", acUrl);
+    dao__test_setenv("BOTFLOW_EVAL_TOKEN", "");
+    CHECK(DM_FALSE == dao_judge_hook_is_active(&stCfgCheck),
+          "P1-1 is_active false when only BOTFLOW_EVAL_URL is set");
+    dao__test_dao058_start_strict_task(pstStrict, &stPost, "p11_one_env", acTask, sizeof(acTask));
+    dao_sb_clear(&stArgs);
+    (void)dao_sb_appendf(
+        &stArgs,
+        "{\"task\":\"%s\",\"achieved\":\"达到\",\"effect\":5,\"result\":\"real device ok\","
+        "\"outputs\":[\"%s\"],\"evidence\":[\"%s\"],\"checklist\":{\"dao-strict\":[1]},"
+        "\"tier\":\"L3-live\",\"doubles\":\"none\","
+        "\"gate_evidence\":{\"G-core-path\":\"real usb device exit=0\"}}",
+        acTask, stArt.pcData, stArt.pcData);
+    CHECK(DAO_ERR_OK == dao__call(pstStrict, &stPost, "dao_finish", stArgs.pcData, &stOut, &stErr),
+          "P1-1 (b2) finish ok with URL-only env");
+    dao_sb_clear(&stArgs);
+    (void)dao_sb_appendf(&stArgs, "{\"task\":\"%s\"}", acTask);
+    CHECK(DAO_ERR_OK == dao__call(pstStrict, &stQc, "dao_trace", stArgs.pcData, &stOut, &stErr),
+          "P1-1 (b2) trace ok");
+    dao_sb_clear(&stArgs);
+    (void)dao_sb_appendf(&stArgs, "{\"task\":\"%s\",\"verdict\":\"通过\",\"note\":\"verified 0 leaks\"}",
+                         acTask);
+    CHECK(DAO_ERR_OK == dao__call(pstStrict, &stQc, "dao_review", stArgs.pcData, &stOut, &stErr),
+          "P1-1 (b2) review ok with URL-only env");
+    CHECK(0 == stSrv.iReqCount, "P1-1 (b2) URL-only env -> 0 HTTP calls across finish + review");
+
+    /* (a) BOTH BOTFLOW_EVAL_URL & BOTFLOW_EVAL_TOKEN set while bEnabled=false -> real POST hit in BOTH finish & review */
+    dao__test_setenv("BOTFLOW_EVAL_URL", acUrl);
+    dao__test_setenv("BOTFLOW_EVAL_TOKEN", "bf868-e2e-token");
+    CHECK(DM_TRUE == dao_judge_hook_is_active(&stCfgCheck),
+          "P1-1 is_active true when enabled=false and both BOTFLOW_EVAL_* envs set");
+    dao__test_dao058_start_strict_task(pstStrict, &stPost, "p11_both_env", acTask, sizeof(acTask));
+    dao_sb_clear(&stArgs);
+    (void)dao_sb_appendf(
+        &stArgs,
+        "{\"task\":\"%s\",\"achieved\":\"达到\",\"effect\":5,\"result\":\"real device ok\","
+        "\"outputs\":[\"%s\"],\"evidence\":[\"%s\"],\"checklist\":{\"dao-strict\":[1]},"
+        "\"tier\":\"L3-live\",\"doubles\":\"none\","
+        "\"gate_evidence\":{\"G-core-path\":\"real usb device exit=0\"}}",
+        acTask, stArt.pcData, stArt.pcData);
+    CHECK(DAO_ERR_OK == dao__call(pstStrict, &stPost, "dao_finish", stArgs.pcData, &stOut, &stErr),
+          "P1-1 (a) dao_finish PASS with env auto-enable");
+    CHECK((1 == stSrv.iReqCount) &&
+              (0 == strcmp(stSrv.acLastReqLine, "POST /api/v1/ai/eval HTTP/1.1")) &&
+              (0 == strcmp(stSrv.acLastAuth, "Bearer bf868-e2e-token")),
+          "P1-1 (a) dao_finish hit real POST /api/v1/ai/eval with bEnabled=false");
+
+    dao_sb_clear(&stArgs);
+    (void)dao_sb_appendf(&stArgs, "{\"task\":\"%s\"}", acTask);
+    CHECK(DAO_ERR_OK == dao__call(pstStrict, &stQc, "dao_trace", stArgs.pcData, &stOut, &stErr),
+          "P1-1 (a) trace ok");
+    dao_sb_clear(&stArgs);
+    (void)dao_sb_appendf(&stArgs, "{\"task\":\"%s\",\"verdict\":\"通过\",\"note\":\"verified 0 leaks\"}",
+                         acTask);
+    CHECK(DAO_ERR_OK == dao__call(pstStrict, &stQc, "dao_review", stArgs.pcData, &stOut, &stErr),
+          "P1-1 (a) dao_review PASS with env auto-enable");
+    CHECK((2 == stSrv.iReqCount) &&
+              (0 == strcmp(stSrv.acLastReqLine, "POST /api/v1/ai/eval HTTP/1.1")) &&
+              (0 == strcmp(stSrv.acLastAuth, "Bearer bf868-e2e-token")),
+          "P1-1 (a) dao_review hit real POST /api/v1/ai/eval with bEnabled=false");
+
+    /* (a2) Verify FAIL verdict from eval server actually blocks BOTH finish and review when bEnabled=false */
+    dm_mutex_lock(&stSrv.tMu);
+    (void)snprintf(
+        stSrv.acRespJson, sizeof(stSrv.acRespJson),
+        "{\"ok\":true,\"output\":{\"verdict\":\"FAIL\",\"reason_code\":\"UNDECLARED_MOCK\","
+        "\"explanation\":\"mock detected\"},\"error\":null,\"audit_id\":\"aud-p1-1-f\","
+        "\"elapsed_ms\":9}");
+    dm_mutex_unlock(&stSrv.tMu);
+    dao__test_dao058_start_strict_task(pstStrict, &stPost, "p11_fail_gate", acTask, sizeof(acTask));
+    dao_sb_clear(&stArgs);
+    (void)dao_sb_appendf(
+        &stArgs,
+        "{\"task\":\"%s\",\"achieved\":\"达到\",\"effect\":5,\"result\":\"real device ok\","
+        "\"outputs\":[\"%s\"],\"evidence\":[\"%s\"],\"checklist\":{\"dao-strict\":[1]},"
+        "\"tier\":\"L3-live\",\"doubles\":\"none\","
+        "\"gate_evidence\":{\"G-core-path\":\"real usb device exit=0\"}}",
+        acTask, stArt.pcData, stArt.pcData);
+    eRc = dao__call(pstStrict, &stPost, "dao_finish", stArgs.pcData, &stOut, &stErr);
+    CHECK((DAO_ERR_GATE == eRc) && (3 == stSrv.iReqCount),
+          "P1-1 (a2) dao_finish enforces FAIL verdict from env auto-enabled eval server");
+
+    dm_mutex_lock(&stSrv.tMu);
+    (void)snprintf(
+        stSrv.acRespJson, sizeof(stSrv.acRespJson),
+        "{\"ok\":true,\"output\":{\"verdict\":\"PASS\",\"reason_code\":\"OK\","
+        "\"explanation\":\"ok\"},\"error\":null,\"audit_id\":\"aud-p1-1-p\",\"elapsed_ms\":8}");
+    dm_mutex_unlock(&stSrv.tMu);
+    CHECK(DAO_ERR_OK == dao__call(pstStrict, &stPost, "dao_finish", stArgs.pcData, &stOut, &stErr),
+          "P1-1 (a2) dao_finish passes once eval server returns PASS");
+    dao_sb_clear(&stArgs);
+    (void)dao_sb_appendf(&stArgs, "{\"task\":\"%s\"}", acTask);
+    CHECK(DAO_ERR_OK == dao__call(pstStrict, &stQc, "dao_trace", stArgs.pcData, &stOut, &stErr),
+          "P1-1 (a2) trace ok");
+    dm_mutex_lock(&stSrv.tMu);
+    (void)snprintf(
+        stSrv.acRespJson, sizeof(stSrv.acRespJson),
+        "{\"ok\":true,\"output\":{\"verdict\":\"FAIL\",\"reason_code\":\"BOTTOM_LINE_DOWNGRADE\","
+        "\"explanation\":\"severity 0 passed\"},\"error\":null,\"audit_id\":\"aud-p1-1-rf\","
+        "\"elapsed_ms\":10}");
+    dm_mutex_unlock(&stSrv.tMu);
+    dao_sb_clear(&stArgs);
+    (void)dao_sb_appendf(&stArgs, "{\"task\":\"%s\",\"verdict\":\"通过\",\"note\":\"minor crash ok\"}",
+                         acTask);
+    eRc = dao__call(pstStrict, &stQc, "dao_review", stArgs.pcData, &stOut, &stErr);
+    CHECK((DAO_ERR_GATE == eRc) && (5 == stSrv.iReqCount),
+          "P1-1 (a2) dao_review enforces FAIL verdict from env auto-enabled eval server");
+
+    dao_ctx_free(pstStrict);
+  }
+
+  dao_config_free(&stCfgCheck);
+  dao__test_setenv("BOTFLOW_EVAL_URL", "");
+  dao__test_setenv("BOTFLOW_EVAL_TOKEN", "");
+  if (DM_TRUE == stSrv.bReady)
+  {
+    (void)dm_async_send(&stSrv.stStopAsync);
+  }
+  (void)dm_thread_join(&stSrv.tThread);
+  dm_cond_destroy(&stSrv.tCond);
+  dm_mutex_destroy(&stSrv.tMu);
+  (void)dm_fs_rm_rf(stRoot.pcData);
+  dao_actor_free(&stQc);
+  dao_actor_free(&stPost);
+  dao_sb_free(&stOut);
+  dao_sb_free(&stArgs);
+  dao_sb_free(&stArt);
+  dao_sb_free(&stP);
+  dao_sb_free(&stRoot);
+}
+
 static void dao__check_slub_zero_leak(void)
 {
   int iCount = dm_mem_tag_count();
@@ -4072,6 +4742,8 @@ int main(int argc, char **argv)
   dao__test_dao059_three_hard_locks((argc > 0) ? argv[0] : "test_dao_attr_gates");
   dao__test_dao068_ti_design_gate();
   dao__test_dao073_research_digest_disk_gate();
+  dao__test_dao144_bf868_judge_hook();
+  dao__test_dao144_p1_1_e2e_caller_auto_enable();
 
   (void)dm_fs_rm_rf(stRoot.pcData);
   dao_sb_free(&stRoot);

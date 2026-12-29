@@ -13,8 +13,8 @@ preconditions:
   - 已扫描 yong/ 确认无现成可复用的业务流
   - 具备查阅权威一手资料的条件，且框架已解锁允许执行 dao init-flow
 lifecycle: 在用
-version: 9
-derived_from: fa-ti-flow-bootstrap v8；v9（DAO-073）去四处同义复读降压至 ~74% 守 <85%，同步 G-research-digest 磁盘非空校验，硬核 0 蒸发
+version: 10
+derived_from: fa-ti-flow-bootstrap v8；v9（DAO-073）去复读降压至 ~74% 守 <85%，同步 G-research-digest 磁盘非空校验，硬核 0 蒸发；v10（DAO-149/S1228-211256）开局接入补齐 AGENTS.md 三栏 AI 融合整理
 ---
 # fa-ti-flow-bootstrap 新领域业务流冷启动与开流法
 
@@ -32,6 +32,7 @@ derived_from: fa-ti-flow-bootstrap v8；v9（DAO-073）去四处同义复读降�
    - **三段图文 + 势库解耦**：正式势卡按 **① 时序图（带体层独立泳道）→ ② 流程图 → ③ 大白话** 排版；阴类写死精确卡号，阳类写稳定入口道卡 + 目的锚点。
 4. **必调 `dao init-flow` 一键建骨架**：解锁框架后原子生成三档、`lib/`、`config.toml`、`SKILL.md` 与 `README.md`，严禁手搓。
 5. **最小种子卡（6–10 张）+ `v1/v2` 边界 + 1 轮 `A/B/C` + 3 道硬验收**：过调研闸先建 6–10 张卡，明标 `v1 种子骨架` / `v2 得神版`（未全目深挖诚实标 `v1 骨架`，不冒充终极版；全目取神并过实战升 `v2 得神版`）；压 1 轮 `A/B/C` 拍板，过 3 道验收即入实战。
+6. **开局接入 `AGENTS.md` 三栏 AI 融合整理（`S1228-211256`）**：首次在新仓/本机接入 `dao` 只要目标已有块外非空用户规则——**无论 `scripts/install.{ps1,sh}` 是否输出 `[ACTION_REQUIRED: AGENTS_RECONCILE]`（如既有未纳管用户规则 `updated=0` 不触发安装横幅）**——AI 都须**主动独立**逐条审阅块内外规则（严禁静默删用户规则或机械追加致大脑割裂），输出三栏对照表（`明确重复 / 冲突或拿不准 / 用户独有保留`）呈用户确认，经拍板后更新块外并跑 `dao inject-agents --sync-hosts` 同步全部宿主正本。
 
 ## 执行清单
 
@@ -41,7 +42,8 @@ derived_from: fa-ti-flow-bootstrap v8；v9（DAO-073）去四处同义复读降�
 4. 继承 `shi-ti-base-roles` 写总流程势、四维岗位势与 L0 默认包（三段图文）
 5. 起草 6–10 张种子卡（定级 `v1/v2`，守做法·二），压 1 轮 `A/B/C` 拍板
 6. 过 3 道硬验收：`dao --flow <flow> check`、`dao oss-check` 与模拟闭环（见做法·一）
-7. 全绿即入实战，靠真实轨迹对账长卡演进
+7. 开局接入只要存在块外非空用户规则（无论是否触发 `[ACTION_REQUIRED: AGENTS_RECONCILE]`，含未纳管既有规则 `updated=0`），AI 均须主动独立按原则 6 出三栏融合对照表（`明确重复 / 冲突或拿不准 / 用户独有保留`）请用户确认，更新块外后跑 `dao inject-agents --sync-hosts`（`S1228-211256`）
+8. 全绿即入实战，靠真实轨迹对账长卡演进
 
 ## AI 做不到的
 

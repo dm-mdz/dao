@@ -352,9 +352,22 @@ typedef struct dao_cfg_gate
   bool_t bRequireStructuredProblemOnFail; /* review pass=false 强检结构化问题（默认关闭，DAO-080/127） */
   bool_t bBlockP2OnlyFail;                /* 禁止纯 P2 小问题退回卡停流水线（默认关闭，DAO-127） */
   uint32 u32MaxReworkRounds;              /* P1 返工上限（C 默认 2，生产 3，DAO-097/127） */
-  uint32 u32P0MaxReworkRounds;            /* P0 返工直报用户上限（默认 2，DAO-127） */
-  uint32 u32DirectorMaxUnlocks;           /* 总监自主 R3 解锁最大次数（C 默认 0，生产 1，DAO-127） */
+  uint32 u32P0MaxReworkRounds;            /* P0 同根因/无鉴证直报用户上限（默认 2，DAO-127/136） */
+  uint32 u32P0HardCeilingRounds;          /* P0 不同根因总轮次硬顶（C 默认 0=关闭，生产 4，DAO-136） */
+  uint32 u32DirectorMaxUnlocks;           /* 总监自主 P1 R3 解锁最大次数（C 默认 0，生产 1，DAO-127） */
+  uint32 u32DirectorMaxP0NewRootUnlocks;  /* 总监 P0 质检鉴证新根因解锁上限（C 默认 0，生产 2，DAO-136） */
   double dReworkOverlapThreshold;         /* 隐式返工路径重合阈值（默认 0.50，DAO-097） */
+  uint32 u32MaxActiveCarriages;           /* Gate 1a：常态活跃施工车厢上限（0=关，code-flow=5，DAO-142） */
+  uint32 u32MaxActiveCarriagesSprint;     /* Gate 1a：Boss S-* 冲刺车厢上限（0=关，code-flow=9，DAO-142） */
+  uint32 u32MaxWorktrees;                 /* Gate 1b：常态车次节拍工作区上限（1+3+1=5，0=关，DAO-142） */
+  uint32 u32MaxWorktreesSprint;           /* Gate 1b：Boss S-* 长任务节拍上限（1+5+1=7，0=关，DAO-142） */
+  uint32 u32MaxIntegrationBranches;       /* Gate 1c：未合入本地集成分支上限（0=关，code-flow=1，DAO-142） */
+  uint32 u32RcCutTrainLimit;              /* Gate 2：常态满 N 车次过 S5a 须打 RC（0=关，code-flow=3，DAO-142） */
+  uint32 u32RcCutTrainLimitSprint;        /* Gate 2：Boss S-* 放宽上限（0=关，code-flow=5，DAO-142） */
+  bool_t bTrackerCheckOnStart;            /* Gate 3a：编码/返修开单实时 Tracker 校验（默认关，DAO-142） */
+  uint32 u32TrackerTimeoutMs;             /* Gate 3a：Tracker HTTP 超时毫秒数（默认 1500，上限 2000，DAO-142） */
+  uint32 u32S5aMergeBacklogLimit;         /* Gate 4a：同 episode S5a 未合积压上限（0=关，code-flow=2，DAO-142） */
+  bool_t bVerifyWorktreeCleanupOnFinish;  /* Gate 4b：合入/发版交账硬验 worktree 清理（默认关，DAO-142） */
   dao_stage_cards_st *pstReqList;    /* 阶段必选卡映射表 */
   size_t uReqLen;                    /* 阶段必选卡条数 */
 } dao_cfg_gate_st;
@@ -383,6 +396,15 @@ typedef struct dao_cfg_model_eval
   double dWeakMismatchRate; /* 言行偏差率偏高阈值（默认 0.35） */
   double dWeakScore;        /* 模型综合能力分告警阈值（默认 55.0） */
 } dao_cfg_model_eval_st;
+
+/* 可选通用 AI 语义评估钩子配置（[judge_hook]，默认关闭零外依，DAO-144 / BF-868） */
+typedef struct dao_cfg_judge_hook
+{
+  bool_t bEnabled;     /* 默认 false，0 网络零外部依赖 */
+  char *pcEndpoint;    /* 默认 ""；优先读取 env BOTFLOW_EVAL_URL > DAO_JUDGE_HOOK_URL > endpoint */
+  uint32 u32TimeoutMs; /* 默认 5000ms，钳制 500..15000ms */
+  bool_t bFailClosed;  /* 默认 false：不可达/超时/ABSTAIN 时降级确定性校验并输出 JUDGE_HOOK_FALLBACK */
+} dao_cfg_judge_hook_st;
 
 /* 常用卡加权条目（[[search.favorites]]） */
 typedef struct dao_cfg_fav
@@ -460,8 +482,13 @@ typedef struct dao_cfg_score
   double dBandOk;                /* 可用阈值（60.0） */
   double dBandDoubt;             /* 存疑阈值（40.0） */
   double dHyst;                  /* 换档滞后（3.0） */
-  uint64 u64LongUnusedDays;      /* 很久没用提醒天数（60） */
-  uint8 u8GoodEffect;            /* 好评效果分门槛（4） */
+  uint64 u64LongUnusedDays;         /* 很久没用提醒天数（60） */
+  uint8 u8GoodEffect;               /* 好评效果分门槛（4） */
+  bool_t bRequireExtForGood;        /* 好用档必须有至少 1 次外评（默认 false 兼容旧测试） */
+  double dNaPenaltyBelow;           /* 清单适用度低于该阈值扣 USE 维（默认 0.0 关闭，保创意流） */
+  uint32 u32LongUnusedMinFlowTasks; /* 未用告警最少完工任务门槛（默认 0） */
+  uint32 u32LongUnusedTaskWindow;   /* 未用告警双时钟任务窗口（默认 0 关闭） */
+  bool_t bLongUnusedFlowOwnedOnly;  /* 仅统计当前流所属域卡片未用（默认 false） */
 } dao_cfg_score_st;
 
 /* 问题等级四问配置（[problems]） */
@@ -561,6 +588,7 @@ typedef struct dao_config
   dao_cfg_evolve_st stEvolve;        /* [evolve] + [approval_settings] */
   dao_cfg_ctx_health_st stCtxHealth; /* [context_health] 上下文水位双阈值 */
   dao_cfg_model_eval_st stModelEval; /* [model_eval] 模型体检阈值 */
+  dao_cfg_judge_hook_st stJudgeHook; /* [judge_hook] 可选通用语义评估钩子（DAO-144） */
   bool_t bGuardLocked;               /* [guard].locked 团队级框架加锁标记 */
   dao_sv_st stBottomLine;            /* [problems].bottom_line */
   dao_sv_st stRoleOrder;             /* [export].role_order */
@@ -1227,6 +1255,7 @@ typedef struct dao_problem_report
   char *pcStep;          /* AI 做不到的步骤 */
   char *pcProblemType;   /* 问题类型 */
   char *pcLevel;         /* 显式分级（小/中/严重，DAO-127） */
+  char *pcRootCauseKey;  /* 可选规范根因键（DAO-136，供 P0 不同根因鉴证） */
   double dConfidence;    /* 把握度 */
   bool_t bHasConfidence; /* 是否有把握度 */
   dao_answers_st stAns;  /* 等级四问 */
@@ -1321,6 +1350,8 @@ typedef struct dao_task
   char *pcSubtask;                 /* 小任务名 */
   char *pcGoal;                    /* 目标 */
   char *pcStage;                   /* 阶段（S4/S5 等） */
+  char *pcWorkClass;               /* 确定性任务分类：coding|readonly|closure|rc_cut|p0_hotfix（DAO-144） */
+  char *pcActorTier;               /* 确定性岗位层级：director|foreman|worker（DAO-144） */
   dao_task_kind_et eKind;          /* 固定 / 创新 */
   dao_flow_mode_et eFlow;          /* 逐层 / 往上带 */
   char *pcDomain;                  /* 用 / 体 */
@@ -1381,6 +1412,8 @@ typedef struct dao_task
   bool_t bStartGitExplicitCwd;         /* QC 开单时是否显式传入 work_cwd（DAO-121） */
   char *pcStartGitTop;                 /* 规范化起点 git toplevel 路径（防跨仓冒充，DAO-121） */
   char *pcStartGitHead;                /* 起点 HEAD commit sha 或 "UNBORN"（防 commit 隐匿改动，DAO-121） */
+  char *pcStartGitProbeError;          /* 起点探针失败原因码（G1227-220726 / DAO-144） */
+  char *pcStartGitProbePath;           /* 起点探针失败精确相对路径（G1227-220726 / DAO-144） */
   dao_kvlist_st stStartGitDirtyHashes; /* path -> "<XY>[:<mode>:<idx_oid>]:<wt_sha256|DELETED>" */
 } dao_task_st;
 
@@ -1402,6 +1435,7 @@ typedef struct dao_review
   uint8 u8Rating;                  /* 可选评分 1..5 */
   bool_t bHasRating;               /* 是否有评分 */
   bool_t bSevere;                  /* 是否严重 */
+  bool_t bPriorP0Closed;           /* 质检鉴证：前序 P0 已闭环且当前为新根因（DAO-136） */
   bool_t bTolerated;               /* 是否显式容忍下行放行（DAO-127） */
   char *pcToleranceRef;            /* 容忍凭证 S-*（DAO-127） */
   char *pcToleratedOrigReview;     /* 被容忍覆盖的原失败评价 R-*（DAO-127） */
@@ -1409,6 +1443,7 @@ typedef struct dao_review
   bool_t bHasProblem;                      /* 是否含主问题 */
   dao_problem_report_st *pstExtraProblems; /* 额外结构化问题列表（problems[1..N]，DAO-080） */
   size_t uExtraProblemsLen;                /* 额外结构化问题条数 */
+  bool_t bExtraProblemsTruncated;          /* 折叠额外问题列表时 OOM 截断（DAO-136） */
   char *pcNote;                            /* 备注 */
 } dao_review_st;
 
@@ -1616,6 +1651,8 @@ typedef struct dao_trace_snapshot
   bool_t bGitExplicitCwd;         /* 交账时是否显式传入 work_cwd（DAO-121） */
   char *pcGitTop;                 /* 交账时规范化 git toplevel 路径（DAO-121） */
   char *pcGitHead;                /* 交账时 HEAD commit sha 或 "UNBORN"（DAO-121） */
+  char *pcGitDirtyProbeError;     /* 交账时探针失败原因码（G1227-220726 / DAO-144） */
+  char *pcGitDirtyProbePath;      /* 交账时探针失败精确相对路径（G1227-220726 / DAO-144） */
   dao_kvlist_st stGitDirtyHashes; /* 交账时 path -> "<XY>[:<mode>:<idx_oid>]:<wt_sha256|DELETED>" */
 } dao_trace_snapshot_st;
 
@@ -1658,6 +1695,7 @@ typedef struct dao_state
   int64 i64LastTs;              /* 末事件时间戳 */
   bool_t bHasLastTs;            /* 是否有末事件 */
   size_t uEvents;               /* 折叠事件总数 */
+  bool_t bReviewFoldTruncated;  /* 折叠评价或额外问题列表时 OOM 截断（DAO-136） */
   dao_sv_st stBadLines;         /* 加载阶段跳过坏行 */
   struct dao_state_idx *pstIdx; /* DM 侵入式红黑树索引（tasks/judgs/gaps/drafts/settled） */
 } dao_state_st;
@@ -1784,6 +1822,8 @@ typedef struct dao_score_ev
   bool_t bFix;
   bool_t bRevise;
   bool_t bInflate;
+  bool_t bHasNaPenalty;
+  double dNaPenalty;
 } dao_score_ev_st;
 
 /* 单卡贝叶斯评分引擎状态 */
@@ -1849,6 +1889,9 @@ dao_err_code_et dao_score_compute(dm_in const dao_lib_st *pstLib,
 const dao_card_score_st *dao_scores_find(dm_in const dao_scores_st *pstScores,
                                          dm_in const char *pcCardId);
 void dao_scores_free(dm_io dao_scores_st *pstScores);
+
+/* 确定性判定 problem.card 是否显式声明「无卡责任」（none/impl/impl_bug/no_card/无卡责任/无） */
+bool_t dao_attr_is_explicit_none(dm_in const char *pcCard);
 
 /* ==========================================================================
  * 统一核心服务调度（dao_service.c）— CLI / MCP / HTTP 唯一入口
@@ -1979,6 +2022,32 @@ typedef struct dao_inject_res
 dao_err_code_et dao_inject_agents(dm_in const char *pcTargetPath, dm_in bool_t bCheckOnly,
                                   dm_out dao_inject_res_st *pstRes, dm_out dao_error_st *pstErr);
 
+/* 同机多宿主全局规则审计与无损同步结果（DAO-145 S1228-061314） */
+typedef struct dao_inject_host_audit
+{
+  uint32 u32HostsFound;    /* 同机实际存在的宿主全局规则文件数（.gemini/.claude/.codex） */
+  uint32 u32ManagedHosts;  /* 其中已含合法配对 dao:begin..end 托管块的文件数 */
+  uint32 u32Updated;       /* sync-hosts 实际原地刷新托管块的文件数 */
+  uint32 u32Conflicts;     /* 检出的残留冲突规则文件数 */
+  bool_t bParityOk;        /* 多端块外个人规则整文件逐字节一致性是否通过 */
+  bool_t bBlocksUpToDate;  /* 已含托管块是否全部为最新正本 */
+  char acBlockSha12[13];   /* 规范 15127B 托管块 SHA-256 前 12 位（未托管或过期时为空串） */
+  char acOutsideSha12[13]; /* 一致块外个人规则 SHA-256 前 12 位（漂移或无宿主时为空串） */
+} dao_inject_host_audit_st;
+
+/* 宿主机级冲突扫描 + 同机三端块外整文件一致性硬检 + 可选托管块新鲜度校验 */
+dao_err_code_et dao_inject_host_audit(dm_in const char *pcHomeOverride,
+                                      dm_in bool_t bCheckManagedBlocks,
+                                      dm_out dao_inject_host_audit_st *pstRes,
+                                      dm_out dao_sb_st *pstDetailOut,
+                                      dm_out dao_error_st *pstErr);
+
+/* 无损升级同机已含合法 dao 托管块的宿主全局规则文件（冲突/漂移前置 fail-closed 零写入） */
+dao_err_code_et dao_inject_sync_hosts(dm_in const char *pcHomeOverride,
+                                      dm_out dao_inject_host_audit_st *pstRes,
+                                      dm_out dao_sb_st *pstDetailOut,
+                                      dm_out dao_error_st *pstErr);
+
 /* 一键确定性体检（dao doctor，返回 JSON 字符串缓冲，由调用方 dao_sb_free） */
 dao_err_code_et dao_doctor_run(dm_in const char *pcRoot, dm_in const char *pcFlow,
                                dm_in const char *pcBinPath, dm_out dao_sb_st *pstOutJson,
@@ -1995,6 +2064,33 @@ typedef struct dao_doctor_opt
 
 dao_err_code_et dao_doctor_run_ex(dm_in const dao_doctor_opt_st *pstOpt,
                                   dm_out dao_sb_st *pstOutJson, dm_out bool_t *pbHealthy);
+
+/* 卡库只读体检轻量摘要（DAO-147：dao report kind=卡库体检 / dao queue / dao doctor 单点复用） */
+typedef struct dao_card_health_summary
+{
+  size_t uWeakOrDeclining;
+  size_t uHighNaClauses;
+  size_t uUnusedActive;
+  size_t uTrialReady;
+  size_t uStaleJudgments;
+  size_t uActionableTotal;
+  bool_t bEarlyExit;
+  char acVerdict[16];
+  char acOneLiner[256];
+} dao_card_health_summary_st;
+
+/* 零重复磁盘 I/O：从已加载状态与评分计算单流卡库体检摘要 */
+void dao_card_health_summary_from_state(dm_in const dao_lib_st *pstLib,
+                                        dm_in const dao_state_st *pstState,
+                                        dm_in const dao_config_st *pstCfg,
+                                        dm_in const dao_scores_st *pstScores,
+                                        dm_in const char *pcFlow,
+                                        dm_out dao_card_health_summary_st *pstOut);
+
+/* 本地只读探测指定流的卡库体检摘要（0 写盘、0 网络，供 dao doctor 复用） */
+dao_err_code_et dao_card_health_probe(dm_in const char *pcRoot, dm_in const char *pcFlow,
+                                      dm_out dao_card_health_summary_st *pstOut,
+                                      dm_out dao_error_st *pstErr);
 
 /* ==========================================================================
  * 关联防漏改检查引擎（dao_couple.c，DAO-049：LINT.IfChange + coupled.toml）

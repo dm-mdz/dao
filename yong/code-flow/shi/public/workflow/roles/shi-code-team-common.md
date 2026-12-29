@@ -13,8 +13,8 @@ preconditions:
   - 已收到明确边界、可执行 Done means 与零重叠白名单目录的派单
   - 已加载 code-flow 技能，且可用本岗身份访问 dao CLI 或 MCP
 lifecycle: 在用
-version: 15
-derived_from: 继承 shi-code-team 与 shi-ti-base-common（v14）；v15（DAO-131）清零自造黑话、统一第X车次与A/B/C车厢命名、对齐三层分支与按分级裁决
+version: 17
+derived_from: 继承 shi-code-team 与 shi-ti-base-common（v14–v16 含 4 项机械硬拦）；v17（DAO-145）单点收敛 6 维代码评审指针自查表（含公共接口零私活，禁跨岗抄写）
 ---
 # shi-code-team-common 研发岗位通用施工基线
 
@@ -34,7 +34,7 @@ sequenceDiagram
     else 阳类创新步
         P->>DAO: 带入口道卡与本步目的调 dao search（自动按 roles 过滤与偏好包置顶）
     end
-    P->>Tool: 先亮假设定简案并列步骤→验证项，在固定工作区车厢分支守最小 diff 并跑齐本栈门禁
+    P->>Tool: 先亮假设定简案并列步骤→验证项，在车次共享工作区守最小 diff 并跑齐本栈门禁
     Tool-->>P: 返回真实退出码、diff 统计与内存/实图证据
     P->>DAO: 调一步 dao finish 提交不可变快照路径、门禁证据与自查结论
     DAO-->>P: 自动采集实时对话量、累计压缩次数、真实轨迹与言行对账（核查无 MISMATCH）
@@ -46,7 +46,7 @@ sequenceDiagram
 ```mermaid
 flowchart TD
     C0["核对派单：白名单、刻意省略项、禁削弱测试、Done means；有歧义先亮假设与选项问清【阴】"] --> C1["开 dao 任务：阴类用 select-chain 写死卡链 / 阳类带入口锚点 search【阴】"]
-    C1 --> C2["在专属固定工作区车厢分支按极简方案施工：多步列步骤→验证项，日常改码守最小 diff【阴】"]
+    C1 --> C2["在车次共享工作区（上限 5/7）按极简方案施工：多步列步骤→验证项，日常改码守最小 diff【阴】"]
     C2 --> C3["跑 git diff 专项自查：0 越界、0 删弱旧断言、日常任务每行可追溯本次需求且 0 顺手重构【阴】"]
     C3 --> C4["跑齐本栈 qi-code-build-gates：-Werror、单测、内存检、格式与静态门禁【阴】"]
     C4 --> C5{"门禁与真实运行证据是否 100% 绿灯？"}
@@ -58,9 +58,9 @@ flowchart TD
 
 ## 原则
 
-1. **派单缺要素先补齐，严守固定工作区、目标干线（`$B = proj/<项目名>` 或 `trunk`）5 步双关与安全点抢占**：
+1. **派单缺要素先补齐，严守 1 项目 1 共享支 + 车次共享工作区（`5/7`）、目标干线（`$B = proj/<项目名>` 或 `trunk`）5 步双关与安全点抢占**：
    - 开工前核车厢任务卡含「`≤ 60` 行契约+`file:line` 锚点、目标/省略项、零重叠白名单、可执行 `Done means`、回报三栏」（禁喂全本白板）；涉 `> 15` 文件/`≥ 2` 无耦合子目录走 `fa-code-wbs-concurrency` 同岗复制分槽并发。
-   - **1 人 1 固定命名工作区**（`≤ 活跃研发数 N`，禁按单无限新开；弹性槽退役即删），仅改白名单文件；常规车次在 `proj/<项目名>` 下切 `feat/t<N>-<单号>`、日常小修切 `fix/<单号>`（不再另建额外聚合分支）。
+   - **1 项目 1 共享支 + 1 车次 1 共享工作区**（上限 `5/7 = 1 主仓 + 3/5 车次 + 1 wt-qc`，废除按人/按单/按返修/按 SHA 增殖，受 `[GATE1_WORKTREE_QUOTA]` 硬拦）；同车互斥白名单就地编辑共享编译并序列化 `git add/commit` 防 `.git/index.lock`，短命 ref（如 `feat/t<N>-<单号>`）/detached HEAD 过双关直合唯一共享支（小修 `fix/<单号>`），不再另建长期集成分支（`[GATE1_INTEGRATION_BRANCH_CAP]`）。
    - **5 步双关与不可变快照交接即释放**（详 `shu-code-worktree-merge` 与 `fa-code-batch-train`）：拉最新目标干线 `origin/$B`（项目车次为 `origin/proj/<项目名>`，仅 `trunk` 日常小修为 `origin/trunk`）施工 → 编过+L1 通过并过 `require-ancestor origin/$B` 导出 `build/` 外不可变快照清单后立刻切下个独立车厢禁坐等 → 遇在途车次打回在安全点用单槽命名 `git stash push -u -m "wip/<branch>/<task>"`（**明禁裸 `wip:` 提交**）切回原分支原会话修净再续 → 独立 QC+QA 双关全过方合入目标干线 `$B`（项目车次合 `proj/<项目名>` 待 `S5b` 全端验收后再反合 `trunk`，仅 `trunk` 日常小修直合 `trunk`）；**永久禁研发直推 `main`/公网或擅改受控底座**。
 2. **阴阳两类选卡 + 高效减负**：
    - **阴类固定步**按精确卡号用 `dao select-chain` 一次选齐四层（重复同类用 `dao reuse`）；
@@ -79,9 +79,9 @@ flowchart TD
 
 1. 核派单（白名单、省略项、禁削弱测试、`Done means`、基准端清单）；有歧义亮假设问清；升级/修 Bug 前轻扫目标模块日志暗病（豁免明标）
 2. 调 `dao start-task`（阴类 `select-chain` / 阳类 `search`）；多步改码先列 `[步骤] -> 验证：[检查项]`
-3. 在固定命名工作区基于目标干线 `origin/$B` 切 `feat/t<N>-<单号>`（项目车次为 `origin/proj/<项目名>`）或 `fix/<单号>`（`trunk` 日常小修为 `origin/trunk`） 施工（日常守最小 diff、降熵清旧、有参考端 1:1 守清单）
+3. 在车次共享工作区（`5/7`）基于唯一共享干线 `origin/$B` 用短命 ref/detached HEAD（小修 `fix/<单号>`）施工，按白名单序列化 `git add/commit`（日常守最小 diff、降熵清旧、有参考端 1:1 守清单）
 4. 交回前跑 `git diff` 自查（0 越界/删弱旧断言、每行可溯）与高观测 L0–L3 DFX 自检
-5. 机械检索合成批量脚本 1 轮出果；调试跑定向单测，交测/收口合最新目标干线 `origin/$B`（项目车次为 `origin/proj/<项目名>`，仅 `trunk` 日常小修为 `origin/trunk`）过 `dao-code verify --cwd . --require-ancestor origin/$B --max-worktrees <K>` 与本栈 `qi-code-build-gates` 留退出码与输出
+5. 机械检索合成批量脚本 1 轮出果；调试跑定向单测，交测/收口合最新 `origin/$B` 过 `dao-code verify --cwd . --require-ancestor origin/$B --max-worktrees <5|7>` 与 `qi-code-build-gates`（合后 `git worktree remove --force && git worktree prune` 清槽防 `[GATE4_WORKTREE_CLEANUP_INCOMPLETE]`）留退出码与输出
 6. 调一步 `dao finish`（附真实门禁证据与不可变快照清单），落盘交接单并交 `≤ 20` 行三栏回报，立刻切下个独立车厢（遇返修用单槽命名 `stash` 优先抢占切回原会话）
 
 ## AI 做不到的
@@ -97,6 +97,17 @@ flowchart TD
 - **移动端**：`check-mobile`、`dart analyze --fatal-infos`、`flutter test` 全绿 + 实体真机冷启留证。
 - **分技术栈行数红线**：按 `qi-code-build-gates` 5 档上限核单文件/单函数（老文件守棘轮只降不涨，禁硬劈碎文件）。
 - **纯净本机账本适配**：有 `dao-code` 外服同步 `doc/tc/tracker/verify`；纯净本机模式用 `dao` 内置本机账本留证。
+
+### 二、6 维代码评审指针自查表（全研发流唯一正本，供开发自检与架构产后复核，禁跨卡抄写）
+
+| 评审维度 | 必查要点 | 规范正本指针 |
+| --- | --- | --- |
+| 1. 设计与需求对齐 | 忠实实现冻结详设、`AR-xx` 与装配表，0 字段漂移与影子状态 | `fa-code-stage-doc`、`shu-code-state-decouple` |
+| 2. 公共接口与安全 | 公共 API **零调用方私有业务泄漏**、边界验参、分层错误码（禁 `ASSERT`） | `fa-code-design-review`、`shu-code-api-idempotency` |
+| 3. 错误与资源清理 | 全分支释放句柄/内存、`DM_LANE_DB`、`close_cb` 防 UAF、C11 安全编码红线 | `shu-code-dm-foundation`、`shu-code-security-audit-playbook` |
+| 4. 热路径性能 | 0 主线程阻塞 I/O、0 热路径日志风暴、有界队列与超时背压 | `shu-code-minimal-highperf`、`fa-code-design-review` |
+| 5. 可读性与复杂度 | 守 5 档行数/单函数 `≤150L`/嵌套 `≤4`，0 横向压行与跨文件寄养 | `qi-code-build-gates`、`fa-code-macro-qa-audit` |
+| 6. 单测与边界覆盖 | 0 删弱旧断言，补齐负向/边界单测并可独立重放 | `fa-code-testcase-issue`、`shu-code-tc-tracker` |
 
 ## 做到什么算好
 

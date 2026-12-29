@@ -13,15 +13,16 @@ preconditions:
   - 审批主体为有权上游（域架构师/薄主控/用户），严禁执行岗自批
   - 具备可落盘审计凭证路径（dao settled scope=本期 与同血缘 escalation_ref 或提交标记）
 lifecycle: 在用
-version: 4
-derived_from: shu-ti-boundary-whitelist v1–v3（DAO-122/127/130）；v4（DAO-133）限定 6 条仅约束 AI 自主放权并确立用户绝对最高豁免权
+version: 5
+derived_from: shu-ti-boundary-whitelist v1–v4（DAO-122–136）；v5（DAO-147/S1228-184139）仅删卡内重复抄录，冷读零歧义保留全部边界细节
 ---
 # shu-ti-boundary-whitelist 有界动态边界白名单、单点 <= 5 行快速修复通道与 U1 只读收敛放行术
 
 ## 原则
 
-1. **五重有界动态白名单（封闭 4 类枚举）**：仅允许在做法一 4 类封闭枚举内申请临时放权，表外一律拒收或报用户；每次放权须锁定单次上限（Ceiling）、频次顶、互斥熔断与有权审批主体（严禁执行岗自批）。**全阶段（含 U1）统一遵循 `shu-ti-blind-review` 按等级分轨（P0 守 2 轮硬升级禁容忍，P1 第 3 轮交总监裁决），`u1_readonly_doc_converge` 已由 `[director_r3_unlock]` 吸收统一受 `director_max_unlocks=1` 约束，与 `rework_single_round_unlock` 严格互斥不可叠加，单议题/同血缘整期总监额外解锁 `<= 1` 轮（严禁叠跑 R5）**。
-2. **自动过期回收与引擎硬校验**：放权强绑 `task_id`/`episode`，随 `dao finish`/`dao abandon`/车次关闭自动回收，禁跨任务顺延或私写静态白名单；同类边缘连 `>= 2` 批触发走 `dao report-gap` 升级正式规则。单轮熔断解锁必在**末次失败评价后**新录 `scope=本期` `settled` 并在同血缘重试传 `escalation_ref=<S-*>`，由 `dao_rework_gate.c:727-770` 硬校验。
+1. **五重有界动态白名单（封闭 4 类枚举）**：仅允许在做法一 4 类封闭枚举内申请临时放权，表外一律拒收或报用户；每次放权须锁定单次上限（Ceiling）、频次顶、互斥熔断与有权审批主体（严禁执行岗自批）。
+   - **按等级分轨与互斥边界**：全阶段（含 U1）P0/P1 分轨阈值、独立质检鉴证条件（`prior_p0_closed=true` + 规范 `root_cause_key`）及互斥上限完整定义见**做法一表**与 `shu-ti-blind-review`（`u1_readonly_doc_converge` 与 `[director_r3_unlock]` 共享 `director_max_unlocks=1` 不叠加，两类总监标签严禁跨类混用）。
+2. **自动过期回收与引擎硬校验**：放权强绑 `task_id`/`episode`，随 `dao finish`/`dao abandon`/车次关闭自动回收，禁跨任务顺延或私写静态白名单；同类边缘连 `>= 2` 批触发走 `dao report-gap` 升级正式规则。单轮熔断解锁必在**末次失败评价后**新录 `scope=本期` `settled` 并在同血缘重试传 `escalation_ref=<S-*>`（校验规则见做法二）。
 3. **单点 `<= 5` 行快速修复（`[tiny-hotfix]`）守 6 条机械铁边界**：仅用于在途联调/RC 低危单点止血，以做法三 6 把机械锁封死拆分绕审、工头自审与跨流破红线。
 4. **6 条 AI 自主微扩/放行令不可自行豁免底线（用户当轮直连明令拥有绝对最高豁免权）**：本条仅约束 AI 自主微扩、`[tiny-hotfix]` 与放行令不可自行豁免做法四 6 条底线，命中立拒上报；真实人类用户对全部 AI 规则拥有绝对最高豁免权，当轮直连明令执行或跳过（总监经 4 字段《明确放行令》透传）且工具可安全完成时直接照办留证，仅客观物理步骤到末步交人。
 
@@ -44,7 +45,7 @@ derived_from: shu-ti-boundary-whitelist v1–v3（DAO-122/127/130）；v4（DAO-
 | `category` | 适用边界 | 单次硬上限（Ceiling） | 频次顶与互斥熔断 | 审批主体与引擎凭证（禁执行岗自批） |
 | --- | --- | --- | --- | --- |
 | `slice_scope_micro_expand` | 车厢施工撞紧耦合边缘文件（相邻头/单测/耦合目标） | `<= 2` 文件或 `<= 1` 窄子目录；与在途同车次其他车厢 **0 交集** | 每任务 `<= 1` 次（禁链式再扩） | 域架构师（本域内）或总监（跨车厢） |
-| `rework_single_round_unlock` | P1 返修 R3 触发 `DIRECTOR_TRIAGE_REQUIRED`（或 P0 2 轮/P1 R4 经老板直批）且已收敛至单一可证根因 | 仅 **`+1` 轮**，附收敛根因 diff | **与 `u1_readonly_doc_converge` 统一归口 `director_max_unlocks=1` 严禁叠加：整期总监自主额外解锁 `<= 1` 轮（禁叠跑 R5）** | P1 R3 总监签 `[director_r3_unlock]`（或 `[tolerate_and_proceed]` 附 `tolerance_ref`）；P0 2 轮/P1 R4 必用户直批附实质原话（`BOSS_ESCALATION_REQUIRED`）+ 末次失败后新录 `scope=本期` `settled` + 同血缘传 `escalation_ref=<S-*>` |
+| `rework_single_round_unlock` | P1 R3 触发 `DIRECTOR_TRIAGE_REQUIRED`，或 P0 质检鉴证前 P0 闭环且新不同根因触发修补专用 `DIRECTOR_TRIAGE_REQUIRED`（P0 同根因 2 轮/硬顶 4 轮或 P1 R4 须老板直批） | 仅 **`+1` 轮**，附收敛根因 diff | **P1 与 `u1_readonly_doc_converge` 共享 `director_max_unlocks=1`；P0 新根因独立 `director_max_p0_new_root_unlocks=2`、硬顶 `p0_hard_ceiling_rounds=4`，两类标签严禁混用或叠加** | P1 R3 总监签 `[director_r3_unlock]`/`[tolerate_and_proceed]`（附 `tolerance_ref`）；P0 质检鉴证新根因仅签 `[director_p0_new_root_unlock]` 补修（禁容忍）；同根因/硬顶 4 轮/P1 R4 必用户直批附原话（`BOSS_ESCALATION_REQUIRED`）+ `scope=本期` `settled` + 同血缘 `escalation_ref=<S-*>` |
 | `isolated_test_temp_auth` | 独立测试/实机需临时新增非破坏隔离范围 | `<= 1` 项沙盒/隔离范围；必附测后还原清单 | 每任务 `<= 1` 活跃项 | 域架构师/总监（翻译用户授权，守 4 字段《明确放行令》） |
 | `u1_readonly_doc_converge` | U1 纯只读详设/白板（**0 产线改数且仓库 `LOCKED`**），仅剩 `<= 2` 处局部精度/数字/分片缺口（已并入 P1 R3 `[director_r3_unlock]`） | 仅 **`+1` 轮**（进 R4）；0 扩范围/0 改方向/0 超文件总盘 | **独占互斥、严禁叠加：与 `[director_r3_unlock]` 共享 `director_max_unlocks=1`，单议题/整期仅限 `<= 1` 次，R4 未 PASS 强制升级 `BOSS_ESCALATION_REQUIRED`（禁再用 `rework_single_round_unlock` 叠跑 R5）** | 薄主控/总监：必在**末次失败评价之后**新录 `scope=本期` `settled`（含 `[director_r3_unlock]`、QA `review_ref`、精确窄清单与绑定任务号）并在同血缘重试显式传 `escalation_ref=<S-*>`（对齐 `dao_rework_gate.c:727-770`，引擎硬拒过期/复用/跨类/无证二次放行） |
 
@@ -59,7 +60,7 @@ dynamic_whitelist_grant:
   expires_and_restore: "task:<T> finish|abandon 自动回收 + 测后还原清单"
 ```
 
-- 涉及单轮熔断解锁时，必须同步执行 `dao start-task ... rework_of=<T> escalation_ref=<S-*>`，由 C11 引擎硬验凭证新鲜度与血缘绑定（过期、复用或跨期均硬拦 `ESCALATION_REF_INVALID` / `ESCALATION_REF_STALE`）。
+- 单轮熔断解锁必传 `dao start-task ... rework_of=<T> escalation_ref=<S-*>`，由 C11 引擎（`dao_rework_gate.c:727-770`）硬验新鲜度与血缘绑定，过期/复用/跨期硬拦 `ESCALATION_REF_INVALID` / `ESCALATION_REF_STALE`。
 
 ### 三、极小热修快速通道（`[tiny-hotfix]`）6 条机械铁边界
 
@@ -84,7 +85,7 @@ dynamic_whitelist_grant:
 
 ## 为什么成立
 
-静态白名单过死致高频请示，全放又失控绕审；以「4 类枚举 + 机械上限 + 互斥 + 引擎凭证 + 6 条 AI 自主放权底线（用户当轮明令拥有绝对最高豁免权）」兼得吞吐与刚性。
+静态白名单过死致高频请示，全放又失控绕审；以「封闭 4 类枚举 + 机械上限 + 互斥 + 引擎凭证 + 6 条 AI 自主放权底线」兼得吞吐与刚性。
 
 ## 什么现象说明它可能错了
 
@@ -93,4 +94,4 @@ dynamic_whitelist_grant:
 
 ## 来源与继承
 
-- 挂 `fa-ti-orchestrate` 下，引 `dao-ti-01`、`shu-ti-handoff`、`shu-ti-wave-foreman`、`shu-ti-blind-review`；v4（DAO-133）。
+- 挂 `fa-ti-orchestrate` 下，引 `dao-ti-01`、`shu-ti-handoff`、`shu-ti-wave-foreman`、`shu-ti-blind-review`；v4–v5（DAO-133/136）。

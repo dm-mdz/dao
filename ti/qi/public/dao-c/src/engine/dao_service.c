@@ -83,6 +83,10 @@ static const dao_tool_param_st s_astPStart[] = {
     {"handover", "boolean", DM_FALSE, "true to allow starting a red-zone handover task"},
     {"compact_count", "integer", DM_FALSE,
      "optional explicit cumulative compaction count for red-zone start gate"},
+    {"work_class", "string", DM_FALSE,
+     "explicit deterministic task class: coding|readonly|closure|rc_cut|p0_hotfix (DAO-144)"},
+    {"actor_tier", "string", DM_FALSE,
+     "explicit actor hierarchy tier: director|foreman|worker (DAO-144)"},
     {"work_cwd", "string", DM_FALSE,
      "optional working directory for resolving relative design_artifacts"}};
 
@@ -292,22 +296,34 @@ static const dao_tool_param_st s_astPReview[] = {
     {"verdict", "string", DM_TRUE, "通过/退回/好用/要补/不能用/肯定/问题"},
     {"rating", "integer", DM_FALSE, "1-5 rating"},
     {"severe", "boolean", DM_FALSE, "severe flag"},
+    {"bottom_line_hit", "boolean", DM_FALSE,
+     "explicit bottom-line violation flag replacing free-text note/phenomenon strstr (DAO-144)"},
+    {"prior_p0_closed", "boolean", DM_FALSE,
+     "QC-only attestation that all prior-round P0 root causes are closed and current P0s are distinct new root causes (DAO-136)"},
     {"note", "string", DM_FALSE, "note"},
     {"tolerance_ref", "string", DM_FALSE,
      "settled decision ID (S-*) for explicit non-P0 tolerance pass (DAO-127)"},
     {"problem", "object", DM_FALSE,
-     "problem report ({phenomenon,reason,level:P0/P1/P2|answers,card})"},
+     "problem report ({phenomenon,reason,level:P0/P1/P2|answers,root_cause_key,card:<card_id>|none}; "
+     "use card:\"none\" for pure impl/code bug, 0 card penalty, 0 judgment)"},
     {"problems", "array", DM_FALSE,
-     "array of structured problem reports with explicit level/answers (DAO-080/127)"}};
+     "array of structured problem reports with explicit level/answers, optional root_cause_key & "
+     "card:<card_id>|none (\"none\" for pure impl/code bug, 0 card penalty, 0 judgment)"}};
 
 static const dao_tool_param_st s_astPJudgments[] = {
     {"kind", "string", DM_FALSE, "judgment kind filter"},
     {"all", "boolean", DM_FALSE, "include judged items"}};
 
 static const dao_tool_param_st s_astPJudge[] = {
-    {"judgment", "string", DM_TRUE, "J-.../P-.../trg:.../G..."},
+    {"judgment", "string", DM_FALSE, "J-.../P-.../trg:.../G... (mutually exclusive with batch_filter)"},
+    {"batch_filter", "string", DM_FALSE,
+     "director/user batch close filter: unmatched_attr (alias: no_match)"},
+    {"verdict", "string", DM_FALSE,
+     "batch shortcut verdict: none/impl_bug/off_script (maps to {reason:没照卡做,card:null})"},
+    {"dry_run", "boolean", DM_FALSE, "preview matched items without writing (default true)"},
+    {"limit", "integer", DM_FALSE, "optional max items to close in batch mode"},
     {"answer", "object", DM_FALSE, "answer object"},
-    {"note", "string", DM_FALSE, "note"}};
+    {"note", "string", DM_FALSE, "note (required >= 4 chars when batch dry_run=false)"}};
 
 static const dao_tool_param_st s_astPDraft[] = {
     {"kind", "string", DM_TRUE, "新卡/改卡/退役/合并/替换/改配置"},
@@ -378,7 +394,8 @@ static const dao_tool_param_st s_astPRequestCard[] = {
     {"domain", "string", DM_FALSE, "用/体"}};
 
 static const dao_tool_param_st s_astPReport[] = {
-    {"kind", "string", DM_TRUE, "变更/总账/漏填/不再过问/自动处理/体卡统计/交付体征(delivery_brief)"},
+    {"kind", "string", DM_TRUE,
+     "变更/总账/漏填/不再过问/自动处理/体卡统计/交付体征(delivery_brief)/卡库体检(card_health)"},
     {"episode", "string", DM_FALSE, "episode"}};
 
 static const dao_tool_param_st s_astPExport[] = {{"episode", "string", DM_TRUE, "episode"},
@@ -511,9 +528,10 @@ static const dao_tool_spec_st s_astTools[] = {
     {"dao_drafts", "查看草稿", R_NOT_POST, DM_FALSE, DM_FALSE, DM_FALSE, s_astPDrafts,
      DAO_ARR_LEN(s_astPDrafts)},
     {"dao_queue",
-     "查看待审批草稿、待判断、进化触发器、缺口与未闭环问题清单（默认返回轻量摘要）。"
+     "查看待审批草稿、待判断、进化触发器、缺口与未闭环问题清单（默认返回轻量摘要并附带 1 行 "
+     "card_health 体检摘要，<3 项 CLEAN_SKIP；质检仅限只读 section=gaps/缺口）。"
      "关键入参：可选 section/page/page_size/include_quiet/all/all_flows。仅查单任务进度或水位请用 dao_status。",
-     R_D | R_U, DM_FALSE, DM_FALSE, DM_FALSE, s_astPQueue, DAO_ARR_LEN(s_astPQueue)},
+     R_Q | R_D | R_U, DM_FALSE, DM_FALSE, DM_FALSE, s_astPQueue, DAO_ARR_LEN(s_astPQueue)},
     {"dao_approve",
      "总监或用户审批草稿（批准/驳回/定等级），执行先审后批强门禁。关键入参：draft、decision，"
      "实质/体域/打包草稿须传 review_ref，道/法层须定 level。审批不直接写盘，批准后须另调 dao_write 落盘。",

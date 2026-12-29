@@ -44,6 +44,8 @@ typedef struct
   char *pcPreconditions;
   char *pcSteps;
   char *pcExpected;
+  char *pcTestKind;
+  char *pcReqId;
   dc__tc_status_et eStatus;
   char *pcReviewNote;
   dc__tc_rev_st *pstReviews;
@@ -156,6 +158,19 @@ static bool_t dc__tc_priority_valid(dm_in const char *pcPrio)
              : DM_FALSE;
 }
 
+static bool_t dc__tc_test_kind_valid(dm_in const char *pcKind)
+{
+  if (NULL == pcKind)
+  {
+    return DM_FALSE;
+  }
+  return ((0 == strcmp(pcKind, "positive")) || (0 == strcmp(pcKind, "negative")) ||
+          (0 == strcmp(pcKind, "boundary")) || (0 == strcmp(pcKind, "fault")) ||
+          (0 == strcmp(pcKind, "scenario")))
+             ? DM_TRUE
+             : DM_FALSE;
+}
+
 static bool_t dc__tc_res_status_valid(dm_in const char *pcSt)
 {
   if (NULL == pcSt)
@@ -197,6 +212,8 @@ static void dc__tc_state_free(dm_io dc__tc_state_st *pstS)
     dc_mem_free(pstC->pcPreconditions);
     dc_mem_free(pstC->pcSteps);
     dc_mem_free(pstC->pcExpected);
+    dc_mem_free(pstC->pcTestKind);
+    dc_mem_free(pstC->pcReqId);
     dc_mem_free(pstC->pcReviewNote);
     for (uR = 0u; uR < pstC->uRevLen; uR++)
     {
@@ -299,6 +316,8 @@ static void dc__tc_fold_case(dm_io dc__tc_state_st *pstS, dm_in const dc_event_s
       const char *pcPrio = dc_jget_str(pstD, "priority");
       const char *pcAuthor = dc_jget_str(pstD, "author_name");
       const char *pcRev = dc_jget_str(pstD, "reviewer_name");
+      const char *pcKind = dc_jget_str(pstD, "test_kind");
+      const char *pcReqId = dc_jget_str(pstD, "req_id");
       memset(pstC, 0, sizeof(*pstC));
       pstC->pcKey = dc_strdup(pcKey, DC_MEM_TAG_TC);
       pstC->pcTitle = dc_strdup(dc_jget_str(pstD, "title"), DC_MEM_TAG_TC);
@@ -315,6 +334,9 @@ static void dc__tc_fold_case(dm_io dc__tc_state_st *pstS, dm_in const dc_event_s
       pstC->pcPreconditions = dc_strdup(dc_jget_str(pstD, "preconditions"), DC_MEM_TAG_TC);
       pstC->pcSteps = dc_strdup(dc_jget_str(pstD, "steps"), DC_MEM_TAG_TC);
       pstC->pcExpected = dc_strdup(dc_jget_str(pstD, "expected"), DC_MEM_TAG_TC);
+      pstC->pcTestKind = dc_strdup(
+          (DM_TRUE == dc__tc_test_kind_valid(pcKind)) ? pcKind : "positive", DC_MEM_TAG_TC);
+      pstC->pcReqId = dc_strdup((NULL != pcReqId) ? pcReqId : "", DC_MEM_TAG_TC);
       pstC->eStatus = DC_TC_DRAFT;
       pstC->pcReviewNote = dc_strdup("", DC_MEM_TAG_TC);
       (void)dc_idx_upsert(&pstS->stCaseIdx, pcKey, u32Idx);
@@ -618,6 +640,8 @@ static dc_json_st *dc__tc_case_json(dm_in const dc__tc_case_st *pstC, dm_in bool
       DC_JP_S("preconditions", pstC->pcPreconditions),
       DC_JP_S("steps", pstC->pcSteps),
       DC_JP_S("expected", pstC->pcExpected),
+      DC_JP_S("test_kind", (NULL != pstC->pcTestKind) ? pstC->pcTestKind : "positive"),
+      DC_JP_OS("req_id", pstC->pcReqId),
       DC_JP_S("status", dc__tc_status_str(pstC->eStatus)),
       DC_JP_OS("review_note", pstC->pcReviewNote),
   };
@@ -665,9 +689,103 @@ static dc_json_st *dc__tc_res_json(dm_in const dc__tc_result_st *pstR)
   return pstObj;
 }
 
-static void dc__tc_attach_run_counts(dm_in const dc__tc_state_st *pstS, dm_in const char *pcRunId,
-                                     dm_io dc_json_st *pstObj)
+static bool_t dc__tc_match_filter(dm_in const dc__tc_case_st *pstC, dm_in const dc_json_st *pstArgs);
+
+static void dc__tc_count_kind(dm_in const dc__tc_case_st *pstC, dm_io int64 *pi64Pos,
+                              dm_io int64 *pi64Neg, dm_io int64 *pi64Bnd, dm_io int64 *pi64Flt,
+                              dm_io int64 *pi64Scn)
 {
+  const char *pcK = (NULL != pstC->pcTestKind) ? pstC->pcTestKind : "positive";
+
+  if (0 == strcmp(pcK, "negative"))
+  {
+    (*pi64Neg)++;
+  }
+  else if (0 == strcmp(pcK, "boundary"))
+  {
+    (*pi64Bnd)++;
+  }
+  else if (0 == strcmp(pcK, "fault"))
+  {
+    (*pi64Flt)++;
+  }
+  else if (0 == strcmp(pcK, "scenario"))
+  {
+    (*pi64Scn)++;
+  }
+  else
+  {
+    (*pi64Pos)++;
+  }
+  return;
+}
+
+static dc_json_st *dc__tc_build_kind_summary(dm_in const dc__tc_state_st *pstS,
+                                             dm_in const dc_sv_st *pstKeysFilter,
+                                             dm_in const dc_json_st *pstListFilter)
+{
+  int64 i64Pos = 0;
+  int64 i64Neg = 0;
+  int64 i64Bnd = 0;
+  int64 i64Flt = 0;
+  int64 i64Scn = 0;
+  int64 i64Total = 0;
+  int64 i64NegFam = 0;
+  int64 i64RatioPct = 0;
+  bool_t bMeetsFloor = DM_FALSE;
+  size_t uIdx = 0u;
+  dc_json_st *pstObj = dc_json_new_obj();
+
+  if (NULL != pstKeysFilter)
+  {
+    for (uIdx = 0u; uIdx < pstKeysFilter->uLen; uIdx++)
+    {
+      uint32 u32CIdx = 0u;
+      if (DM_TRUE == dc_idx_find(&pstS->stCaseIdx, pstKeysFilter->ppcItems[uIdx], &u32CIdx))
+      {
+        dc__tc_count_kind(&pstS->pstCases[u32CIdx], &i64Pos, &i64Neg, &i64Bnd, &i64Flt, &i64Scn);
+        i64Total++;
+      }
+    }
+  }
+  else
+  {
+    for (uIdx = 0u; uIdx < pstS->uCaseLen; uIdx++)
+    {
+      if ((NULL != pstListFilter) &&
+          (DM_FALSE == dc__tc_match_filter(&pstS->pstCases[uIdx], pstListFilter)))
+      {
+        continue;
+      }
+      dc__tc_count_kind(&pstS->pstCases[uIdx], &i64Pos, &i64Neg, &i64Bnd, &i64Flt, &i64Scn);
+      i64Total++;
+    }
+  }
+  i64NegFam = i64Neg + i64Bnd + i64Flt;
+  i64RatioPct = (i64Total > 0) ? ((i64NegFam * 100) / i64Total) : 0;
+  bMeetsFloor = ((i64Total > 0) && ((i64NegFam * 100) >= (40 * i64Total))) ? DM_TRUE : DM_FALSE;
+  {
+    const dc_jpack_field_st astF[] = {
+        DC_JP_I("total", i64Total),
+        DC_JP_I("positive", i64Pos),
+        DC_JP_I("negative", i64Neg),
+        DC_JP_I("boundary", i64Bnd),
+        DC_JP_I("fault", i64Flt),
+        DC_JP_I("scenario", i64Scn),
+        DC_JP_I("negative_family", i64NegFam),
+        DC_JP_I("negative_ratio_pct", i64RatioPct),
+        DC_JP_I("floor_pct", 40),
+        DC_JP_B("meets_floor", bMeetsFloor),
+    };
+    (void)dc_jpack(pstObj, astF, sizeof(astF) / sizeof(astF[0]));
+  }
+  return pstObj;
+}
+
+static void dc__tc_attach_run_counts(dm_in const dc__tc_state_st *pstS,
+                                     dm_in const dc__tc_run_st *pstRun, dm_io dc_json_st *pstObj)
+{
+  const char *pcRunId = pstRun->pcRunId;
   int64 i64Total = 0;
   int64 i64Pass = 0;
   int64 i64Fail = 0;
@@ -711,6 +829,8 @@ static void dc__tc_attach_run_counts(dm_in const dc__tc_state_st *pstS, dm_in co
   dc_jset_int(pstObj, "blocked", i64Blocked);
   dc_jset_int(pstObj, "skip", i64Skip);
   dc_jset_int(pstObj, "pending", i64Pending);
+  (void)dc_json_obj_set(pstObj, "test_kind_summary",
+                        dc__tc_build_kind_summary(pstS, &pstRun->stTcKeys, NULL));
   return;
 }
 
@@ -736,18 +856,22 @@ static dc_err_code_et dc__tc_create(dm_in const dc_exec_ctx_st *pstExec,
   const char *pcPrio = NULL;
   const char *pcAuthor = NULL;
   const char *pcReviewer = NULL;
+  const char *pcTestKind = "positive";
+  const char *pcReqId = NULL;
+  const dc_json_st *pstKindVal = dc_json_obj_get(pstArgs, "test_kind");
   const dc_jfield_spec_st astSp[] = {
       {"tc_key", DC_JF_OPT_STR, &pcKeyOpt, 0u},
       {"title", DC_JF_STR, &pcTitle, 1u},
       {"suite", DC_JF_OPT_STR, &pcSuite, 0u},
       {"target_device", DC_JF_OPT_STR, &pcDev, 0u},
-      {"priority", DC_JF_OPT_STR, &pcPrio, 0u},
+      {"priority", DC_JF_STR, &pcPrio, 1u},
       {"author_name", DC_JF_OPT_STR, &pcAuthor, 0u},
       {"reviewer_name", DC_JF_OPT_STR, &pcReviewer, 0u},
       {"linked_doc_id", DC_JF_OPT_STR, &pcLinkedDoc, 0u},
-      {"preconditions", DC_JF_OPT_STR, &pcPre, 0u},
+      {"preconditions", DC_JF_STR, &pcPre, 1u},
       {"steps", DC_JF_STR, &pcSteps, 1u},
       {"expected", DC_JF_STR, &pcExp, 1u},
+      {"req_id", DC_JF_OPT_STR, &pcReqId, 0u},
   };
   dc_sb_st stKey;
   dc_sb_st stLockPath;
@@ -761,9 +885,26 @@ static dc_err_code_et dc__tc_create(dm_in const dc_exec_ctx_st *pstExec,
   {
     return eRc;
   }
-  if ((NULL != pcPrio) && ('\0' != pcPrio[0]) && (DM_FALSE == dc__tc_priority_valid(pcPrio)))
+  if (DM_FALSE == dc__tc_priority_valid(pcPrio))
   {
     return dc_err_set(pstErr, DC_ERR_ARGS, "priority must be P0, P1, P2 or P3");
+  }
+  if ((NULL != pstKindVal) && (DC_JSON_NULL != pstKindVal->eType))
+  {
+    if ((DC_JSON_STR != pstKindVal->eType) ||
+        (DM_FALSE == dc__tc_test_kind_valid(pstKindVal->u.stStr.pcData)))
+    {
+      (void)dc_err_set(pstErr, DC_ERR_ARGS,
+                       "invalid test_kind (must be positive|negative|boundary|fault|scenario)");
+      dc_err_hint(pstErr, "test_kind must be one of: positive|negative|boundary|fault|scenario");
+      return DC_ERR_ARGS;
+    }
+    pcTestKind = pstKindVal->u.stStr.pcData;
+  }
+  if ((NULL != pcReqId) && ('\0' != pcReqId[0]) &&
+      ((strlen(pcReqId) > 64u) || (DM_FALSE == dc_id_valid_entity(pcReqId))))
+  {
+    return dc_err_set(pstErr, DC_ERR_ARGS, "invalid req_id (must be valid entity ID <=64B)");
   }
   dc_sb_init(&stKey);
   if ((NULL != pcKeyOpt) && ('\0' != pcKeyOpt[0]))
@@ -809,9 +950,11 @@ static dc_err_code_et dc__tc_create(dm_in const dc_exec_ctx_st *pstExec,
                     ((NULL != pcAuthor) && ('\0' != pcAuthor[0])) ? pcAuthor : pstExec->pcActor),
             DC_JP_S("reviewer_name", (NULL != pcReviewer) ? pcReviewer : ""),
             DC_JP_S("linked_doc_id", (NULL != pcLinkedDoc) ? pcLinkedDoc : ""),
-            DC_JP_S("preconditions", (NULL != pcPre) ? pcPre : ""),
+            DC_JP_S("preconditions", pcPre),
             DC_JP_S("steps", pcSteps),
             DC_JP_S("expected", pcExp),
+            DC_JP_S("test_kind", pcTestKind),
+            DC_JP_S("req_id", (NULL != pcReqId) ? pcReqId : ""),
             DC_JP_S("status", "DRAFT"),
         };
         (void)dc_jpack(pstData, astD, sizeof(astD) / sizeof(astD[0]));
@@ -1091,12 +1234,30 @@ static dc_err_code_et dc__tc_run_create(dm_in const dc_exec_ctx_st *pstExec,
         eRc = dc_store_append(stLogPath.pcData, &stMeta, pstData, &stS.u64LastSeq, pstErr);
         if (DC_ERR_OK == eRc)
         {
+          dc_sv_st stRunKeys;
+          const dc_json_st *pstArrKeys = dc_json_obj_get(pstData, "tc_keys");
+          size_t uKi = 0u;
+          dc_sv_init(&stRunKeys);
+          if ((NULL != pstArrKeys) && (DC_JSON_ARR == pstArrKeys->eType))
+          {
+            for (uKi = 0u; uKi < pstArrKeys->u.stArr.uLen; uKi++)
+            {
+              const dc_json_st *pstIt = pstArrKeys->u.stArr.ppstItems[uKi];
+              if ((NULL != pstIt) && (DC_JSON_STR == pstIt->eType))
+              {
+                (void)dc_sv_push(&stRunKeys, pstIt->u.stStr.pcData);
+              }
+            }
+          }
           dc_jset_int(pstData, "total", i64Total);
           dc_jset_int(pstData, "pass", 0);
           dc_jset_int(pstData, "fail", 0);
           dc_jset_int(pstData, "blocked", 0);
           dc_jset_int(pstData, "skip", 0);
           dc_jset_int(pstData, "pending", i64Total);
+          (void)dc_json_obj_set(pstData, "test_kind_summary",
+                                dc__tc_build_kind_summary(&stS, &stRunKeys, NULL));
+          dc_sv_free(&stRunKeys);
           *ppstOut = pstData;
         }
         else
@@ -1368,6 +1529,8 @@ static bool_t dc__tc_match_filter(dm_in const dc__tc_case_st *pstC, dm_in const 
   const char *pcSuite = dc_jget_str(pstArgs, "suite");
   const char *pcDev = dc_jget_str(pstArgs, "target_device");
   const char *pcPrio = dc_jget_str(pstArgs, "priority");
+  const char *pcKind = dc_jget_str(pstArgs, "test_kind");
+  const char *pcReqId = dc_jget_str(pstArgs, "req_id");
 
   if ((NULL != pcSt) && ('\0' != pcSt[0]) && (0 != strcmp(dc__tc_status_str(pstC->eStatus), pcSt)))
   {
@@ -1385,6 +1548,16 @@ static bool_t dc__tc_match_filter(dm_in const dc__tc_case_st *pstC, dm_in const 
   }
   if ((NULL != pcPrio) && ('\0' != pcPrio[0]) &&
       ((NULL == pstC->pcPriority) || (0 != strcmp(pstC->pcPriority, pcPrio))))
+  {
+    return DM_FALSE;
+  }
+  if ((NULL != pcKind) && ('\0' != pcKind[0]) &&
+      ((NULL == pstC->pcTestKind) || (0 != strcmp(pstC->pcTestKind, pcKind))))
+  {
+    return DM_FALSE;
+  }
+  if ((NULL != pcReqId) && ('\0' != pcReqId[0]) &&
+      ((NULL == pstC->pcReqId) || (0 != strcmp(pstC->pcReqId, pcReqId))))
   {
     return DM_FALSE;
   }
@@ -1416,6 +1589,8 @@ static dc_err_code_et dc__tc_query(dm_in const char *pcAction, dm_in const dc_js
       (void)dc_json_arr_push(pstArr, dc__tc_case_json(&stS.pstCases[uIdx], DM_FALSE));
     }
     (void)dc_json_obj_set(pstOut, "cases", pstArr);
+    (void)dc_json_obj_set(pstOut, "test_kind_summary",
+                          dc__tc_build_kind_summary(&stS, NULL, pstArgs));
     *ppstOut = pstOut;
   }
   else if (0 == strcmp(pcAction, "tc.get"))
@@ -1443,7 +1618,7 @@ static dc_err_code_et dc__tc_query(dm_in const char *pcAction, dm_in const dc_js
       dc_jset_str(pstR, "env_label",
                   (NULL != stS.pstRuns[uIdx].pcEnvLabel) ? stS.pstRuns[uIdx].pcEnvLabel : "");
       dc_jset_sv(pstR, "tc_keys", &stS.pstRuns[uIdx].stTcKeys);
-      dc__tc_attach_run_counts(&stS, stS.pstRuns[uIdx].pcRunId, pstR);
+      dc__tc_attach_run_counts(&stS, &stS.pstRuns[uIdx], pstR);
       (void)dc_json_arr_push(pstArr, pstR);
     }
     (void)dc_json_obj_set(pstOut, "runs", pstArr);
@@ -1467,7 +1642,7 @@ static dc_err_code_et dc__tc_query(dm_in const char *pcAction, dm_in const dc_js
       dc_jset_str(pstOut, "env_label",
                   (NULL != stS.pstRuns[u32Idx].pcEnvLabel) ? stS.pstRuns[u32Idx].pcEnvLabel : "");
       dc_jset_sv(pstOut, "tc_keys", &stS.pstRuns[u32Idx].stTcKeys);
-      dc__tc_attach_run_counts(&stS, pcRunId, pstOut);
+      dc__tc_attach_run_counts(&stS, &stS.pstRuns[u32Idx], pstOut);
       for (uIdx = 0u; uIdx < stS.uResLen; uIdx++)
       {
         if (0 == strcmp(stS.pstResults[uIdx].pcRunId, pcRunId))

@@ -111,6 +111,7 @@ set(DC_CORE_SOURCES
   src/mod/code_floor_guard.c
   src/mod/code_floor_guard_cram.c
   src/mod/code_floor_guard_foster.c
+  src/mod/code_floor_guard_csec.c
   src/mod/code_audit_check.c
   src/mod/code_drift_check.c
   src/mod/code_prose_audit.c

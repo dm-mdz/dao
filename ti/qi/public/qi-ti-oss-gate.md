@@ -12,8 +12,8 @@ preconditions:
   - 仓库已按 public / protected / private 三档目录管理，私有敏感词表仅放各流 qi/private/private_terms.toml
   - 导出目标目录位于仓库外独立路径（避免覆盖源仓）
 lifecycle: 在用
-version: 3
-derived_from: 继承自 qi-ti-oss-gate v2；dao 0.2.1 补齐 ti/config.toml 与 scripts/install.sh 白名单放行、tmp/ 与 dao.lock 强拦及纯净开源箱原地复检
+version: 4
+derived_from: 继承自 qi-ti-oss-gate v2–v3；v4（DAO-147）为清单 #3–#6 标注 [仅 oss-export 开源导出时适用] 消除日常 oss-check 高不适用噪声
 ---
 # qi-ti-oss-gate 三档开源白名单校验与导出工具
 
@@ -27,10 +27,10 @@ derived_from: 继承自 qi-ti-oss-gate v2；dao 0.2.1 补齐 ti/config.toml 与 
 
 1. 在源仓运行 `dao --root "$DAO_ROOT" oss-check` 做全量三档、路径、密钥、私有词与跨档反引扫描
 2. 若有任何报错，先在源仓归位修正直至返回码 `0`（`findings=0`）
-3. 运行 `dao --root "$DAO_ROOT" oss-export <仓外导出目录>` 生成干净开源镜像树
-4. 核对导出目录包含 `ti/config.toml`、`scripts/install.sh`、`README.md`、`README.en.md`，且 `0` 个 `private/`、`protected/`、`tmp/`、`lib/`、`data/records/`、`dao.lock`
-5. 在导出目录原地执行全部业务流 `dao check`（要求 0 错误）并验证纯净本机模式可运行
-6. 将检验报告与导出文件清单交用户确认，由用户决定是否推送公网仓库
+3. `[仅 oss-export 开源导出时适用]` 运行 `dao --root "$DAO_ROOT" oss-export <仓外导出目录>` 生成干净开源镜像树
+4. `[仅 oss-export 开源导出时适用]` 核对导出目录包含 `ti/config.toml`、`scripts/install.sh`、`README.md`、`README.en.md`，且 `0` 个 `private/`、`protected/`、`tmp/`、`lib/`、`data/records/`、`dao.lock`
+5. `[仅 oss-export 开源导出时适用]` 在导出目录原地执行全部业务流 `dao check`（要求 0 错误）并验证纯净本机模式可运行
+6. `[仅 oss-export 开源导出时适用]` 将检验报告与导出文件清单交用户确认，由用户决定是否推送公网仓库
 
 ## AI 做不到的
 

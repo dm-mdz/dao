@@ -468,10 +468,18 @@ static void dc__seed_offline_peers(dm_in const char *pcSrvDir, dm_in const char 
                                  "{\"project_code\":\"DEMO\",\"stage_id\":\"S2\",\"title\":\"S2\"}",
                                  &stOut),
         "TC-CODE-11: client created S2 offline");
+  CHECK(DM_FALSE == dc__exec_call(pcCliDir, "qa", "tc.create",
+                                  "{\"project\":\"DEMO\",\"stage_id\":\"S1\","
+                                  "\"tc_key\":\"TC-CLI-BAD\",\"title\":\"No Prio\","
+                                  "\"preconditions\":\"p\",\"steps\":\"s\",\"expected\":\"e\"}",
+                                  &stOut),
+        "TC-CODE-11: tc.create rejects missing priority");
   CHECK(DM_TRUE == dc__exec_call(pcCliDir, "qa", "tc.create",
                                  "{\"project\":\"DEMO\",\"stage_id\":\"S1\","
                                  "\"tc_key\":\"TC-CLI-1\",\"title\":\"Client TC\","
-                                 "\"preconditions\":\"p\",\"steps\":\"s\",\"expected\":\"e\"}",
+                                 "\"priority\":\"P1\",\"preconditions\":\"p\","
+                                 "\"steps\":\"s\",\"expected\":\"e\","
+                                 "\"test_kind\":\"boundary\",\"req_id\":\"SR-01\"}",
                                  &stOut),
         "TC-CODE-11: client created offline TC-CLI-1");
   CHECK(DM_TRUE == dc__exec_call(pcCliDir, "dev", "tracker.create",
@@ -480,6 +488,13 @@ static void dc__seed_offline_peers(dm_in const char *pcSrvDir, dm_in const char 
                                  "\"severity\":\"P2\",\"area\":\"cli\",\"description\":\"d\"}",
                                  &stOut),
         "TC-CODE-11: client created offline ISS-CLI-1");
+  CHECK(DM_TRUE == dc__exec_call(pcCliDir, "arch", "tracker.create",
+                                 "{\"project\":\"DEMO\",\"stage_id\":\"S1\","
+                                 "\"issue_key\":\"ISS-CLI-CR1\",\"kind\":\"cr\","
+                                 "\"title\":\"Client CR\",\"capability_scope\":\"multi-sync\","
+                                 "\"compat_impact\":\"N/A\"}",
+                                 &stOut),
+        "TC-CODE-11: client created offline ISS-CLI-CR1");
 
   dc_sb_free(&stDocFile);
   dc_sb_free(&stArgs);
@@ -573,8 +588,18 @@ static void test_tc11_mtls_sync(dm_in const char *pcBin, dm_in const char *pcTmp
                                  "{\"project\":\"DEMO\",\"stage_id\":\"S1\"}", &stVerifyOut),
         "TC-CODE-11: server lists S1 issues");
   CHECK((NULL != strstr(stVerifyOut.pcData, "ISS-SRV-1")) &&
-            (NULL != strstr(stVerifyOut.pcData, "ISS-CLI-1")),
-        "TC-CODE-11: server received client ISS-CLI-1");
+            (NULL != strstr(stVerifyOut.pcData, "ISS-CLI-1")) &&
+            (NULL != strstr(stVerifyOut.pcData, "ISS-CLI-CR1")) &&
+            (NULL != strstr(stVerifyOut.pcData, "\"compat_impact\":\"N/A\"")),
+        "TC-CODE-11: server received client ISS-CLI-1 and ISS-CLI-CR1 intact");
+  CHECK(DM_TRUE == dc__exec_call(stSrvDir.pcData, "qa", "tc.get",
+                                 "{\"project\":\"DEMO\",\"stage_id\":\"S1\","
+                                 "\"tc_key\":\"TC-CLI-1\"}",
+                                 &stVerifyOut),
+        "TC-CODE-11: server synced TC-CLI-1");
+  CHECK((NULL != strstr(stVerifyOut.pcData, "\"test_kind\":\"boundary\"")) &&
+            (NULL != strstr(stVerifyOut.pcData, "\"req_id\":\"SR-01\"")),
+        "TC-CODE-11: server preserved test_kind & req_id across mTLS sync");
   {
     dc_sb_st stCliSnap;
     dc_sb_st stStatePath;

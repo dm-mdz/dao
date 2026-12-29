@@ -3,7 +3,7 @@ id: fa-code-table-map
 layer: 法
 title: 研发流台账与三件套双向索引映射法
 parent: [dao-code-lifecycle]
-uses: [shu-code-doc-archive, shu-code-tc-tracker]
+uses: [fa-code-stage-doc, shu-code-tc-tracker]
 use_when: 需要把 dao 卡片选卡、回填、问题记录与文档/测试例/问题单三件套台账建立唯一索引，或检查阶段关口留痕时
 not_when: 仅查阅某张底层技术术卡或器卡的代码实现细节时
 problem_types: ["同一事实抄写四份很快漂移", "dao改卡查不到原始问题单证据", "阶段关口漏填或无双向索引", "收官时三件套与dao记录对不上账"]
@@ -12,7 +12,7 @@ preconditions:
   - 项目已在文档、测试例、问题单三件套中建立对应项目代号与分期
   - 各岗位遵守以编号互引、不重复复制正文的约定
 lifecycle: 在用
-version: 2
+version: 3
 derived_from: 视频流台账映射法思想；dao-code-flow 四页签一体化台账设计；原研发流台账映射法充实重建
 ---
 # fa-code-table-map 研发流台账与三件套双向索引映射法
@@ -71,5 +71,5 @@ derived_from: 视频流台账映射法思想；dao-code-flow 四页签一体化�
 
 ## 来源与继承
 
-- 挂在 `dao-code-lifecycle` 之下，引用 `shu-code-doc-archive` 与 `shu-code-tc-tracker`。
+- 挂在 `dao-code-lifecycle` 之下，引用 `fa-code-stage-doc` 与 `shu-code-tc-tracker`。
 - 继承原视频流台账映射法的「按阶段查账、一处存真」思想，以 `fa-code-table-map` 独立编号适配映射至 `dao-code-flow` 四页签研发台账体系（避免与视频流同名卡冲突）。

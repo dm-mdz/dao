@@ -811,6 +811,53 @@ dao_err_code_et dao_doctor_run_ex(dm_in const dao_doctor_opt_st *pstOpt,
                            (DM_TRUE == stLock.bLocked) ? "yes" : "no");
     }
     dao__doc_push_item(pstItems, "ai_host_integration", "ok", stMsg.pcData);
+    {
+      dao_inject_host_audit_st stHostAudit;
+      dao_sb_st stAuditDetail;
+      dao_error_st stAuditErr;
+      dao_err_code_et eAuditRc = DAO_ERR_OK;
+      dao_json_st *pstRow = NULL;
+      const char *pcBlk = NULL;
+      const char *pcOut = NULL;
+
+      memset(&stHostAudit, 0, sizeof(stHostAudit));
+      dao_sb_init(&stAuditDetail);
+      dao_err_clear(&stAuditErr);
+      eAuditRc = dao_inject_host_audit(NULL, DM_FALSE, &stHostAudit, &stAuditDetail, &stAuditErr);
+      pcBlk = ('\0' != stHostAudit.acBlockSha12[0]) ? stHostAudit.acBlockSha12 : "";
+      pcOut = ('\0' != stHostAudit.acOutsideSha12[0]) ? stHostAudit.acOutsideSha12 : "";
+      dao_sb_clear(&stMsg);
+      if (DAO_ERR_OK != eAuditRc)
+      {
+        bOk = DM_FALSE;
+        (void)dao_sb_appendf(&stMsg, "%s, block_sha12=%s, outside_sha12=%s", stAuditErr.acMessage,
+                             ('\0' != pcBlk[0]) ? pcBlk : "-", ('\0' != pcOut[0]) ? pcOut : "-");
+      }
+      else
+      {
+        (void)dao_sb_appendf(&stMsg,
+                             "hosts=%u, managed=%u, conflicts=0, parity=ok, block_sha12=%s, "
+                             "outside_sha12=%s",
+                             (unsigned)stHostAudit.u32HostsFound,
+                             (unsigned)stHostAudit.u32ManagedHosts,
+                             ('\0' != pcBlk[0]) ? pcBlk : "-", ('\0' != pcOut[0]) ? pcOut : "-");
+      }
+      pstRow = dao_json_new_obj();
+      if (NULL != pstRow)
+      {
+        (void)dao_json_obj_set(pstRow, "name", dao_json_new_str("agents_host_parity"));
+        (void)dao_json_obj_set(pstRow, "status",
+                               dao_json_new_str((DAO_ERR_OK == eAuditRc) ? "ok" : "error"));
+        (void)dao_json_obj_set(pstRow, "detail", dao_json_new_str(stMsg.pcData));
+        (void)dao_json_obj_set(pstRow, "block_sha12", dao_json_new_str(pcBlk));
+        (void)dao_json_obj_set(pstRow, "outside_sha12", dao_json_new_str(pcOut));
+        if (DAO_ERR_OK != dao_json_arr_push(pstItems, pstRow))
+        {
+          dao_json_free(pstRow);
+        }
+      }
+      dao_sb_free(&stAuditDetail);
+    }
     dao_lock_info_free(&stLock);
     dao_sb_free(&stHostList);
     dao_sv_free(&stHosts);
@@ -897,6 +944,105 @@ dao_err_code_et dao_doctor_run_ex(dm_in const dao_doctor_opt_st *pstOpt,
   dao__doc_check_orphan_root_records(pcRoot, pstItems);
   /* 10-11. 可选 LAN Hub 连通性及本地孤儿提案差集预警（DAO-107/115：未配置或服务端内部跳过时 0 网络） */
   dao__doc_check_hub_connectivity(bSkipHubProbe, pcRoot, pstItems, &bOk);
+
+  /* 12. 卡库只读体检挂载（DAO-147 / S1228-183507：纯本地只读，仅 ok/warn 永不阻断 bOk） */
+  if (DM_FALSE == bHasCfg)
+  {
+    dao__doc_push_item(pstItems, "card_health", "ok", "skipped (config unavailable)");
+  }
+  else
+  {
+    dao_sv_st stHFlows;
+    dao_sb_st stHDetail;
+    const char *pcFirstWarnFlow = NULL;
+    size_t uWarnCnt = 0u;
+    size_t uFi = 0u;
+
+    dao_sv_init(&stHFlows);
+    dao_sb_init(&stHDetail);
+    if ((NULL != pcFlow) && ('\0' != pcFlow[0]))
+    {
+      (void)dao_sv_push(&stHFlows, pcFlow);
+    }
+    else if ((NULL != pcRoot) && ('\0' != pcRoot[0]))
+    {
+      dao_sb_st stDir;
+      dao_sb_init(&stDir);
+      (void)dao_sb_appendf(&stDir, "%s/ti/config.toml", pcRoot);
+      if (DM_TRUE == dao_plat_path_is_file(stDir.pcData))
+      {
+        (void)dao_sv_push(&stHFlows, "ti");
+      }
+      dao_sb_clear(&stDir);
+      (void)dao_sb_appendf(&stDir, "%s/yong", pcRoot);
+      if (DM_TRUE == dao_plat_path_is_dir(stDir.pcData))
+      {
+        dao_sv_st stYong;
+        dao_sv_init(&stYong);
+        (void)dao_plat_scandir(stDir.pcData, dao__doc_collect_flows_cb, &stYong);
+        dao_sv_sort(&stYong);
+        for (uFi = 0u; uFi < stYong.uLen; uFi++)
+        {
+          dao_sb_st stCfgP;
+          dao_sb_st stRecP;
+          dao_sb_init(&stCfgP);
+          dao_sb_init(&stRecP);
+          (void)dao_sb_appendf(&stCfgP, "%s/yong/%s/config.toml", pcRoot, stYong.ppcItems[uFi]);
+          (void)dao_sb_appendf(&stRecP, "%s/yong/%s/data/records", pcRoot, stYong.ppcItems[uFi]);
+          if ((DM_TRUE == dao_plat_path_is_file(stCfgP.pcData)) ||
+              (DM_TRUE == dao_plat_path_is_dir(stRecP.pcData)))
+          {
+            (void)dao_sv_push(&stHFlows, stYong.ppcItems[uFi]);
+          }
+          dao_sb_free(&stCfgP);
+          dao_sb_free(&stRecP);
+        }
+        dao_sv_free(&stYong);
+      }
+      dao_sb_free(&stDir);
+    }
+
+    for (uFi = 0u; uFi < stHFlows.uLen; uFi++)
+    {
+      dao_card_health_summary_st stSum;
+      dao_error_st stHErr;
+      dao_err_clear(&stHErr);
+      if (DAO_ERR_OK == dao_card_health_probe(pcRoot, stHFlows.ppcItems[uFi], &stSum, &stHErr))
+      {
+        if (stSum.uActionableTotal >= 3u)
+        {
+          if (uWarnCnt > 0u)
+          {
+            (void)dao_sb_append(&stHDetail, ", ");
+          }
+          else
+          {
+            pcFirstWarnFlow = stHFlows.ppcItems[uFi];
+          }
+          (void)dao_sb_appendf(&stHDetail, "%s=%zu(weak=%zu,na=%zu,unused=%zu,trial=%zu,judg=%zu)",
+                               stHFlows.ppcItems[uFi], stSum.uActionableTotal,
+                               stSum.uWeakOrDeclining, stSum.uHighNaClauses, stSum.uUnusedActive,
+                               stSum.uTrialReady, stSum.uStaleJudgments);
+          uWarnCnt++;
+        }
+      }
+    }
+    if (0u == uWarnCnt)
+    {
+      dao__doc_push_item(pstItems, "card_health", "ok",
+                         "CLEAN_SKIP (all flows < 3 actionable items)");
+    }
+    else
+    {
+      (void)dao_sb_appendf(&stHDetail,
+                           "; run: dao --flow %s --role \xe6\x80\xbb\xe7\x9b\x91 report "
+                           "kind=\xe5\x8d\xa1\xe5\xba\x93\xe4\xbd\x93\xe6\xa3\x80",
+                           (NULL != pcFirstWarnFlow) ? pcFirstWarnFlow : "ti");
+      dao__doc_push_item(pstItems, "card_health", "warn", stHDetail.pcData);
+    }
+    dao_sb_free(&stHDetail);
+    dao_sv_free(&stHFlows);
+  }
 
   if (DM_TRUE == bHasCfg)
   {

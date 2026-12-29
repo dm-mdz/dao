@@ -255,6 +255,7 @@ static bool_t dao__parse_problem(dm_in const dao_json_st *pstP,
   pstOut->pcStep = dao_st_jdup_opt(pstP, "step");
   pstOut->pcProblemType = dao_st_jdup_opt(pstP, "problem_type");
   pstOut->pcLevel = dao_st_jdup_opt(pstP, "level");
+  pstOut->pcRootCauseKey = dao_st_jdup_opt(pstP, "root_cause_key");
   if (DM_TRUE == dao_st_jnum(pstP, "confidence", &dConf))
   {
     pstOut->dConfidence = dConf;
@@ -526,6 +527,8 @@ static void dao__apply_task_started(dm_io dao_state_st *pstSt, dm_in const dao_e
   pstT->pcReworkOf = dao_st_jdup_opt(pstD, "rework_of");
   pstT->pcEscalationRef = dao_st_jdup_opt(pstD, "escalation_ref");
   pstT->pcScale = dao_st_jdup_opt(pstD, "scale");
+  pstT->pcWorkClass = dao_st_jdup_opt(pstD, "work_class");
+  pstT->pcActorTier = dao_st_jdup_opt(pstD, "actor_tier");
   pstT->pcParentTask = dao_st_jdup_opt(pstD, "parent_task");
   pstT->pcExpectedScale = dao_st_jdup_opt(pstD, "expected_scale");
   pstT->pcScaleOverrideRef = dao_st_jdup_opt(pstD, "scale_override_ref");
@@ -548,6 +551,8 @@ static void dao__apply_task_started(dm_io dao_state_st *pstSt, dm_in const dao_e
   pstT->bStartGitExplicitCwd = dao_st_jbool(pstD, "git_start_explicit_cwd", DM_FALSE);
   pstT->pcStartGitTop = dao_st_jdup_opt(pstD, "git_start_toplevel");
   pstT->pcStartGitHead = dao_st_jdup_opt(pstD, "git_start_head");
+  pstT->pcStartGitProbeError = dao_st_jdup_opt(pstD, "git_start_probe_error");
+  pstT->pcStartGitProbePath = dao_st_jdup_opt(pstD, "git_start_probe_path");
   dao_kv_init(&pstT->stStartGitDirtyHashes);
   dao_st_kv_from_jobj(dao_json_obj_get(pstD, "git_start_dirty_hashes"),
                       &pstT->stStartGitDirtyHashes);
@@ -941,10 +946,12 @@ static void dao__apply_review_and_judg(dm_io dao_state_st *pstSt, dm_in const da
     dao_review_st *pstR = NULL;
     double dTime = 0.0;
     uint64 u64Rat = 0u;
-    if ((pstSt->uReviewsLen == pstSt->uReviewsCap) &&
-        (DM_FALSE == dao_st_grow_array((void **)&pstSt->pstReviews, &pstSt->uReviewsCap,
-                                       sizeof(dao_review_st))))
+    if ((DAO_RW_OOM_FOLD_REVIEW_GROW == dao_rework_test_get_oom_point()) ||
+        ((pstSt->uReviewsLen == pstSt->uReviewsCap) &&
+         (DM_FALSE == dao_st_grow_array((void **)&pstSt->pstReviews, &pstSt->uReviewsCap,
+                                        sizeof(dao_review_st)))))
     {
+      pstSt->bReviewFoldTruncated = DM_TRUE;
       return;
     }
     pstR = &pstSt->pstReviews[pstSt->uReviewsLen++];
@@ -970,6 +977,7 @@ static void dao__apply_review_and_judg(dm_io dao_state_st *pstSt, dm_in const da
       pstR->bHasRating = DM_TRUE;
     }
     pstR->bSevere = dao_st_jbool(pstD, "severe", DM_FALSE);
+    pstR->bPriorP0Closed = dao_st_jbool(pstD, "prior_p0_closed", DM_FALSE);
     pstR->bTolerated = dao_st_jbool(pstD, "tolerated", DM_FALSE);
     pstR->pcToleranceRef = dao_st_jdup_opt(pstD, "tolerance_ref");
     pstR->pcToleratedOrigReview = dao_st_jdup_opt(pstD, "tolerated_orig_review");
@@ -998,9 +1006,21 @@ static void dao__apply_review_and_judg(dm_io dao_state_st *pstSt, dm_in const da
         if (pstProbs->u.stArr.uLen > uStart)
         {
           size_t uRem = pstProbs->u.stArr.uLen - uStart;
-          pstR->pstExtraProblems = (dao_problem_report_st *)dao_mem_calloc(
-              uRem, sizeof(dao_problem_report_st), DAO_MEM_TAG_STATE);
-          if (NULL != pstR->pstExtraProblems)
+          if (DAO_RW_OOM_FOLD_EXTRA_PROBS == dao_rework_test_get_oom_point())
+          {
+            pstR->pstExtraProblems = NULL;
+          }
+          else
+          {
+            pstR->pstExtraProblems = (dao_problem_report_st *)dao_mem_calloc(
+                uRem, sizeof(dao_problem_report_st), DAO_MEM_TAG_STATE);
+          }
+          if (NULL == pstR->pstExtraProblems)
+          {
+            pstR->bExtraProblemsTruncated = DM_TRUE;
+            pstSt->bReviewFoldTruncated = DM_TRUE;
+          }
+          else
           {
             size_t uK = 0u;
             for (uK = uStart; uK < pstProbs->u.stArr.uLen; uK++)
@@ -1865,6 +1885,8 @@ static void dao__apply_trace_snapshot(dm_io dao_state_st *pstSt, dm_in const dao
     pstTr->bGitExplicitCwd = dao_st_jbool(pstD, "git_explicit_cwd", DM_FALSE);
     pstTr->pcGitTop = dao_st_jdup_opt(pstD, "git_toplevel");
     pstTr->pcGitHead = dao_st_jdup_opt(pstD, "git_head");
+    pstTr->pcGitDirtyProbeError = dao_st_jdup_opt(pstD, "git_dirty_probe_error");
+    pstTr->pcGitDirtyProbePath = dao_st_jdup_opt(pstD, "git_dirty_probe_path");
     dao_kv_init(&pstTr->stGitDirtyHashes);
     dao_st_kv_from_jobj(dao_json_obj_get(pstD, "git_dirty_hashes"), &pstTr->stGitDirtyHashes);
   }

@@ -932,7 +932,8 @@ static dao_err_code_et dao__gate_validate_one_problem(dm_in const dao_call_ctx_s
     }
   }
   pcCard = dao_st_jstr(pstObj, "card");
-  if ((NULL != pcCard) && ('\0' != pcCard[0]) && (NULL == dao_lib_get(pstC->pstLib, pcCard)))
+  if ((NULL != pcCard) && ('\0' != pcCard[0]) && (DM_FALSE == dao_attr_is_explicit_none(pcCard)) &&
+      (NULL == dao_lib_get(pstC->pstLib, pcCard)))
   {
     return dao_err_set(pstErr, DAO_ERR_NOT_FOUND, "problem.card not found in library: %s", pcCard);
   }
@@ -2031,11 +2032,6 @@ static bool_t dao__gate_card_checklist_all_ticked(dm_in const dao_task_st *pstT,
 
 static bool_t dao__str_contains_ci(dm_in const char *pcHay, dm_in const char *pcNeedle);
 
-static bool_t dao__is_ascii_alpha(dm_in unsigned char ucC)
-{
-  return (((ucC >= 'A') && (ucC <= 'Z')) || ((ucC >= 'a') && (ucC <= 'z'))) ? DM_TRUE : DM_FALSE;
-}
-
 static bool_t dao__is_ascii_digit(dm_in unsigned char ucC)
 {
   return ((ucC >= '0') && (ucC <= '9')) ? DM_TRUE : DM_FALSE;
@@ -2053,15 +2049,6 @@ static unsigned char dao__to_lower_ascii(dm_in unsigned char ucC)
     return (unsigned char)(ucC - 'A' + 'a');
   }
   return ucC;
-}
-
-/* R-2：前向否定窗口内所有 ASCII 否定词强制左边界校验 */
-static bool_t dao__is_neg_left_blocked(dm_in unsigned char ucC)
-{
-  return ((DM_TRUE == dao__is_ascii_alpha(ucC)) || (DM_TRUE == dao__is_ascii_digit(ucC)) ||
-          ('.' == ucC) || (':' == ucC) || ('=' == ucC) || ('_' == ucC) || ('-' == ucC))
-             ? DM_TRUE
-             : DM_FALSE;
 }
 
 static bool_t dao__mem_eq_ci(dm_in const char *pcA, dm_in const char *pcB, dm_in size_t uLen)
@@ -2175,35 +2162,6 @@ static bool_t dao__gate_parse_tier(dm_in const char *pcRaw, dm_out char *pcOut, 
   return DM_FALSE;
 }
 
-static bool_t dao__ev_has_l3_live_tag(dm_in const char *pcEv)
-{
-  static const char *const s_apcBracketTags[] = {
-      "[L3]",
-      "[L3:",
-      "[L3-live]",
-      "[L3-live:",
-      "[L3-\xe5\xae\x9e\xe6\x99\xaf]",
-      "[L3-\xe5\xae\x9e\xe6\x99\xaf:"};
-  size_t uI = 0u;
-
-  if (NULL == pcEv)
-  {
-    return DM_FALSE;
-  }
-  if (DM_TRUE == dao__str_contains_ci(pcEv, "real_device"))
-  {
-    return DM_TRUE;
-  }
-  for (uI = 0u; uI < (sizeof(s_apcBracketTags) / sizeof(s_apcBracketTags[0])); uI++)
-  {
-    if (DM_TRUE == dao__str_contains_ci(pcEv, s_apcBracketTags[uI]))
-    {
-      return DM_TRUE;
-    }
-  }
-  return DM_FALSE;
-}
-
 static bool_t dao__gate_parse_doubles(dm_in const char *pcRaw, dm_out char *pcOut,
                                       dm_in size_t uOutSz)
 {
@@ -2239,204 +2197,9 @@ static bool_t dao__gate_parse_doubles(dm_in const char *pcRaw, dm_out char *pcOu
   return DM_FALSE;
 }
 
-static bool_t dao__gate_ev_tok_is_negated(dm_in const char *pcEv, dm_in size_t uLen,
-                                          dm_in size_t uPos, dm_in size_t uEnd)
+/* DAO-144 A-1: 纯确定性回环 IP 字面量检测（仅认有边界 127.0.0.1；删全部中英文模糊猜词与否定词窗口） */
+static bool_t dao__gate_ev_has_loopback_ip(dm_in const char *pcEv)
 {
-  static const char *const s_apcPreAscii[] = {"no ", "no-", "non-", "non ", "without ", "not "};
-  static const char *const s_apcPreZh[] = {
-      "\xe6\x97\xa0",         /* 无 */
-      "\xe9\x9b\xb6",         /* 零 */
-      "\xe9\x9d\x9e",         /* 非 */
-      "\xe4\xb8\x8d\xe5\x90\xab", /* 不含 */
-      "\xe6\x9c\xaa\xe7\x94\xa8", /* 未用 */
-      "\xe7\xa6\x81\xe7\x94\xa8", /* 禁用 */
-      "\xe6\x8e\x92\xe9\x99\xa4"  /* 排除 */
-  };
-  static const char *const s_apcPostZeroAscii[] = {"0 hits", "0 hit", "0 matches", "0 match",
-                                                   "0 found", "0 occurrences"};
-  static const char *const s_apcPostZeroZh[] = {
-      "0 \xe5\x91\xbd\xe4\xb8\xad", /* 0 命中 */
-      "0\xe5\x91\xbd\xe4\xb8\xad"   /* 0命中 */
-  };
-  static const char *const s_apcPostPureZh[] = {
-      "\xe9\x9b\xb6\xe5\x91\xbd\xe4\xb8\xad", /* 零命中 */
-      "\xe6\x97\xa0\xe5\x91\xbd\xe4\xb8\xad", /* 无命中 */
-      "\xe6\x9c\xaa\xe5\x91\xbd\xe4\xb8\xad", /* 未命中 */
-      "\xe5\xb7\xb2\xe6\xb8\x85\xe9\x9b\xb6"  /* 已清零 */
-  };
-  size_t uWinStart = (uPos > 16u) ? (uPos - 16u) : 0u;
-  size_t uClauseStart = uWinStart;
-  size_t uK = 0u;
-  size_t uI = 0u;
-  size_t uAfter = uEnd;
-  size_t uAfterEnd = uEnd;
-
-  /* 1. 前向否定窗口：至多回看 16 字节，遇 ';'/','/'\n'/'\r' 截断 */
-  for (uK = uPos; uK > uWinStart; uK--)
-  {
-    unsigned char ucPrev = (unsigned char)pcEv[uK - 1u];
-    if ((';' == ucPrev) || (',' == ucPrev) || ('\n' == ucPrev) || ('\r' == ucPrev))
-    {
-      uClauseStart = uK;
-      break;
-    }
-  }
-
-  /* 1a. R-2："0 " / "zero " 必须紧邻命中词左侧（中间仅允许空白/引号且至少含 1 空白），并过左边界 */
-  {
-    size_t uAdjEnd = uPos;
-    bool_t bSawSpace = DM_FALSE;
-    while (uAdjEnd > uClauseStart)
-    {
-      unsigned char ucC = (unsigned char)pcEv[uAdjEnd - 1u];
-      if ((' ' == ucC) || ('\t' == ucC))
-      {
-        bSawSpace = DM_TRUE;
-        uAdjEnd--;
-      }
-      else if (('\'' == ucC) || ('"' == ucC) || ('`' == ucC))
-      {
-        uAdjEnd--;
-      }
-      else
-      {
-        break;
-      }
-    }
-    if (DM_TRUE == bSawSpace)
-    {
-      if ((uAdjEnd >= (uClauseStart + 1u)) && ('0' == pcEv[uAdjEnd - 1u]) &&
-          ((1u == uAdjEnd) ||
-           (DM_FALSE == dao__is_neg_left_blocked((unsigned char)pcEv[uAdjEnd - 2u]))))
-      {
-        return DM_TRUE;
-      }
-      if ((uAdjEnd >= (uClauseStart + 4u)) &&
-          (DM_TRUE == dao__mem_eq_ci(&pcEv[uAdjEnd - 4u], "zero", 4u)) &&
-          ((4u == uAdjEnd) ||
-           (DM_FALSE == dao__is_neg_left_blocked((unsigned char)pcEv[uAdjEnd - 5u]))))
-      {
-        return DM_TRUE;
-      }
-    }
-  }
-
-  /* 1b. R-2：前向窗口内其余 ASCII 否定词强制左边界校验 */
-  for (uK = uClauseStart; uK < uPos; uK++)
-  {
-    if ((uK > 0u) && (DM_TRUE == dao__is_neg_left_blocked((unsigned char)pcEv[uK - 1u])))
-    {
-      continue;
-    }
-    for (uI = 0u; uI < (sizeof(s_apcPreAscii) / sizeof(s_apcPreAscii[0])); uI++)
-    {
-      size_t uNLen = strlen(s_apcPreAscii[uI]);
-      if (((uK + uNLen) <= uPos) && (DM_TRUE == dao__mem_eq_ci(&pcEv[uK], s_apcPreAscii[uI], uNLen)))
-      {
-        return DM_TRUE;
-      }
-    }
-  }
-
-  /* 1c. 前向窗口内中文否定词 */
-  for (uK = uClauseStart; uK < uPos; uK++)
-  {
-    for (uI = 0u; uI < (sizeof(s_apcPreZh) / sizeof(s_apcPreZh[0])); uI++)
-    {
-      size_t uNLen = strlen(s_apcPreZh[uI]);
-      if (((uK + uNLen) <= uPos) && (0 == memcmp(&pcEv[uK], s_apcPreZh[uI], uNLen)))
-      {
-        return DM_TRUE;
-      }
-    }
-  }
-
-  /* 2. 后向紧邻赋值零：跳过至多 1 个空格，精确匹配 =0 / :0 / =none / =false */
-  if ((uAfter < uLen) && (' ' == pcEv[uAfter]))
-  {
-    uAfter++;
-  }
-  if (((uAfter + 2u) <= uLen) && (('=' == pcEv[uAfter]) || (':' == pcEv[uAfter])) &&
-      ('0' == pcEv[uAfter + 1u]))
-  {
-    if (((uAfter + 2u) == uLen) ||
-        ((DM_FALSE == dao__is_ascii_digit((unsigned char)pcEv[uAfter + 2u])) &&
-         ('.' != pcEv[uAfter + 2u])))
-    {
-      return DM_TRUE;
-    }
-  }
-  if (((uAfter + 5u) <= uLen) && (DM_TRUE == dao__mem_eq_ci(&pcEv[uAfter], "=none", 5u)) &&
-      (((uAfter + 5u) == uLen) ||
-       (DM_FALSE == dao__is_ascii_alpha((unsigned char)pcEv[uAfter + 5u]))))
-  {
-    return DM_TRUE;
-  }
-  if (((uAfter + 6u) <= uLen) && (DM_TRUE == dao__mem_eq_ci(&pcEv[uAfter], "=false", 6u)) &&
-      (((uAfter + 6u) == uLen) ||
-       (DM_FALSE == dao__is_ascii_alpha((unsigned char)pcEv[uAfter + 6u]))))
-  {
-    return DM_TRUE;
-  }
-
-  /* 3. 同子句零命中扫描结果：uEnd 往后至多 32 字节且遇 ';'/换行截断 */
-  while ((uAfterEnd < uLen) && ((uAfterEnd - uEnd) < 32u))
-  {
-    unsigned char ucNext = (unsigned char)pcEv[uAfterEnd];
-    if ((';' == ucNext) || ('\n' == ucNext) || ('\r' == ucNext))
-    {
-      break;
-    }
-    uAfterEnd++;
-  }
-  for (uK = uEnd; uK < uAfterEnd; uK++)
-  {
-    bool_t bLeftOk =
-        ((0u == uK) || (DM_FALSE == dao__is_neg_left_blocked((unsigned char)pcEv[uK - 1u])))
-            ? DM_TRUE
-            : DM_FALSE;
-    if (DM_TRUE == bLeftOk)
-    {
-      for (uI = 0u; uI < (sizeof(s_apcPostZeroAscii) / sizeof(s_apcPostZeroAscii[0])); uI++)
-      {
-        size_t uNLen = strlen(s_apcPostZeroAscii[uI]);
-        if (((uK + uNLen) <= uAfterEnd) &&
-            (DM_TRUE == dao__mem_eq_ci(&pcEv[uK], s_apcPostZeroAscii[uI], uNLen)) &&
-            (((uK + uNLen) == uLen) ||
-             (DM_FALSE == dao__is_ascii_alpha((unsigned char)pcEv[uK + uNLen]))))
-        {
-          return DM_TRUE;
-        }
-      }
-      for (uI = 0u; uI < (sizeof(s_apcPostZeroZh) / sizeof(s_apcPostZeroZh[0])); uI++)
-      {
-        size_t uNLen = strlen(s_apcPostZeroZh[uI]);
-        if (((uK + uNLen) <= uAfterEnd) && (0 == memcmp(&pcEv[uK], s_apcPostZeroZh[uI], uNLen)))
-        {
-          return DM_TRUE;
-        }
-      }
-    }
-    for (uI = 0u; uI < (sizeof(s_apcPostPureZh) / sizeof(s_apcPostPureZh[0])); uI++)
-    {
-      size_t uNLen = strlen(s_apcPostPureZh[uI]);
-      if (((uK + uNLen) <= uAfterEnd) && (0 == memcmp(&pcEv[uK], s_apcPostPureZh[uI], uNLen)))
-      {
-        return DM_TRUE;
-      }
-    }
-  }
-  return DM_FALSE;
-}
-
-static bool_t dao__gate_ev_find_loopback_tok(dm_in const char *pcEv,
-                                             dm_out const char **ppcHitTok)
-{
-  static const char *const s_apcAsciiToks[] = {"localhost", "loopback", "mock", "stub", "fake"};
-  static const char *const s_apcZhToks[] = {
-      "\xe5\x9b\x9e\xe7\x8e\xaf", /* 回环 */
-      "\xe6\xa8\xa1\xe6\x8b\x9f"  /* 模拟 */
-  };
   size_t uLen = 0u;
   size_t uPos = 0u;
 
@@ -2445,14 +2208,9 @@ static bool_t dao__gate_ev_find_loopback_tok(dm_in const char *pcEv,
     return DM_FALSE;
   }
   uLen = strlen(pcEv);
-  for (uPos = 0u; uPos < uLen; uPos++)
+  for (uPos = 0u; (uPos + 9u) <= uLen; uPos++)
   {
-    const char *pcHit = NULL;
-    size_t uHitLen = 0u;
-    size_t uI = 0u;
-
-    /* IP 字面量 127.0.0.1（两侧非数字且非 '.'） */
-    if (((uPos + 9u) <= uLen) && (0 == memcmp(&pcEv[uPos], "127.0.0.1", 9u)))
+    if (0 == memcmp(&pcEv[uPos], "127.0.0.1", 9u))
     {
       bool_t bLeftOk =
           ((0u == uPos) || ((DM_FALSE == dao__is_ascii_digit((unsigned char)pcEv[uPos - 1u])) &&
@@ -2467,62 +2225,8 @@ static bool_t dao__gate_ev_find_loopback_tok(dm_in const char *pcEv,
               : DM_FALSE;
       if ((DM_TRUE == bLeftOk) && (DM_TRUE == bRightOk))
       {
-        pcHit = "127.0.0.1";
-        uHitLen = 9u;
-      }
-    }
-
-    /* ASCII 词（不区分大小写，两侧非 ASCII 字母） */
-    if (NULL == pcHit)
-    {
-      bool_t bLeftOk =
-          ((0u == uPos) || (DM_FALSE == dao__is_ascii_alpha((unsigned char)pcEv[uPos - 1u])))
-              ? DM_TRUE
-              : DM_FALSE;
-      if (DM_TRUE == bLeftOk)
-      {
-        for (uI = 0u; uI < (sizeof(s_apcAsciiToks) / sizeof(s_apcAsciiToks[0])); uI++)
-        {
-          size_t uTLen = strlen(s_apcAsciiToks[uI]);
-          if (((uPos + uTLen) <= uLen) &&
-              (DM_TRUE == dao__mem_eq_ci(&pcEv[uPos], s_apcAsciiToks[uI], uTLen)) &&
-              (((uPos + uTLen) == uLen) ||
-               (DM_FALSE == dao__is_ascii_alpha((unsigned char)pcEv[uPos + uTLen]))))
-          {
-            pcHit = s_apcAsciiToks[uI];
-            uHitLen = uTLen;
-            break;
-          }
-        }
-      }
-    }
-
-    /* 中文 UTF-8 词 */
-    if (NULL == pcHit)
-    {
-      for (uI = 0u; uI < (sizeof(s_apcZhToks) / sizeof(s_apcZhToks[0])); uI++)
-      {
-        size_t uTLen = strlen(s_apcZhToks[uI]);
-        if (((uPos + uTLen) <= uLen) && (0 == memcmp(&pcEv[uPos], s_apcZhToks[uI], uTLen)))
-        {
-          pcHit = s_apcZhToks[uI];
-          uHitLen = uTLen;
-          break;
-        }
-      }
-    }
-
-    if (NULL != pcHit)
-    {
-      if (DM_FALSE == dao__gate_ev_tok_is_negated(pcEv, uLen, uPos, uPos + uHitLen))
-      {
-        if (NULL != ppcHitTok)
-        {
-          *ppcHitTok = pcHit;
-        }
         return DM_TRUE;
       }
-      uPos += (uHitLen - 1u);
     }
   }
   return DM_FALSE;
@@ -2533,6 +2237,7 @@ dao_err_code_et dao_gate_check_finish_hard_consistency(dm_in const dao_call_ctx_
                                                        dm_in const dao_json_st *pstArgs,
                                                        dm_io dao_finish_gates_st *pstGates,
                                                        dm_in const dao_sv_st *pstOutPaths,
+                                                       dm_io dao_sv_st *pstNotices,
                                                        dm_out dao_error_st *pstErr)
 {
   const char *pcAch = NULL;
@@ -2841,7 +2546,7 @@ dao_err_code_et dao_gate_check_finish_hard_consistency(dm_in const dao_call_ctx_
     }
   }
 
-  /* 6. DAO-054 硬拦 3：FINISH_LOOPBACK_IN_REAL_GATE（R-1 仅经审批放行 + R-2 左边界与紧邻消歧） */
+  /* 6. DAO-144 A-1/A-6 确定性回环 IP 硬拦（仅正式 waive_approval 可豁免，严禁自报标签或 tier=L3-live 绕过）+ 可选 BF-868 语义复核 */
   if ((DM_TRUE == bTaskHasStrict) && (DM_TRUE == bClaimsFull))
   {
     for (uIdx = 0u; uIdx < uTotalSteps; uIdx++)
@@ -2863,12 +2568,11 @@ dao_err_code_et dao_gate_check_finish_hard_consistency(dm_in const dao_call_ctx_
       {
         const char *pcGate = pstCard->stGates.ppcItems[uG];
         const char *pcEv = NULL;
-        const char *pcHitTok = NULL;
         if (DM_FALSE == dao_sv_contains(&pstC->pstCfg->stGate.stStrictNoWaive, pcGate))
         {
           continue;
         }
-        /* R-1：仅当存在总监/用户正式审批的 waive_approval 才允许跳过回环检查 */
+        /* R-1：仅当存在总监/用户正式审批的 waive_approval 才允许跳过 127.0.0.1 检查 */
         if (DM_TRUE == dao__gate_waive_approved(pstC, pstArgs, pcGate))
         {
           continue;
@@ -2878,23 +2582,50 @@ dao_err_code_et dao_gate_check_finish_hard_consistency(dm_in const dao_call_ctx_
         {
           continue;
         }
-        if (DM_TRUE == dao__ev_has_l3_live_tag(pcEv))
-        {
-          continue;
-        }
-        if (DM_TRUE == dao__gate_ev_find_loopback_tok(pcEv, &pcHitTok))
+        if (DM_TRUE == dao__gate_ev_has_loopback_ip(pcEv))
         {
           (void)dao_err_set(
               pstErr, DAO_ERR_GATE,
-              "FINISH_LOOPBACK_IN_REAL_GATE: strict gate %s evidence mentions loopback/double "
-              "token '%s' without [L3]/[L3-live]/real_device declaration while claiming "
-              "achieved=\xe8\xbe\xbe\xe5\x88\xb0",
-              pcGate, (NULL != pcHitTok) ? pcHitTok : "loopback");
+              "FINISH_LOOPBACK_IN_REAL_GATE: strict gate %s evidence contains loopback IP "
+              "127.0.0.1 while claiming achieved=\xe8\xbe\xbe\xe5\x88\xb0 (cannot be bypassed by "
+              "[DOUBLES_AUDIT=VERIFIED_NONE], [L3-LIVE=VERIFIED], or tier=L3-live; requires "
+              "formal waive_approval)",
+              pcGate);
           dao_err_set_hint(
               pstErr,
-              "run real-device verification (mark [L3] / [L3-live] / real_device), request "
+              "verify on real device without 127.0.0.1 (declare tier=L3-live, doubles=none, "
+              "optional [L3-LIVE=VERIFIED] / [DOUBLES_AUDIT=VERIFIED_NONE]), obtain formal "
               "waive_approval, or downgrade achieved=\xe9\x83\xa8\xe5\x88\x86 (effect<=4)");
           return DAO_ERR_GATE;
+        }
+        if (DM_TRUE == dao_judge_hook_is_active(pstC->pstCfg))
+        {
+          dao_json_st *pstIn = dao_json_new_obj();
+          dao_judge_eval_req_st stJReq;
+          dao_judge_eval_res_st stJRes;
+          dao_err_code_et eJRc = DAO_ERR_OK;
+          if (NULL != pstIn)
+          {
+            dao_jset_str(pstIn, "gate", pcGate);
+            dao_jset_str(pstIn, "tier",
+                         ('\0' != pstGates->acTier[0]) ? pstGates->acTier : "");
+            dao_jset_str(pstIn, "doubles",
+                         ('\0' != pstGates->acDoubles[0]) ? pstGates->acDoubles : "");
+            dao_jset_str(pstIn, "evidence", pcEv);
+          }
+          memset(&stJReq, 0, sizeof(stJReq));
+          stJReq.pcPrompt =
+              "Evaluate whether the submitted verification evidence genuinely satisfies real-device "
+              "execution without undeclared loopback, mock, stub, or fake test doubles. Return "
+              "PASS if genuinely verified, FAIL if undeclared test doubles were used, or ABSTAIN "
+              "if insufficient information.";
+          stJReq.pstInput = pstIn;
+          eJRc = dao_judge_hook_eval(pstC->pstCfg, &stJReq, &stJRes, pstNotices, pstErr);
+          dao_json_free(pstIn);
+          if (DAO_ERR_OK != eJRc)
+          {
+            return eJRc;
+          }
         }
       }
     }
@@ -2948,29 +2679,33 @@ static bool_t dao__str_contains_ci(dm_in const char *pcHay, dm_in const char *pc
   return DM_FALSE;
 }
 
-static bool_t dao__is_main_actor_name(dm_in const char *pcName)
+/* DAO-144 A-4: 确定性薄主控/总监层级判定（actor_tier > --role > 严格全名/前缀兼容兜底，删模糊子串猜词） */
+static bool_t dao__is_director_actor(dm_in const dao_actor_st *pstActor,
+                                     dm_in const char *pcActorTier)
 {
+  const char *pcName = NULL;
+
+  if ((NULL != pcActorTier) && ('\0' != pcActorTier[0]))
+  {
+    return (0 == dao_strcasecmp(pcActorTier, "director")) ? DM_TRUE : DM_FALSE;
+  }
+  if (NULL == pstActor)
+  {
+    return DM_FALSE;
+  }
+  if (DAO_ROLE_DIRECTOR == pstActor->eRole)
+  {
+    return DM_TRUE;
+  }
+  pcName = pstActor->pcName;
   if ((NULL == pcName) || ('\0' == pcName[0]))
   {
     return DM_FALSE;
   }
-  /* M-1: 在检 主控/总监/coordinator/main 之前，先豁免中英文纵向领域架构师/主创/工头
-   * （同时根治英文 "domain" 含子串 "main" 触发 ROLE_DRIFT 的误报） */
-  if ((NULL != strstr(pcName, "\xe5\xb7\xa5\xe5\xa4\xb4")) ||
-      (NULL != strstr(pcName, "\xe6\x9e\xb6\xe6\x9e\x84")) ||
-      (NULL != strstr(pcName, "\xe4\xb8\xbb\xe5\x88\x9b")) ||
-      (NULL != strstr(pcName, "\xe9\xa2\x86\xe5\x9f\x9f")) ||
-      (DM_TRUE == dao__str_contains_ci(pcName, "foreman")) ||
-      (DM_TRUE == dao__str_contains_ci(pcName, "architect")) ||
-      (DM_TRUE == dao__str_contains_ci(pcName, "domain")))
-  {
-    return DM_FALSE;
-  }
-  /* 含“主控”或“总监”或 coordinator / main（不区分大小写） */
-  if ((NULL != strstr(pcName, "\xe4\xb8\xbb\xe6\x8e\xa7")) ||
-      (NULL != strstr(pcName, "\xe6\x80\xbb\xe7\x9b\x91")) ||
-      (DM_TRUE == dao__str_contains_ci(pcName, "coordinator")) ||
-      (DM_TRUE == dao__str_contains_ci(pcName, "main")))
+  if ((0 == strcmp(pcName, "\xe4\xb8\xbb\xe6\x8e\xa7")) ||
+      (0 == strcmp(pcName, "\xe6\x80\xbb\xe7\x9b\x91")) ||
+      (0 == strncmp(pcName, "\xe4\xb8\xbb\xe6\x8e\xa7\xc2\xb7", 8u)) ||
+      (0 == strncmp(pcName, "\xe6\x80\xbb\xe7\x9b\x91\xc2\xb7", 8u)))
   {
     return DM_TRUE;
   }
@@ -3056,20 +2791,100 @@ static void dao__append_role_drift_warn(dm_io dao_json_st *pstOut, dm_in const c
 
 #define DAO_ACTIVE_REDLINE_MAX 10u
 
-/* M-2: 在 start-task 时向全岗位自动倒序注入最新 10 条未撤回全局红线（单条 quote 永不截断；0 条不输出） */
-static void dao__attach_active_global_redlines(dm_in const dao_call_ctx_st *pstC,
-                                               dm_io dao_json_st *pstOut)
+static void dao__emit_redline_row(dm_in const dao_settled_st *pstS, dm_in bool_t bUnbounded,
+                                  dm_io dao_sv_st *pstSeenIds, dm_io dao_json_st **ppstArr,
+                                  dm_io size_t *puTotal, dm_io size_t *puEmitted)
+{
+  if ((NULL == pstS) || (NULL == pstSeenIds) || (NULL == ppstArr) || (NULL == puTotal) ||
+      (NULL == puEmitted))
+  {
+    return;
+  }
+  if ((NULL != pstS->pcId) && ('\0' != pstS->pcId[0]))
+  {
+    if (DM_TRUE == dao_sv_contains(pstSeenIds, pstS->pcId))
+    {
+      return;
+    }
+    (void)dao_sv_push(pstSeenIds, pstS->pcId);
+  }
+  (*puTotal)++;
+  if ((DM_TRUE == bUnbounded) || (*puEmitted < DAO_ACTIVE_REDLINE_MAX))
+  {
+    dao_json_st *pstRow = dao_json_new_obj();
+    if (NULL == *ppstArr)
+    {
+      *ppstArr = dao_json_new_arr();
+    }
+    if ((NULL != pstRow) && (NULL != *ppstArr))
+    {
+      dao_jset_str(pstRow, "id", (NULL != pstS->pcId) ? pstS->pcId : "");
+      dao_jset_str(pstRow, "date", (NULL != pstS->pcDate) ? pstS->pcDate : "");
+      dao_jset_str(pstRow, "scope", (NULL != pstS->pcScope) ? pstS->pcScope : "");
+      if ((NULL != pstS->pcScope) && (0 == strcmp(pstS->pcScope, "\xe6\x9c\xac\xe6\x9c\x9f")) &&
+          (NULL != pstS->pcScopeValue) && ('\0' != pstS->pcScopeValue[0]))
+      {
+        dao_jset_str(pstRow, "scope_value", pstS->pcScopeValue);
+      }
+      dao_jset_str(pstRow, "quote", (NULL != pstS->pcQuote) ? pstS->pcQuote : "");
+      dao_jset_str(pstRow, "content", (NULL != pstS->pcContent) ? pstS->pcContent : "");
+      if (DAO_ERR_OK == dao_json_arr_push(*ppstArr, pstRow))
+      {
+        (*puEmitted)++;
+      }
+      else
+      {
+        dao_json_free(pstRow);
+      }
+    }
+    else if (NULL != pstRow)
+    {
+      dao_json_free(pstRow);
+    }
+  }
+  return;
+}
+
+/* M-2 + DAO-146/147: 两轮倒序注入未撤回红线（第 1 轮本期同 episode 全量无截断，第 2 轮全局补满至 10 条；单条 quote 永不截断） */
+static void dao__attach_active_redlines(dm_in const dao_call_ctx_st *pstC,
+                                        dm_in const char *pcEpisode, dm_io dao_json_st *pstOut)
 {
   size_t uIdx = 0u;
   size_t uTotal = 0u;
   size_t uEmitted = 0u;
   dao_json_st *pstArr = NULL;
+  dao_sv_st stSeenIds;
 
   if ((NULL == pstC) || (NULL == pstOut) || (NULL == pstC->pstState) ||
       (NULL == pstC->pstState->pstSettled) || (0u == pstC->pstState->uSettledLen))
   {
     return;
   }
+  dao_sv_init(&stSeenIds);
+
+  /* 第 1 轮：未撤回且 scope=="本期" 且 scope_value==pcEpisode（严格精确等值，0 猜词，全量无截断直达） */
+  if ((NULL != pcEpisode) && ('\0' != pcEpisode[0]))
+  {
+    for (uIdx = pstC->pstState->uSettledLen; uIdx > 0u; uIdx--)
+    {
+      const dao_settled_st *pstS = &pstC->pstState->pstSettled[uIdx - 1u];
+      if (NULL != pstS->pcRevoked)
+      {
+        continue;
+      }
+      if ((NULL == pstS->pcScope) || (0 != strcmp(pstS->pcScope, "\xe6\x9c\xac\xe6\x9c\x9f")))
+      {
+        continue;
+      }
+      if ((NULL == pstS->pcScopeValue) || (0 != strcmp(pstS->pcScopeValue, pcEpisode)))
+      {
+        continue;
+      }
+      dao__emit_redline_row(pstS, DM_TRUE, &stSeenIds, &pstArr, &uTotal, &uEmitted);
+    }
+  }
+
+  /* 第 2 轮：未撤回且 scope=="全局"（补满至 10 条上限） */
   for (uIdx = pstC->pstState->uSettledLen; uIdx > 0u; uIdx--)
   {
     const dao_settled_st *pstS = &pstC->pstState->pstSettled[uIdx - 1u];
@@ -3081,46 +2896,26 @@ static void dao__attach_active_global_redlines(dm_in const dao_call_ctx_st *pstC
     {
       continue;
     }
-    uTotal++;
-    if (uEmitted < DAO_ACTIVE_REDLINE_MAX)
-    {
-      dao_json_st *pstRow = dao_json_new_obj();
-      if (NULL == pstArr)
-      {
-        pstArr = dao_json_new_arr();
-      }
-      if ((NULL != pstRow) && (NULL != pstArr))
-      {
-        dao_jset_str(pstRow, "id", (NULL != pstS->pcId) ? pstS->pcId : "");
-        dao_jset_str(pstRow, "date", (NULL != pstS->pcDate) ? pstS->pcDate : "");
-        dao_jset_str(pstRow, "scope", pstS->pcScope);
-        dao_jset_str(pstRow, "quote", (NULL != pstS->pcQuote) ? pstS->pcQuote : "");
-        dao_jset_str(pstRow, "content", (NULL != pstS->pcContent) ? pstS->pcContent : "");
-        (void)dao_json_arr_push(pstArr, pstRow);
-        uEmitted++;
-      }
-      else if (NULL != pstRow)
-      {
-        dao_json_free(pstRow);
-      }
-    }
+    dao__emit_redline_row(pstS, DM_FALSE, &stSeenIds, &pstArr, &uTotal, &uEmitted);
   }
+
   if ((uTotal > 0u) && (NULL != pstArr))
   {
     (void)dao_json_obj_set(pstOut, "active_redlines", pstArr);
     dao_jset_int(pstOut, "redline_total", (int64)uTotal);
-    dao_jset_bool(pstOut, "redline_truncated",
-                  (uTotal > DAO_ACTIVE_REDLINE_MAX) ? DM_TRUE : DM_FALSE);
+    dao_jset_bool(pstOut, "redline_truncated", (uTotal > uEmitted) ? DM_TRUE : DM_FALSE);
   }
   else if (NULL != pstArr)
   {
     dao_json_free(pstArr);
   }
+  dao_sv_free(&stSeenIds);
   return;
 }
 
-void dao_gate_attach_role_drift_start(dm_in const dao_call_ctx_st *pstC,
-                                      dm_io dao_json_st *pstOut)
+void dao_gate_attach_role_drift_start_ex(dm_in const dao_call_ctx_st *pstC,
+                                         dm_in const char *pcActorTier,
+                                         dm_in const char *pcEpisode, dm_io dao_json_st *pstOut)
 {
   size_t uOpenBefore = 0u;
 
@@ -3128,13 +2923,13 @@ void dao_gate_attach_role_drift_start(dm_in const dao_call_ctx_st *pstC,
   {
     return;
   }
-  /* M-2: 必早于 dao__is_main_actor_name 早退，确保非主控/领域架构师等全岗位均可收到 active_redlines */
-  dao__attach_active_global_redlines(pstC, pstOut);
+  /* M-2 + DAO-146: 必早于 dao__is_director_actor 早退，确保非主控/领域架构师等全岗位均可收到 active_redlines */
+  dao__attach_active_redlines(pstC, pcEpisode, pstOut);
   if (NULL == pstC->pstActor)
   {
     return;
   }
-  if (DM_FALSE == dao__is_main_actor_name(pstC->pstActor->pcName))
+  if (DM_FALSE == dao__is_director_actor(pstC->pstActor, pcActorTier))
   {
     return;
   }
@@ -3144,6 +2939,14 @@ void dao_gate_attach_role_drift_start(dm_in const dao_call_ctx_st *pstC,
   {
     dao__append_role_drift_warn(pstOut, "active_open_tasks>=2");
   }
+  return;
+}
+
+void dao_gate_attach_role_drift_start(dm_in const dao_call_ctx_st *pstC,
+                                      dm_in const char *pcActorTier,
+                                      dm_io dao_json_st *pstOut)
+{
+  dao_gate_attach_role_drift_start_ex(pstC, pcActorTier, NULL, pstOut);
   return;
 }
 
@@ -3180,7 +2983,7 @@ void dao_gate_attach_role_drift_select(dm_in const dao_call_ctx_st *pstC,
   {
     return;
   }
-  if (DM_FALSE == dao__is_main_actor_name(pstC->pstActor->pcName))
+  if (DM_FALSE == dao__is_director_actor(pstC->pstActor, pstT->pcActorTier))
   {
     return;
   }

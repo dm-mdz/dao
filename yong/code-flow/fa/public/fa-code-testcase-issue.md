@@ -14,8 +14,8 @@ preconditions:
   - 权威问题单服务（TRACKER_HUB_URL，经 dao vars 读取）与 dao-code tc / tracker 均可访问
   - 开发、提单人与独立 QA 验收角色已物理分离并具备专属角色账号
 lifecycle: 在用
-version: 6
-derived_from: 继承自 dao-code-lifecycle；v5 锁死权威问题单服务；v6（DAO-001）明确按归属项目/技能体系专属前缀提单，禁技能/底座改动混进业务项目单
+version: 7
+derived_from: 继承自 dao-code-lifecycle；v5–v6（DAO-001）；v7（DAO-145）增 5 大黑盒用例法与 6 要素、负向占比 >=40% 与 TR5 准出、Bug 7 要素与跨仓公共 CR 4 要素（严重度单引 fa-ti-judge）
 ---
 # fa-code-testcase-issue 测试例细粒度评审留证与问题单闭环法
 
@@ -27,6 +27,8 @@ derived_from: 继承自 dao-code-lifecycle；v5 锁死权威问题单服务；v6
 4. **同轮查重，历史复发绝不吞单**：建单前查全量列表，同轮未关单合并证据（一单一根因）；**历史已关或已修问题复发必新开独立单、强关联原单号并写齐复发四要素**，严禁标 `DUPLICATE` 吞单。
 5. **项目/分期边界与四步独立验收（详 `fa-code-branch-issue-merge`）**：按归属体系专属前缀建单（如 `PROJ-`/`DAO-`/`DM-`，禁混提治理/底座入业务单），守 `stage_id` 边界；流转 `IN_DEV → REPORTER_VERIFY` 由提单人复测放行 `READY_TO_COMMIT`、合入标 `COMMITTED`（禁开发自关）；验收前独立 QA 全量过筛。
 6. **测试期全渠道缺陷直进权威服务、一题一单**：停用总需求单，所有缺陷一律先录入 `TRACKER_HUB_URL` 或 `dao-code tracker` 开 `bug` 单（专属账号记 `reporter_id`，必填 `assignee_id`/`qa_assignee_id`/现象/复现/证据），禁本地野生 `.md` 清单或口头跟进。
+7. **5 大黑盒设计法、6 要素与 `>= 40%` 负向占比底线（`small`/`hotfix` 豁免全 5 法）**：中大型分期用例设计覆盖 **5 大黑盒法**（① 等价类划分：有效 + 空/越界/类型/格式无效类；② 边界值 `min-1/min/max/max+1`；③ 判定表；④ 正交试验；⑤ 场景主路径 + 取消/失败/恢复异常流）；`small`/`hotfix` 仅要求至少 `1 正向 + 1 负向/边界`。单条 TC 必填 **6 要素**（编号、`<模块>-<子模块>-<测试点>` 标题、优先级、前置条件、祈使句步骤、**唯一可量化预期结果**——严禁“正常/无异常”等模糊词）。中大型分期中 `test_kind` 为 `negative|boundary|fault` 的占比须 **`>= 40%`**（纯枚举计数，零自然语言猜词；单点文案小修豁免）。
+8. **Bug 7 要素、跨仓公共 CR 4 要素与 `fa-ti-judge` 严重度唯一正本**：Bug 单必填 **7 要素**（① `[模块] 触发条件+异常现象` 标题；② 版本/commit；③ 复现频率；④ 环境；⑤ 前置与步骤；⑥ 实际 vs 预期；⑦ 日志/截图证据）。向公共平台/底座提跨仓需求单（`CR`）必填 **4 要素**（① 通用背景与多调用方复用价值；② 能力抽象与**零调用方私活泄漏声明**；③ `Given-When-Then` 验收标准；④ 向后兼容影响，按项目按需填或标 `N/A`）。**P0–P3 严重度严格引用 `fa-ti-judge` 唯一正本**（禁在本流另造第二套分级矩阵；软件案例：P0a 崩库/泄密/停服、P1 主功能/契约受损、P2 局部体验打磨、P3 远期优化）。
 
 ## 执行清单
 
@@ -59,6 +61,15 @@ derived_from: 继承自 dao-code-lifecycle；v5 锁死权威问题单服务；v6
 | 当期封版中发现下期新需求 | 归入下期 `stage_id` 与前缀 | 混入当期阻断池或无分期散落 | 经用户确认归期 |
 
 - **复发四要素（缺一不可）**：① **复发场景**（平台/版本/路径/网络）；② **漏洞层级**（道/法/术/器哪层失守）；③ **责任岗位与环节**；④ **根治与回流**（补了何种自动化门禁与修改哪张 `dao` 卡）。
+### 三、TR5 / S5b 量化放行 Go/No-Go 准出表
+
+| 准出维度 | 硬门禁阈值 | 豁免说明 |
+| --- | --- | --- |
+| 需求覆盖 | P0/P1 `SR → TC` 覆盖率 `100%`，用例全 `APPROVED` | `small`/`hotfix` 至少 `1 正 + 1 负/边界` |
+| 负向占比 | `test_kind in {negative,boundary,fault}` 占比 **`>= 40%`**（纯枚举计数） | 单点文案/错别字小修豁免 |
+| 缺陷清零与留证 | 当期未闭 P0/P1 缺陷 `= 0`；100% `PASS` 附一手实测证据；`FAIL` 全挂单 | 已知 P2/P3 延期须用户拍板 |
+
+- **可量化预期正反例**：正 = `返回 HTTP 422 且 error.code=IDEMPOTENCY_KEY_REUSED，DB 行数不变`；反 = `提示报错，功能正常`。
 - 工具操作、分支/Commit 与状态机细则见 `fa-code-branch-issue-merge`、`shu-code-tc-tracker`、`qi-code-testcases`、`qi-code-tracker`。
 
 ## 做到什么算好

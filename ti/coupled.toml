@@ -57,11 +57,9 @@ files = [
 ]
 
 [couple.agents_inject_template_sync]
-name = "全局规则注入模板 <-> 引擎内置模板同步"
-files = [
-  "ti/skill/dao/agents_inject_template.md",
-  "ti/qi/public/dao-c/src/lib/dao_inject.c",
-]
+name = "全局规则注入模板 -> 引擎内置模板同步"
+trigger = ["ti/skill/dao/agents_inject_template.md"]
+targets = ["ti/qi/public/dao-c/src/lib/dao_inject.c"]
 
 [couple.install_scripts_sync]
 name = "Windows 与 POSIX 安装脚本同步"

@@ -134,6 +134,8 @@ set(DAO_CORE_SOURCES
   src/engine/dao_problems.c
   src/engine/dao_session.c
   src/engine/dao_session_gates.c
+  src/engine/dao_judge_hook.c
+  src/engine/dao_code_gates.c
   src/engine/dao_rework_gate.c
   src/engine/dao_session_ops.c
   src/engine/dao_review.c
@@ -210,6 +212,9 @@ if(DAO_BUILD_TESTS)
       "DAO_HUB_URL="
       "DAO_HUB_TOKEN="
       "DAO_HUB_TOKEN_FILE="
+      "BOTFLOW_EVAL_URL="
+      "BOTFLOW_EVAL_TOKEN="
+      "DAO_JUDGE_HOOK_URL="
       "DAO_LOCAL_DIR=${_dao_ctest_local_dir}")
   endfunction()
 
@@ -392,4 +397,13 @@ if(DAO_BUILD_TESTS)
   set_tests_properties(test_dao_hub PROPERTIES
     ENVIRONMENT "DAO_TEST_BIN_PATH=$<TARGET_FILE:dao>;DAO_TEST_REPO_ROOT=${_dao_repo_root}")
   dao_isolate_test_hub_env(test_dao_hub)
+
+  add_executable(test_dao_code_gates test/test_dao_code_gates.c)
+  target_include_directories(test_dao_code_gates PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+  target_link_libraries(test_dao_code_gates PRIVATE dao_core)
+  dao_apply_strict_flags(test_dao_code_gates)
+  add_test(NAME test_dao_code_gates COMMAND test_dao_code_gates)
+  set_tests_properties(test_dao_code_gates PROPERTIES
+    ENVIRONMENT "DAO_TEST_REPO_ROOT=${_dao_repo_root}")
+  dao_isolate_test_hub_env(test_dao_code_gates)
 endif()

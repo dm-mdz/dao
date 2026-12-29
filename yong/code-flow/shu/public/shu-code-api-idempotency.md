@@ -15,8 +15,8 @@ preconditions:
   - 具备支持原子唯一约束的持久化存储（如 SQLite/Postgres 唯一索引）
   - 已锁定统一错误信封与命名规范
 lifecycle: 在用
-version: 1
-derived_from: 继承自 fa-code-design-review；完整吸收 addyosmani/agent-skills api-and-interface-design（Hyrum's Law / One-Version Rule / 边界校验与第三方永不可信 / 原子幂等键 6 铁律 / 判别联合与 Branded IDs）
+version: 2
+derived_from: 继承自 fa-code-design-review；v1 吸收 API 与原子幂等 6 铁律；v2（DAO-145）增公共边界零调用方私活、禁 ASSERT 崩进程与按项目按需兼容指针
 ---
 # shu-code-api-idempotency 稳定接口契约与原子幂等键六铁律术
 
@@ -32,6 +32,7 @@ derived_from: 继承自 fa-code-design-review；完整吸收 addyosmani/agent-sk
    - **④ 在途重复显式选型**：首个请求尚未结束时第 2 个同键到达，须显式在 **`409 Conflict`（最简稳）/ 有界等待 / `202`+状态 URL** 中择一，严禁因“看起来卡住了”放第 2 个并发穿透；
    - **⑤ 三态结果 `success / failure / unknown`**：超时不等于失败！**外呼前先落盘记录意图**，崩溃或超时留 `unknown` 态待对账恢复，不盲目重放造成双扣；
    - **⑥ 保留期大于最长重试/DLQ 链**：幂等键 TTL 按最长可重投链路（含 7 天 DLQ 重放与争议期）设定，绝不按省磁盘随手设 24h。
+5. **公共接口零调用方私活与分层错误码（禁 `ASSERT` 崩溃）**：平台/框架公共 API 必须面向通用能力建模、采用可扩展请求/响应结构体与显式版本（如 `/v1`），**严禁渗入单一调用方私有业务/枚举/裁决**；公共边界非法入参一律返回分层错误码与统一错误信封，**严禁 `ASSERT` 崩溃进程**（单模块内部私有函数豁免）。接口与数据 `N-1 → N` 兼容及回滚门禁**严格按项目按需启用**（仅存量已发版基线激活，早期/全新项目标 `N/A`，详 `shu-code-protocol-contract`）。
 
 ## 执行清单
 

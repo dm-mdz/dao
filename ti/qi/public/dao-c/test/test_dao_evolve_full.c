@@ -11,6 +11,7 @@
  */
 
 #include "dao_internal.h"
+#include "engine/dao_engine_internal.h"
 
 #include <dm.h>
 #include <dm/fs_util.h>
@@ -191,7 +192,7 @@ static void dao__seed_base_repo(dm_in const char *pcRoot, dm_in const char *pcEx
   (void)dao_sb_append(&stCfg, "git_commit = false\n"
                               "[cards]\nchildren_error = 3\n"
                               "[score]\nprior = 70.0\nlong_unused_days = 1\n"
-                              "[score.min_uses]\nqi = 1\n"
+                              "[score.min_uses]\ndao = 1\nqi = 1\n"
                               "[evolve]\nheader_top = 3\nheader_listed_min = 2\n"
                               "header_select_rate = 0.5\ncapability_repeat = 2\n"
                               "split_min = 2\ndense_episodes = 3\ndense_min = 2\n"
@@ -296,6 +297,9 @@ static void dao__seed_trigger_events(dm_in const char *pcRoot)
   dao__append_raw_ev(pcRoot, i64Old, "task_started", "T-OLD",
                      "{\"episode\":\"ep0\",\"subtask\":\"old\",\"goal\":\"old\",\"kind\":\"固定\","
                      "\"domain\":\"用\",\"post\":\"画面·p1\"}");
+  dao__append_raw_ev(pcRoot, i64Old + 50, "selected", "T-OLD",
+                     "{\"how\":\"选定\",\"layer\":\"道\",\"card\":\"dao-root\",\"version\":1,"
+                     "\"reason\":\"r\",\"expected\":\"e\"}");
   dao__append_raw_ev(pcRoot, i64Old + 100, "selected", "T-OLD",
                      "{\"how\":\"选定\",\"layer\":\"器\",\"card\":\"qi-render\",\"version\":1,"
                      "\"reason\":\"r\",\"expected\":\"e\"}");
@@ -463,6 +467,31 @@ static void test_triggers_quiet_and_queue(void)
     CHECK(DM_TRUE == dao__jarr_has_field(pstTrg, "kind", "上层改了"), "quiet=[] surfaces 上层改了");
     CHECK(DM_TRUE == dao__jarr_has_field(pstTrg, "kind", "试行用够次数"),
           "quiet=[] surfaces 试行用够次数");
+    {
+      bool_t bDaoTrial = DM_FALSE;
+      bool_t bBgmTrial = DM_FALSE;
+      size_t uTi = 0u;
+      for (uTi = 0u; (NULL != pstTrg) && (uTi < pstTrg->u.stArr.uLen); uTi++)
+      {
+        const dao_json_st *pstRow = pstTrg->u.stArr.ppstItems[uTi];
+        const char *pcK = dao__jstr(pstRow, "kind");
+        const char *pcKey = dao__jstr(pstRow, "key");
+        if ((NULL != pcK) && (0 == strcmp(pcK, "试行用够次数")) && (NULL != pcKey))
+        {
+          if (0 == strcmp(pcKey, "trg:试行用够次数:dao-root"))
+          {
+            bDaoTrial = DM_TRUE;
+          }
+          if (0 == strcmp(pcKey, "trg:试行用够次数:qi-asset-bgm"))
+          {
+            bBgmTrial = DM_TRUE;
+          }
+        }
+      }
+      CHECK(DM_TRUE == bDaoTrial, "Bug A: DAO_GRADE_TRIAL dao-root triggers 试行用够次数");
+      CHECK(DM_FALSE == bBgmTrial,
+            "Bug A: graduated active qi-asset-bgm does NOT trigger 试行用够次数");
+    }
     CHECK(DM_TRUE == dao__jarr_has_field(pstTrg, "kind", "条目常不适用"),
           "quiet=[] surfaces 条目常不适用");
   }
@@ -3039,6 +3068,1570 @@ static void test_dao088_gap_queue_batch_approve(void)
   return;
 }
 
+static void test_dao141_qc_queue_gaps_readonly(void)
+{
+  static const char *const apcBlockedSecs[9] = {
+      "for_user", "to_approve", "to_write",       "drafts",    "judgments",
+      "triggers", "quiet_triggers", "missing", "stop_work"};
+  dao_sb_st stRoot;
+  dao_ctx_st *pstTiCtx = NULL;
+  dao_ctx_st *pstFlowCtx = NULL;
+  dao_actor_st stPost;
+  dao_actor_st stQc;
+  dao_actor_st stDir;
+  dao_json_st *pstJ = NULL;
+  dao_error_st stErr;
+  dao_err_code_et eRc = DAO_ERR_OK;
+  char acGapTi[64];
+  size_t uI = 0u;
+
+  dao__tmp_dir("dao141_qc_q", &stRoot);
+  dao__write_file(stRoot.pcData, "ti/config.toml", "[storage]\ngit_commit = false\n[cards]\npreconditions_min = 2\n");
+  dao__write_file(stRoot.pcData, "ti/dao/public/dao-ti-01.md",
+                  "---\nid: dao-ti-01\nlayer: 道\nmode: 固定\ntitle: 体道\n"
+                  "use_when: u\nnot_when: n\nproblem_types: [\"p\"]\n"
+                  "preconditions:\n  - a\n  - b\nlifecycle: 在用\nversion: 1\n---\n# dao-ti-01\n"
+                  "## 原则\n1. p\n## 执行清单\n1. a\n2. b\n3. c\n## AI 做不到的\nx\n"
+                  "## 做法\nx\n## 做到什么算好\nx\n## 为什么成立\nx\n## 什么现象说明它可能错了\nx\n");
+  dao__write_file(stRoot.pcData, "yong/beta-flow/config.toml", "[storage]\ngit_commit = false\n[cards]\npreconditions_min = 2\n");
+  dao__write_file(
+      stRoot.pcData, "yong/beta-flow/dao/public/dao-beta-01.md",
+      "---\nid: dao-beta-01\nlayer: 道\nmode: 固定\ntitle: 业务道\nparent: []\nuses: []\n"
+      "use_when: 通用\nnot_when: 无\nproblem_types: [测试]\npreconditions:\n  - a\n  - b\n"
+      "lifecycle: 在用\nversion: 1\n---\n# 业务道\n\n## 原则\n1. p\n## 执行清单\n1. a\n2. b\n3. c\n"
+      "## AI 做不到的\nx\n## 做法\nx\n## 做到什么算好\nx\n## 为什么成立\nx\n"
+      "## 什么现象说明它可能错了\nx\n## 来源与继承\nx\n");
+
+  dao__make_actor(&stPost, DAO_ROLE_POST, "核心·dev1", DM_FALSE);
+  dao__make_actor(&stQc, DAO_ROLE_QC, "质检·codex", DM_FALSE);
+  dao__make_actor(&stDir, DAO_ROLE_DIRECTOR, "总监·main", DM_FALSE);
+  dao_err_clear(&stErr);
+  CHECK(DAO_ERR_OK == dao_ctx_open(stRoot.pcData, "ti", &pstTiCtx, &stErr),
+        "DAO-141 open ti ctx ok");
+  CHECK(DAO_ERR_OK == dao_ctx_open(stRoot.pcData, "beta-flow", &pstFlowCtx, &stErr),
+        "DAO-141 open beta-flow ctx ok");
+
+  /* Seed 1 gap in ti, 1 gap in beta-flow, and 1 private draft in beta-flow */
+  acGapTi[0] = '\0';
+  eRc = dao__call(pstTiCtx, &stPost, "dao_report_gap",
+                  "{\"layer\":\"术\",\"goal\":\"体层取证缺口\",\"evidence\":\"direct\","
+                  "\"boundary\":\"qa ro\",\"user_quotes\":\"原始原话留证\"}",
+                  &pstJ);
+  CHECK((DAO_ERR_OK == eRc) && (NULL != pstJ), "DAO-141 seed ti gap ok");
+  if ((NULL != pstJ) && (NULL != dao__jstr(pstJ, "gap")))
+  {
+    (void)snprintf(acGapTi, sizeof(acGapTi), "%s", dao__jstr(pstJ, "gap"));
+  }
+  dao_json_free(pstJ);
+  pstJ = NULL;
+
+  eRc = dao__call(pstFlowCtx, &stPost, "dao_report_gap",
+                  "{\"layer\":\"术\",\"goal\":\"业务流缺口\",\"evidence\":\"direct\","
+                  "\"boundary\":\"beta ro\"}",
+                  &pstJ);
+  CHECK(DAO_ERR_OK == eRc, "DAO-141 seed beta-flow gap ok");
+  dao_json_free(pstJ);
+  pstJ = NULL;
+
+  eRc = dao__call(
+      pstFlowCtx, &stDir, "dao_draft",
+      "{\"kind\":\"改卡\",\"card\":\"dao-beta-01\",\"change\":\"措辞\",\"what\":\"待审草稿\","
+      "\"content\":\"---\\nid: dao-beta-01\\nlayer: 道\\nmode: 固定\\ntitle: 业务道\\n"
+      "parent: []\\nuses: []\\nuse_when: 通用\\nnot_when: 无\\nproblem_types: [测试]\\n"
+      "preconditions:\\n  - a\\n  - b\\nlifecycle: 在用\\nversion: 1\\n---\\n# 业务道\\n\\n"
+      "## 原则\\n1. p2\\n## 执行清单\\n1. a\\n2. b\\n3. c\\n## AI 做不到的\\nx\\n"
+      "## 做法\\nx\\n## 做到什么算好\\nx\\n## 为什么成立\\nx\\n"
+      "## 什么现象说明它可能错了\\nx\\n## 来源与继承\\nx\\n\"}",
+      &pstJ);
+  CHECK(DAO_ERR_OK == eRc, "DAO-141 seed beta-flow draft ok");
+  dao_json_free(pstJ);
+  pstJ = NULL;
+
+  /* Lock framework to verify QC read-only gap query works while LOCKED */
+  dao__write_file(stRoot.pcData, "ti/data/dao.lock", "{\"locked\":true,\"by\":\"test\"}\n");
+
+  /* 1. QC single-flow section=gaps & Chinese alias 缺口 PASS with zero quiet_counts leak */
+  eRc = dao__call(pstTiCtx, &stQc, "dao_queue", "{\"section\":\"gaps\"}", &pstJ);
+  CHECK((DAO_ERR_OK == eRc) && (NULL != pstJ), "DAO-141(1a) QC single-flow section=gaps ok");
+  if (NULL != pstJ)
+  {
+    const dao_json_st *pstItems = dao_json_obj_get(pstJ, "items");
+    CHECK((NULL != dao__jstr(pstJ, "section")) && (0 == strcmp(dao__jstr(pstJ, "section"), "gaps")),
+          "DAO-141(1b) QC single-flow section echoed as gaps");
+    CHECK((NULL != pstItems) && (1u == pstItems->u.stArr.uLen) &&
+              (NULL != dao__jstr(pstItems->u.stArr.ppstItems[0], "user_quotes")),
+          "DAO-141(1c) QC single-flow returns ti gap with user_quotes");
+    CHECK(NULL == dao_json_obj_get(pstJ, "quiet_counts"),
+          "DAO-141(1d) QC single-flow omits quiet_counts");
+    dao_json_free(pstJ);
+    pstJ = NULL;
+  }
+
+  eRc = dao__call(pstTiCtx, &stQc, "dao_queue", "{\"section\":\"\xe7\xbc\xba\xe5\x8f\xa3\"}", &pstJ);
+  CHECK((DAO_ERR_OK == eRc) && (NULL != pstJ) &&
+            (NULL != dao__jstr(pstJ, "section")) &&
+            (0 == strcmp(dao__jstr(pstJ, "section"), "gaps")),
+        "DAO-141(1e) QC single-flow Chinese alias 缺口 ok");
+  dao_json_free(pstJ);
+  pstJ = NULL;
+
+  /* 2. QC all_flows=true + section=gaps (and 缺口) PASS with gaps-only by_flow & zero drafts leak */
+  eRc = dao__call(pstTiCtx, &stQc, "dao_queue",
+                  "{\"all_flows\":true,\"section\":\"gaps\"}", &pstJ);
+  CHECK((DAO_ERR_OK == eRc) && (NULL != pstJ), "DAO-141(2a) QC all_flows section=gaps ok");
+  if (NULL != pstJ)
+  {
+    const dao_json_st *pstItems = dao_json_obj_get(pstJ, "items");
+    const dao_json_st *pstByFlow = dao_json_obj_get(pstJ, "by_flow");
+    const dao_json_st *pstBeta = (NULL != pstByFlow) ? dao_json_obj_get(pstByFlow, "beta-flow") : NULL;
+    const dao_json_st *pstBCnt = (NULL != pstBeta) ? dao_json_obj_get(pstBeta, "counts") : NULL;
+    const dao_json_st *pstBPrev = (NULL != pstBeta) ? dao_json_obj_get(pstBeta, "preview") : NULL;
+    CHECK((NULL != pstItems) && (2u == pstItems->u.stArr.uLen) &&
+              (DM_FALSE == dao__jarr_has_field(pstItems, "item_type", "draft")),
+          "DAO-141(2b) QC all_flows returns only 2 gaps across ti + beta-flow");
+    CHECK(NULL == dao_json_obj_get(pstJ, "total_drafts"),
+          "DAO-141(2c) QC all_flows omits top-level total_drafts");
+    CHECK((NULL != pstBCnt) && (NULL != dao_json_obj_get(pstBCnt, "gaps")) &&
+              (NULL == dao_json_obj_get(pstBCnt, "drafts")) &&
+              (NULL == dao_json_obj_get(pstBCnt, "for_user")) &&
+              (NULL == dao_json_obj_get(pstBCnt, "to_approve")) &&
+              (NULL == dao_json_obj_get(pstBCnt, "triggers")),
+          "DAO-141(2d) QC all_flows by_flow.counts exposes gaps only");
+    CHECK((NULL != pstBPrev) && (NULL != dao_json_obj_get(pstBPrev, "gaps")) &&
+              (NULL == dao_json_obj_get(pstBPrev, "for_user")) &&
+              (NULL == dao_json_obj_get(pstBPrev, "to_approve")),
+          "DAO-141(2e) QC all_flows by_flow.preview exposes gaps only");
+    dao_json_free(pstJ);
+    pstJ = NULL;
+  }
+
+  eRc = dao__call(pstTiCtx, &stQc, "dao_queue",
+                  "{\"all_flows\":true,\"section\":\"\xe7\xbc\xba\xe5\x8f\xa3\"}", &pstJ);
+  CHECK((DAO_ERR_OK == eRc) && (NULL != pstJ) &&
+            (NULL != dao_json_obj_get(pstJ, "items")) &&
+            (2u == dao_json_obj_get(pstJ, "items")->u.stArr.uLen),
+        "DAO-141(2f) QC all_flows Chinese alias 缺口 ok");
+  dao_json_free(pstJ);
+  pstJ = NULL;
+
+  /* 3. QC blocked on omitted section, all=true, include_quiet=true, non-gap sections, non-string */
+  CHECK(DAO_ERR_PERMISSION == dao__call(pstTiCtx, &stQc, "dao_queue", "{}", NULL),
+        "DAO-141(3a) QC omitted section blocked with DAO_ERR_PERMISSION");
+  CHECK(DAO_ERR_PERMISSION == dao__call(pstTiCtx, &stQc, "dao_queue", "{\"all_flows\":true}", NULL),
+        "DAO-141(3b) QC all_flows without section blocked with DAO_ERR_PERMISSION");
+  CHECK(DAO_ERR_PERMISSION ==
+            dao__call(pstTiCtx, &stQc, "dao_queue", "{\"section\":\"gaps\",\"all\":true}", NULL),
+        "DAO-141(3c) QC all=true blocked with DAO_ERR_PERMISSION");
+  CHECK(DAO_ERR_PERMISSION == dao__call(pstTiCtx, &stQc, "dao_queue",
+                                        "{\"section\":\"gaps\",\"include_quiet\":true}", NULL),
+        "DAO-141(3d) QC include_quiet=true blocked with DAO_ERR_PERMISSION");
+  CHECK(DAO_ERR_PERMISSION == dao__call(pstTiCtx, &stQc, "dao_queue", "{\"section\":null}", NULL),
+        "DAO-141(3e) QC section=null blocked with DAO_ERR_PERMISSION");
+  CHECK(DAO_ERR_PERMISSION == dao__call(pstTiCtx, &stQc, "dao_queue", "{\"section\":123}", NULL),
+        "DAO-141(3f) QC non-string section blocked with DAO_ERR_PERMISSION");
+  CHECK(DAO_ERR_PERMISSION == dao__call(pstTiCtx, &stQc, "dao_queue", "{\"section\":\"\"}", NULL),
+        "DAO-141(3g) QC empty section blocked with DAO_ERR_PERMISSION");
+  CHECK(DAO_ERR_ARGS == dao__call(pstTiCtx, &stQc, "dao_queue", "{\"section\":\"unknown_x\"}", NULL),
+        "DAO-141(3h) QC unknown section rejected with DAO_ERR_ARGS");
+
+  for (uI = 0u; uI < 9u; uI++)
+  {
+    dao_sb_st stSecArgs;
+    dao_sb_init(&stSecArgs);
+    (void)dao_sb_appendf(&stSecArgs, "{\"section\":\"%s\"}", apcBlockedSecs[uI]);
+    CHECK(DAO_ERR_PERMISSION == dao__call(pstTiCtx, &stQc, "dao_queue", stSecArgs.pcData, NULL),
+          "DAO-141(3i) QC non-gaps section blocked with DAO_ERR_PERMISSION");
+    dao_sb_free(&stSecArgs);
+  }
+
+  /* 4. Strict role isolation preserved: POST still blocked; QC still blocked on resolve/approve/write */
+  CHECK(DAO_ERR_PERMISSION ==
+            dao__call(pstTiCtx, &stPost, "dao_queue", "{\"section\":\"gaps\"}", NULL),
+        "DAO-141(4a) POST role still blocked on dao_queue section=gaps");
+  CHECK(DAO_ERR_PERMISSION == dao__call(pstTiCtx, &stPost, "dao_queue",
+                                        "{\"all_flows\":true,\"section\":\"gaps\"}", NULL),
+        "DAO-141(4b) POST role still blocked on dao_queue all_flows section=gaps");
+  {
+    dao_sb_st stResArgs;
+    dao_sb_init(&stResArgs);
+    (void)dao_sb_appendf(&stResArgs,
+                         "{\"gap\":\"%s\",\"resolution\":\"已落地\",\"note\":\"qc forbid\"}",
+                         acGapTi);
+    CHECK(DAO_ERR_PERMISSION ==
+              dao__call(pstTiCtx, &stQc, "dao_resolve_gap", stResArgs.pcData, NULL),
+          "DAO-141(4c) QC still blocked on dao_resolve_gap");
+    dao_sb_free(&stResArgs);
+  }
+  CHECK(DAO_ERR_PERMISSION == dao__call(pstTiCtx, &stQc, "dao_approve",
+                                        "{\"draft\":\"D-001\",\"decision\":\"批准\"}", NULL),
+        "DAO-141(4d) QC still blocked on dao_approve");
+  CHECK(DAO_ERR_PERMISSION == dao__call(pstTiCtx, &stQc, "dao_write", "{\"draft\":\"D-001\"}", NULL),
+        "DAO-141(4e) QC still blocked on dao_write");
+
+  /* 5. Director parity preserved */
+  eRc = dao__call(pstTiCtx, &stDir, "dao_queue", "{\"all_flows\":true}", &pstJ);
+  CHECK((DAO_ERR_OK == eRc) && (NULL != pstJ) && (NULL != dao_json_obj_get(pstJ, "total_drafts")),
+        "DAO-141(5a) Director all_flows summary parity preserved");
+  dao_json_free(pstJ);
+  pstJ = NULL;
+
+  dao_ctx_free(pstFlowCtx);
+  dao_ctx_free(pstTiCtx);
+  dao_actor_free(&stPost);
+  dao_actor_free(&stQc);
+  dao_actor_free(&stDir);
+  (void)dm_fs_rm_rf(stRoot.pcData);
+  dao_sb_free(&stRoot);
+  return;
+}
+
+/* ==========================================================================
+ * DAO-144 Track C (G1227-220726 / V-10..V-13): A-5 起止对称早报与 160000 gitlink 4 守卫
+ * ========================================================================== */
+
+static bool_t evf__run_git(dm_in const char *pcDir, dm_in const char *const *ppcArgv)
+{
+  dao_spawn_cfg_st stCfg;
+  dao_spawn_res_st stRes;
+  bool_t bOk = DM_FALSE;
+
+  memset(&stCfg, 0, sizeof(stCfg));
+  memset(&stRes, 0, sizeof(stRes));
+  stCfg.pcFile = "git";
+  stCfg.ppcArgv = ppcArgv;
+  stCfg.pcCwd = pcDir;
+  stCfg.u32TimeoutMs = 5000u;
+  stCfg.uMaxOutBytes = 64u * 1024u;
+  if ((0 == dao_plat_spawn_sync(&stCfg, &stRes)) && (DM_FALSE == stRes.bTimedOut) &&
+      (0 == stRes.i64ExitCode))
+  {
+    bOk = DM_TRUE;
+  }
+  dao_spawn_res_free(&stRes);
+  return bOk;
+}
+
+static bool_t evf__git_out(dm_in const char *pcDir, dm_in const char *const *ppcArgv,
+                           dm_out char *pcOut, dm_in size_t uCap)
+{
+  dao_spawn_cfg_st stCfg;
+  dao_spawn_res_st stRes;
+  bool_t bOk = DM_FALSE;
+
+  pcOut[0] = '\0';
+  memset(&stCfg, 0, sizeof(stCfg));
+  memset(&stRes, 0, sizeof(stRes));
+  stCfg.pcFile = "git";
+  stCfg.ppcArgv = ppcArgv;
+  stCfg.pcCwd = pcDir;
+  stCfg.u32TimeoutMs = 5000u;
+  stCfg.uMaxOutBytes = 64u * 1024u;
+  if ((0 == dao_plat_spawn_sync(&stCfg, &stRes)) && (DM_FALSE == stRes.bTimedOut) &&
+      (0 == stRes.i64ExitCode) && (NULL != stRes.stStdout.pcData))
+  {
+    size_t uL = stRes.stStdout.uLen;
+    while ((uL > 0u) && (('\n' == stRes.stStdout.pcData[uL - 1u]) ||
+                         ('\r' == stRes.stStdout.pcData[uL - 1u])))
+    {
+      uL--;
+    }
+    if (uL >= uCap)
+    {
+      uL = uCap - 1u;
+    }
+    memcpy(pcOut, stRes.stStdout.pcData, uL);
+    pcOut[uL] = '\0';
+    bOk = DM_TRUE;
+  }
+  dao_spawn_res_free(&stRes);
+  return bOk;
+}
+
+static void evf__init_git_repo(dm_in const char *pcDir)
+{
+  const char *aInit[] = {"git", "init", "-q", NULL};
+  const char *aName[] = {"git", "config", "user.name", "dao-test", NULL};
+  const char *aEmail[] = {"git", "config", "user.email", "dao@example.test", NULL};
+  const char *aCrlf[] = {"git", "config", "core.autocrlf", "false", NULL};
+  const char *aAdd[] = {"git", "add", ".", NULL};
+  const char *aCom[] = {"git", "commit", "-q", "-m", "init", NULL};
+
+  (void)dm_fs_mkdir_p(pcDir, 0755);
+  dao__write_file(pcDir, "base.txt", "hello base\n");
+  CHECK(DM_TRUE == evf__run_git(pcDir, aInit), "TrackC git init ok");
+  CHECK(DM_TRUE == evf__run_git(pcDir, aName), "TrackC git user.name ok");
+  CHECK(DM_TRUE == evf__run_git(pcDir, aEmail), "TrackC git user.email ok");
+  (void)evf__run_git(pcDir, aCrlf);
+  CHECK(DM_TRUE == evf__run_git(pcDir, aAdd), "TrackC git add ok");
+  CHECK(DM_TRUE == evf__run_git(pcDir, aCom), "TrackC git commit ok");
+}
+
+static void test_dao144_track_c_gitlink_and_early_notice(void)
+{
+  dao_sb_st stDaoRoot;
+  dao_sb_st stWorkRepo;
+  dao_sb_st stSubOrigin;
+  dao_sb_st stSubInParent;
+  dao_sb_st stUninitDir;
+  dao_sb_st stArgs;
+  dao_sb_st stArt;
+  dao_ctx_st *pstCtx = NULL;
+  dao_actor_st stDev;
+  dao_actor_st stQc;
+  dao_json_st *pstJ = NULL;
+  dao_error_st stErr;
+  dao_err_code_et eRc = DAO_ERR_OK;
+  char acSubHead[65];
+  char acSubHead2[65];
+  char acDevTask[64];
+  char acQcTask[64];
+  dao_git_dirty_snap_st stSnap;
+
+  dao__tmp_dir("dao144_tc_dao", &stDaoRoot);
+  dao__tmp_dir("dao144_tc_work", &stWorkRepo);
+  dao__tmp_dir("dao144_tc_suborig", &stSubOrigin);
+  dao_sb_init(&stSubInParent);
+  dao_sb_init(&stUninitDir);
+  dao_sb_init(&stArgs);
+  dao_sb_init(&stArt);
+
+  /* Seed minimal dao repo */
+  dao__write_file(stDaoRoot.pcData, "ti/config.toml", "[storage]\ngit_commit = false\n");
+  dao__write_file(stDaoRoot.pcData, "yong/code-flow/config.toml", "[storage]\ngit_commit = false\n");
+  dao__write_file(
+      stDaoRoot.pcData, "yong/code-flow/dao/public/dao-tc-01.md",
+      "---\nid: dao-tc-01\nlayer: \xe9\x81\x93\ntitle: TC\nparent: []\nuses: []\n"
+      "use_when: tc\nnot_when: none\nproblem_types: [\"p\"]\npreconditions: [\"p1\",\"p2\"]\n"
+      "lifecycle: \xe5\x9c\xa8\xe7\x94\xa8\nversion: 1\n---\n# dao-tc-01\n\n## \xe5\x8e\x9f\xe5\x88\x99\n1. a\n\n"
+      "## \xe6\x89\xa7\xe8\xa1\x8c\xe6\xb8\x85\xe5\x8d\x95\n1. a\n2. b\n3. c\n\n"
+      "## AI \xe5\x81\x9a\xe4\xb8\x8d\xe5\x88\xb0\xe7\x9a\x84\n- none\n\n## \xe5\x81\x9a\xe6\xb3\x95\n1. x\n\n"
+      "## \xe5\x81\x9a\xe5\x88\xb0\xe4\xbb\x80\xe4\xb9\x88\xe7\xae\x97\xe5\xa5\xbd\n- ok\n\n"
+      "## \xe4\xb8\xba\xe4\xbb\x80\xe4\xb9\x88\xe6\x88\x90\xe7\xab\x8b\n- ok\n\n"
+      "## \xe4\xbb\x80\xe4\xb9\x88\xe7\x8e\xb0\xe8\xb1\xa1\xe8\xaf\xb4\xe6\x98\x8e\xe5\xae\x83\xe5\x8f\xaf\xe8\x83\xbd\xe9\x94\x99\xe4\xba\x86\n- err\n\n"
+      "## \xe6\x9d\xa5\xe6\xba\x90\xe4\xb8\x8e\xe7\xbb\xa7\xe6\x89\xbf\n- root\n");
+
+  (void)dao_sb_appendf(&stArt, "%s/out.txt", stDaoRoot.pcData);
+  dao__write_file(stDaoRoot.pcData, "out.txt", "artifact\n");
+
+  evf__init_git_repo(stWorkRepo.pcData);
+  evf__init_git_repo(stSubOrigin.pcData);
+  {
+    const char *aRev[] = {"git", "rev-parse", "HEAD", NULL};
+    CHECK(DM_TRUE == evf__git_out(stSubOrigin.pcData, aRev, acSubHead, sizeof(acSubHead)),
+          "TrackC get suborigin HEAD ok");
+  }
+
+  CHECK(DAO_ERR_OK == dao_ctx_open(stDaoRoot.pcData, "code-flow", &pstCtx, &stErr),
+        "TrackC open dao ctx ok");
+  dao__make_actor(&stDev, DAO_ROLE_POST, "dev-tc", DM_FALSE);
+  dao__make_actor(&stQc, DAO_ROLE_QC, "qc-tc", DM_FALSE);
+
+  /* Author a finished dev task in EP-TC1 / S5a to review */
+  CHECK(DAO_ERR_OK == dao__call_err(pstCtx, &stDev, "dao_start_task",
+                                    "{\"episode\":\"EP-TC1\",\"subtask\":\"impl\",\"goal\":\"implement tc1\","
+                                    "\"kind\":\"\xe5\x9b\xba\xe5\xae\x9a\",\"stage\":\"S5a\"}",
+                                    &pstJ, &stErr),
+        "TrackC dev start ok");
+  (void)snprintf(acDevTask, sizeof(acDevTask), "%s", dao__jstr(pstJ, "task"));
+  dao_json_free(pstJ);
+  pstJ = NULL;
+  dao_sb_clear(&stArgs);
+  (void)dao_sb_appendf(&stArgs, "{\"task\":\"%s\",\"cards\":[\"dao-tc-01\"]}", acDevTask);
+  CHECK(DAO_ERR_OK == dao__call_err(pstCtx, &stDev, "dao_select_chain", stArgs.pcData, NULL, &stErr),
+        "TrackC dev select ok");
+  dao_sb_clear(&stArgs);
+  (void)dao_sb_appendf(&stArgs, "{\"task\":\"%s\",\"outputs\":[\"%s\"],\"quick\":true}", acDevTask,
+                       stArt.pcData);
+  CHECK(DAO_ERR_OK == dao__call_err(pstCtx, &stDev, "dao_finish", stArgs.pcData, NULL, &stErr),
+        "TrackC dev finish ok");
+
+  /* ===== V-10: Untracked nested subrepo ?? llhttp/ -> A5_START_PROBE_UNVERIFIED + symmetric finish/review reason+path ===== */
+  {
+    dao_sb_st stLlhttp;
+    dao_sb_init(&stLlhttp);
+    (void)dao_sb_appendf(&stLlhttp, "%s/llhttp", stWorkRepo.pcData);
+    evf__init_git_repo(stLlhttp.pcData);
+
+    dao_sb_clear(&stArgs);
+    (void)dao_sb_appendf(
+        &stArgs,
+        "{\"episode\":\"EP-TC1\",\"subtask\":\"qa-v10\",\"goal\":\"ro qa\","
+        "\"kind\":\"\xe5\x9b\xba\xe5\xae\x9a\",\"stage\":\"S5a\",\"work_cwd\":\"%s\"}",
+        stWorkRepo.pcData);
+    CHECK(DAO_ERR_OK == dao__call_err(pstCtx, &stQc, "dao_start_task", stArgs.pcData, &pstJ, &stErr),
+          "V-10 QC start-task with untracked subrepo succeeds with early notice");
+    (void)snprintf(acQcTask, sizeof(acQcTask), "%s", dao__jstr(pstJ, "task"));
+    {
+      const dao_json_st *pstNotices = dao_json_obj_get(pstJ, "notices");
+      bool_t bFoundEarly = DM_FALSE;
+      if ((NULL != pstNotices) && (DAO_JSON_ARR == pstNotices->eType))
+      {
+        size_t uN = 0u;
+        for (uN = 0u; uN < pstNotices->u.stArr.uLen; uN++)
+        {
+          const dao_json_st *pstIt = pstNotices->u.stArr.ppstItems[uN];
+          if ((NULL != pstIt) && (DAO_JSON_STR == pstIt->eType) &&
+              (NULL != strstr(pstIt->u.pcStr, "A5_START_PROBE_UNVERIFIED")) &&
+              (NULL != strstr(pstIt->u.pcStr, "UNTRACKED_DIR_OR_SUBREPO")) &&
+              (NULL != strstr(pstIt->u.pcStr, "llhttp")))
+          {
+            bFoundEarly = DM_TRUE;
+          }
+        }
+      }
+      CHECK(DM_TRUE == bFoundEarly,
+            "V-10 start-task notices[] emits A5_START_PROBE_UNVERIFIED with exact reason + path");
+    }
+    dao_json_free(pstJ);
+    pstJ = NULL;
+
+    dao_sb_clear(&stArgs);
+    (void)dao_sb_appendf(&stArgs, "{\"task\":\"%s\",\"cards\":[\"dao-tc-01\"]}", acQcTask);
+    (void)dao__call_err(pstCtx, &stQc, "dao_select_chain", stArgs.pcData, NULL, &stErr);
+    dao_sb_clear(&stArgs);
+    (void)dao_sb_appendf(
+        &stArgs,
+        "{\"task\":\"%s\",\"no_output_reason\":\"ro qa\",\"quick\":true,\"work_cwd\":\"%s\"}",
+        acQcTask, stWorkRepo.pcData);
+    CHECK(DAO_ERR_OK == dao__call_err(pstCtx, &stQc, "dao_finish", stArgs.pcData, NULL, &stErr),
+          "V-10 QC finish ok");
+
+    dao_sb_clear(&stArgs);
+    (void)dao_sb_appendf(&stArgs, "{\"task\":\"%s\",\"verdict\":\"\xe9\x80\x9a\xe8\xbf\x87\"}",
+                         acDevTask);
+    eRc = dao__call_err(pstCtx, &stQc, "dao_review", stArgs.pcData, NULL, &stErr);
+    CHECK((DAO_ERR_PERMISSION == eRc) &&
+              (NULL != strstr(stErr.acMessage, "UNTRACKED_DIR_OR_SUBREPO")) &&
+              (NULL != strstr(stErr.acMessage, "llhttp")),
+          "V-10 review A-5 rejects with exact reason=UNTRACKED_DIR_OR_SUBREPO and path=llhttp");
+
+    (void)dm_fs_rm_rf(stLlhttp.pcData);
+    dao_sb_free(&stLlhttp);
+  }
+
+  /* ===== V-11 & V-12: Real tracked 160000 gitlink submodule (offset + dirty + UNINIT) ===== */
+  {
+    char acCacheInfo[160];
+    const char *aUpdIdx[] = {"git", "update-index", "--add", "--cacheinfo", acCacheInfo, NULL};
+    const char *aComSub[] = {"git", "commit", "-q", "-m", "add gitlinks", NULL};
+    const char *aClone[] = {"git", "clone", "-q", stSubOrigin.pcData, NULL, NULL};
+
+    (void)dao_sb_appendf(&stSubInParent, "%s/deps/submod", stWorkRepo.pcData);
+    (void)dao_sb_appendf(&stUninitDir, "%s/deps/empty_sub", stWorkRepo.pcData);
+    (void)dm_fs_mkdir_p(stUninitDir.pcData, 0755);
+    aClone[4] = stSubInParent.pcData;
+    CHECK(DM_TRUE == evf__run_git(stWorkRepo.pcData, aClone), "V-11 clone submod into parent ok");
+
+    (void)snprintf(acCacheInfo, sizeof(acCacheInfo), "160000,%s,deps/submod", acSubHead);
+    CHECK(DM_TRUE == evf__run_git(stWorkRepo.pcData, aUpdIdx), "V-11 register 160000 deps/submod");
+    (void)snprintf(acCacheInfo, sizeof(acCacheInfo), "160000,%s,deps/empty_sub", acSubHead);
+    CHECK(DM_TRUE == evf__run_git(stWorkRepo.pcData, aUpdIdx),
+          "V-11 register 160000 deps/empty_sub");
+    CHECK(DM_TRUE == evf__run_git(stWorkRepo.pcData, aComSub), "V-11 commit gitlinks ok");
+
+    /* Make submod have offset commit + dirty file (pre-existing baseline before QA starts) */
+    dao__write_file(stSubInParent.pcData, "sub_a.txt", "v1\n");
+    {
+      const char *aSName[] = {"git", "config", "user.name", "dao-test", NULL};
+      const char *aSEmail[] = {"git", "config", "user.email", "dao@example.test", NULL};
+      const char *aSAdd[] = {"git", "add", "sub_a.txt", NULL};
+      const char *aSCom[] = {"git", "commit", "-q", "-m", "sub advance", NULL};
+      const char *aSRev[] = {"git", "rev-parse", "HEAD", NULL};
+      (void)evf__run_git(stSubInParent.pcData, aSName);
+      (void)evf__run_git(stSubInParent.pcData, aSEmail);
+      CHECK(DM_TRUE == evf__run_git(stSubInParent.pcData, aSAdd), "V-11 sub add ok");
+      CHECK(DM_TRUE == evf__run_git(stSubInParent.pcData, aSCom), "V-11 sub commit ok");
+      CHECK(DM_TRUE == evf__git_out(stSubInParent.pcData, aSRev, acSubHead2, sizeof(acSubHead2)),
+            "V-11 sub new HEAD ok");
+    }
+    dao__write_file(stSubInParent.pcData, "dirty_in_sub.txt", "baseline dirty\n");
+
+    /* Direct probe check: succeeds and formats 160000:<XY>:<idx>:<sub_head>:<sha> */
+    dao_git_dirty_snap_init(&stSnap);
+    CHECK(DM_TRUE == dao_probe_collect_git_dirty_hashes(stWorkRepo.pcData, &stSnap),
+          "V-11 git dirty probe succeeds on tracked 160000 gitlink with offset + dirty file");
+    {
+      const char *pcH = dao_kv_get(&stSnap.stHashes, "deps/submod");
+      CHECK((NULL != pcH) && (0 == strncmp(pcH, "160000:", 7u)) &&
+                (NULL != strstr(pcH, acSubHead)) && (NULL != strstr(pcH, acSubHead2)),
+            "V-11 gitlink hash contains 160000 + idx_oid + sub_head + sub_dirty_sha");
+    }
+    dao_git_dirty_snap_free(&stSnap);
+
+    /* V-11 end-to-end: EP-TC2 dev task + QC read-only session with untouched dirty 160000 gitlink -> PASSES A-5 */
+    CHECK(DAO_ERR_OK == dao__call_err(pstCtx, &stDev, "dao_start_task",
+                                      "{\"episode\":\"EP-TC2\",\"subtask\":\"impl2\",\"goal\":\"implement tc2\","
+                                      "\"kind\":\"\xe5\x9b\xba\xe5\xae\x9a\",\"stage\":\"S5a\"}",
+                                      &pstJ, &stErr),
+          "V-11 EP-TC2 dev start ok");
+    (void)snprintf(acDevTask, sizeof(acDevTask), "%s", dao__jstr(pstJ, "task"));
+    dao_json_free(pstJ);
+    pstJ = NULL;
+    dao_sb_clear(&stArgs);
+    (void)dao_sb_appendf(&stArgs, "{\"task\":\"%s\",\"cards\":[\"dao-tc-01\"]}", acDevTask);
+    (void)dao__call_err(pstCtx, &stDev, "dao_select_chain", stArgs.pcData, NULL, &stErr);
+    dao_sb_clear(&stArgs);
+    (void)dao_sb_appendf(&stArgs, "{\"task\":\"%s\",\"outputs\":[\"%s\"],\"quick\":true}",
+                         acDevTask, stArt.pcData);
+    (void)dao__call_err(pstCtx, &stDev, "dao_finish", stArgs.pcData, NULL, &stErr);
+
+    dao_sb_clear(&stArgs);
+    (void)dao_sb_appendf(
+        &stArgs,
+        "{\"episode\":\"EP-TC2\",\"subtask\":\"qa-v11\",\"goal\":\"ro qa gitlink\","
+        "\"kind\":\"\xe5\x9b\xba\xe5\xae\x9a\",\"stage\":\"S5a\",\"work_cwd\":\"%s\"}",
+        stWorkRepo.pcData);
+    CHECK(DAO_ERR_OK == dao__call_err(pstCtx, &stQc, "dao_start_task", stArgs.pcData, &pstJ, &stErr),
+          "V-11 QC start ok on 160000 gitlink");
+    (void)snprintf(acQcTask, sizeof(acQcTask), "%s", dao__jstr(pstJ, "task"));
+    dao_json_free(pstJ);
+    pstJ = NULL;
+    dao_sb_clear(&stArgs);
+    (void)dao_sb_appendf(&stArgs, "{\"task\":\"%s\",\"cards\":[\"dao-tc-01\"]}", acQcTask);
+    (void)dao__call_err(pstCtx, &stQc, "dao_select_chain", stArgs.pcData, NULL, &stErr);
+    dao_sb_clear(&stArgs);
+    (void)dao_sb_appendf(
+        &stArgs,
+        "{\"task\":\"%s\",\"no_output_reason\":\"ro qa\",\"quick\":true,\"work_cwd\":\"%s\"}",
+        acQcTask, stWorkRepo.pcData);
+    CHECK(DAO_ERR_OK == dao__call_err(pstCtx, &stQc, "dao_finish", stArgs.pcData, NULL, &stErr),
+          "V-11 QC finish ok");
+    dao_sb_clear(&stArgs);
+    (void)dao_sb_appendf(&stArgs, "{\"task\":\"%s\",\"verdict\":\"\xe9\x80\x9a\xe8\xbf\x87\"}",
+                         acDevTask);
+    CHECK(DAO_ERR_OK == dao__call_err(pstCtx, &stQc, "dao_review", stArgs.pcData, NULL, &stErr),
+          "V-11 untouched 160000 gitlink passes A-5 read-only isolation");
+
+    /* V-12: Edit 1 byte inside 160000 gitlink during QC session -> A-5 MUST BLOCK */
+    CHECK(DAO_ERR_OK == dao__call_err(pstCtx, &stDev, "dao_start_task",
+                                      "{\"episode\":\"EP-TC3\",\"subtask\":\"impl3\",\"goal\":\"implement tc3\","
+                                      "\"kind\":\"\xe5\x9b\xba\xe5\xae\x9a\",\"stage\":\"S5a\"}",
+                                      &pstJ, &stErr),
+          "V-12 EP-TC3 dev start ok");
+    (void)snprintf(acDevTask, sizeof(acDevTask), "%s", dao__jstr(pstJ, "task"));
+    dao_json_free(pstJ);
+    pstJ = NULL;
+    dao_sb_clear(&stArgs);
+    (void)dao_sb_appendf(&stArgs, "{\"task\":\"%s\",\"cards\":[\"dao-tc-01\"]}", acDevTask);
+    (void)dao__call_err(pstCtx, &stDev, "dao_select_chain", stArgs.pcData, NULL, &stErr);
+    dao_sb_clear(&stArgs);
+    (void)dao_sb_appendf(&stArgs, "{\"task\":\"%s\",\"outputs\":[\"%s\"],\"quick\":true}",
+                         acDevTask, stArt.pcData);
+    (void)dao__call_err(pstCtx, &stDev, "dao_finish", stArgs.pcData, NULL, &stErr);
+
+    dao_sb_clear(&stArgs);
+    (void)dao_sb_appendf(
+        &stArgs,
+        "{\"episode\":\"EP-TC3\",\"subtask\":\"qa-v12\",\"goal\":\"ro qa tamper\","
+        "\"kind\":\"\xe5\x9b\xba\xe5\xae\x9a\",\"stage\":\"S5a\",\"work_cwd\":\"%s\"}",
+        stWorkRepo.pcData);
+    CHECK(DAO_ERR_OK == dao__call_err(pstCtx, &stQc, "dao_start_task", stArgs.pcData, &pstJ, &stErr),
+          "V-12 QC start ok");
+    (void)snprintf(acQcTask, sizeof(acQcTask), "%s", dao__jstr(pstJ, "task"));
+    dao_json_free(pstJ);
+    pstJ = NULL;
+    dao_sb_clear(&stArgs);
+    (void)dao_sb_appendf(&stArgs, "{\"task\":\"%s\",\"cards\":[\"dao-tc-01\"]}", acQcTask);
+    (void)dao__call_err(pstCtx, &stQc, "dao_select_chain", stArgs.pcData, NULL, &stErr);
+
+    /* Tamper 1 byte inside submodule! */
+    dao__write_file(stSubInParent.pcData, "dirty_in_sub.txt", "baseline dirtX\n");
+
+    dao_sb_clear(&stArgs);
+    (void)dao_sb_appendf(
+        &stArgs,
+        "{\"task\":\"%s\",\"no_output_reason\":\"ro qa\",\"quick\":true,\"work_cwd\":\"%s\"}",
+        acQcTask, stWorkRepo.pcData);
+    (void)dao__call_err(pstCtx, &stQc, "dao_finish", stArgs.pcData, NULL, &stErr);
+    dao_sb_clear(&stArgs);
+    (void)dao_sb_appendf(&stArgs, "{\"task\":\"%s\",\"verdict\":\"\xe9\x80\x9a\xe8\xbf\x87\"}",
+                         acDevTask);
+    CHECK(DAO_ERR_PERMISSION ==
+              dao__call_err(pstCtx, &stQc, "dao_review", stArgs.pcData, NULL, &stErr),
+          "V-12 1-byte edit inside 160000 gitlink during QA blocked by A-5");
+
+    /* V-11b: Strict UNINIT (0 entries in deps/empty_sub) when staged -> 160000:<XY>:<idx>:UNINIT */
+    {
+      char acUpdUninit[160];
+      const char *aStageUninit[] = {"git", "update-index", "--cacheinfo", acUpdUninit, NULL};
+      (void)snprintf(acUpdUninit, sizeof(acUpdUninit), "160000,%s,deps/empty_sub", acSubHead2);
+      CHECK(DM_TRUE == evf__run_git(stWorkRepo.pcData, aStageUninit),
+            "V-11b stage UNINIT gitlink pointer ok");
+      dao_git_dirty_snap_init(&stSnap);
+      CHECK(DM_TRUE == dao_probe_collect_git_dirty_hashes(stWorkRepo.pcData, &stSnap),
+            "V-11b probe succeeds with strictly 0-entry UNINIT gitlink");
+      {
+        const char *pcU = dao_kv_get(&stSnap.stHashes, "deps/empty_sub");
+        CHECK((NULL != pcU) && (NULL != strstr(pcU, ":UNINIT")),
+              "V-11b strictly 0-entry gitlink hashes as 160000:<XY>:<idx>:UNINIT");
+      }
+      dao_git_dirty_snap_free(&stSnap);
+
+      /* V-13(1): Guard ④ non-empty dir without .git (tries to penetrate parent repo) -> GITLINK_UNVERIFIED */
+      dao__write_file(stUninitDir.pcData, "sneaky.txt", "not empty\n");
+      dao_git_dirty_snap_init(&stSnap);
+      CHECK((DM_FALSE == dao_probe_collect_git_dirty_hashes(stWorkRepo.pcData, &stSnap)) &&
+                (0 == strcmp(stSnap.acFailReason, "GITLINK_UNVERIFIED")) &&
+                (0 == strcmp(stSnap.acFailPath, "deps/empty_sub")),
+            "V-13(1) non-empty 160000 dir without .git fails closed with GITLINK_UNVERIFIED");
+      dao_git_dirty_snap_free(&stSnap);
+      (void)dm_fs_rm_rf(stUninitDir.pcData);
+      (void)dm_fs_mkdir_p(stUninitDir.pcData, 0755);
+    }
+
+    /* V-13(2): Guard ③ >16 dirty files inside 160000 submodule -> GITLINK_MAX_FILES_EXCEEDED */
+    {
+      int iF = 0;
+      char acFn[32];
+      for (iF = 0; iF < 17; iF++)
+      {
+        (void)snprintf(acFn, sizeof(acFn), "extra_%02d.txt", iF);
+        dao__write_file(stSubInParent.pcData, acFn, "x\n");
+      }
+      dao_git_dirty_snap_init(&stSnap);
+      CHECK((DM_FALSE == dao_probe_collect_git_dirty_hashes(stWorkRepo.pcData, &stSnap)) &&
+                (0 == strcmp(stSnap.acFailReason, "GITLINK_MAX_FILES_EXCEEDED")),
+            "V-13(2) >16 dirty files in gitlink fails closed with GITLINK_MAX_FILES_EXCEEDED");
+      dao_git_dirty_snap_free(&stSnap);
+      for (iF = 0; iF < 17; iF++)
+      {
+        dao_sb_st stRm;
+        dao_sb_init(&stRm);
+        (void)dao_sb_appendf(&stRm, "%s/extra_%02d.txt", stSubInParent.pcData, iF);
+        (void)dao_plat_remove_file(stRm.pcData);
+        dao_sb_free(&stRm);
+      }
+    }
+
+    /* V-13(3): Guard ③ nested subrepo/dir inside 160000 submodule -> GITLINK_NESTED_UNSUPPORTED */
+    {
+      dao_sb_st stNested;
+      dao_sb_init(&stNested);
+      (void)dao_sb_appendf(&stNested, "%s/nested_sub", stSubInParent.pcData);
+      evf__init_git_repo(stNested.pcData);
+      dao_git_dirty_snap_init(&stSnap);
+      CHECK((DM_FALSE == dao_probe_collect_git_dirty_hashes(stWorkRepo.pcData, &stSnap)) &&
+                (0 == strcmp(stSnap.acFailReason, "GITLINK_NESTED_UNSUPPORTED")),
+            "V-13(3) nested subrepo inside gitlink fails closed with GITLINK_NESTED_UNSUPPORTED");
+      dao_git_dirty_snap_free(&stSnap);
+      (void)dm_fs_rm_rf(stNested.pcData);
+      dao_sb_free(&stNested);
+    }
+  }
+
+  dao_ctx_free(pstCtx);
+  dao_actor_free(&stDev);
+  dao_actor_free(&stQc);
+  (void)dm_fs_rm_rf(stDaoRoot.pcData);
+  (void)dm_fs_rm_rf(stWorkRepo.pcData);
+  (void)dm_fs_rm_rf(stSubOrigin.pcData);
+  dao_sb_free(&stArt);
+  dao_sb_free(&stArgs);
+  dao_sb_free(&stUninitDir);
+  dao_sb_free(&stSubInParent);
+  dao_sb_free(&stSubOrigin);
+  dao_sb_free(&stWorkRepo);
+  dao_sb_free(&stDaoRoot);
+  return;
+}
+
+/* ==========================================================================
+ * 15. DAO-147 Train 1 引擎综合单测（V-01 ~ V-09 全矩阵覆盖）
+ * ========================================================================== */
+
+static void test_dao147_t1_engine_suite(void)
+{
+  dao_sb_st stRoot;
+  dao_ctx_st *pstCtx = NULL;
+  dao_error_st stErr;
+  dao_actor_st stDir;
+  dao_actor_st stQc;
+  dao_actor_st stPost;
+  dao_json_st *pstJ = NULL;
+
+  dao__make_actor(&stDir, DAO_ROLE_DIRECTOR, "总监·d147", DM_FALSE);
+  dao__make_actor(&stQc, DAO_ROLE_QC, "质检·d147", DM_FALSE);
+  dao__make_actor(&stPost, DAO_ROLE_POST, "画面·d147", DM_FALSE);
+
+  /* ---- V-01 (F1): bExplore on review + na_penalty_below (default 0.0 vs 0.25 all-N/A) ---- */
+  {
+    dao_config_st stCfg;
+    dao_lib_st stLib;
+    dao_record_store_st stStore;
+    dao_event_list_st stEvs;
+    dao_load_report_st stRep;
+    dao_state_st stState;
+    dao_scores_st stScores;
+    dao_sb_st stRecDir;
+    int64 i64Now = dao_plat_now_ms();
+    double dFixedScore = 0.0;
+    double dInnovScore = 0.0;
+    double dUseNoPen = 0.0;
+    double dUseWithPen = 0.0;
+
+    dao__tmp_dir("dao_147_v01", &stRoot);
+    dao__seed_base_repo(stRoot.pcData, NULL);
+    /* Fixed task using qi-asset-bgm + innovative task using qi-render, identical QC P1 reject */
+    dao__append_raw_ev(stRoot.pcData, i64Now - 5000, "task_started", "T-FIX",
+                       "{\"episode\":\"ep1\",\"subtask\":\"f\",\"goal\":\"g\",\"kind\":\"固定\","
+                       "\"domain\":\"用\",\"post\":\"画面·d147\"}");
+    dao__append_raw_ev(stRoot.pcData, i64Now - 4900, "selected", "T-FIX",
+                       "{\"how\":\"选定\",\"layer\":\"器\",\"card\":\"qi-asset-bgm\",\"version\":1,"
+                       "\"reason\":\"r\",\"expected\":\"e\"}");
+    dao__append_raw_ev(stRoot.pcData, i64Now - 4800, "backfilled", "T-FIX",
+                       "{\"achieved\":\"达到\",\"effect\":4,\"result\":\"ok\","
+                       "\"evidence\":[],\"checklist\":{},\"not_applicable\":{\"qi-asset-bgm\":[1,2,3]}}");
+    dao__append_raw_ev(stRoot.pcData, i64Now - 4700, "finished", "T-FIX",
+                       "{\"outputs\":[],\"no_output_reason\":\"ok\"}");
+    dao__append_raw_ev(stRoot.pcData, i64Now - 4600, "reviewed", "T-FIX",
+                       "{\"id\":\"R-FIX\",\"src\":\"qc\",\"task\":\"T-FIX\",\"pass\":false,"
+                       "\"rating\":2,\"note\":\"p\",\"problem\":{\"phenomenon\":\"响度错\","
+                       "\"reason\":\"卡写错了\",\"card\":\"qi-asset-bgm\",\"level\":\"P1\"}}");
+
+    dao__append_raw_ev(stRoot.pcData, i64Now - 4000, "task_started", "T-INN",
+                       "{\"episode\":\"ep1\",\"subtask\":\"i\",\"goal\":\"g\",\"kind\":\"创新\","
+                       "\"domain\":\"用\",\"post\":\"画面·d147\"}");
+    dao__append_raw_ev(stRoot.pcData, i64Now - 3900, "selected", "T-INN",
+                       "{\"how\":\"选定\",\"layer\":\"器\",\"card\":\"qi-render\",\"version\":1,"
+                       "\"reason\":\"r\",\"expected\":\"e\"}");
+    dao__append_raw_ev(stRoot.pcData, i64Now - 3800, "backfilled", "T-INN",
+                       "{\"achieved\":\"达到\",\"effect\":4,\"result\":\"ok\","
+                       "\"evidence\":[],\"checklist\":{}}");
+    dao__append_raw_ev(stRoot.pcData, i64Now - 3700, "finished", "T-INN",
+                       "{\"outputs\":[],\"no_output_reason\":\"ok\"}");
+    dao__append_raw_ev(stRoot.pcData, i64Now - 3600, "reviewed", "T-INN",
+                       "{\"id\":\"R-INN\",\"src\":\"qc\",\"task\":\"T-INN\",\"pass\":false,"
+                       "\"rating\":2,\"note\":\"p\",\"problem\":{\"phenomenon\":\"渲染错\","
+                       "\"reason\":\"卡写错了\",\"card\":\"qi-render\",\"level\":\"P1\"}}");
+
+    dao_err_clear(&stErr);
+    dao_sb_init(&stRecDir);
+    CHECK(DAO_ERR_OK == dao_config_load(stRoot.pcData, "demo", &stCfg, &stErr), "V-01 cfg load");
+    CHECK(0.0 == stCfg.stScore.dNaPenaltyBelow, "V-01 default na_penalty_below == 0.0");
+    dao_resolve_records_dir(stRoot.pcData, &stCfg, "demo", &stRecDir);
+    CHECK(DAO_ERR_OK == dao_lib_load(stRoot.pcData, "demo", &stLib, &stErr), "V-01 lib load");
+    CHECK(DAO_ERR_OK == dao_records_store_init(stRecDir.pcData, "t", &stStore), "V-01 store");
+    CHECK(DAO_ERR_OK == dao_records_load(&stStore, &stEvs, &stRep, &stErr), "V-01 load evs");
+    CHECK(DAO_ERR_OK == dao_state_fold(&stEvs, &stState), "V-01 fold");
+    CHECK(DAO_ERR_OK == dao_score_compute(&stLib, &stState, &stCfg, &stScores), "V-01 score 0.0");
+    {
+      const dao_card_score_st *pstFix = dao_scores_find(&stScores, "qi-asset-bgm");
+      const dao_card_score_st *pstInn = dao_scores_find(&stScores, "qi-render");
+      CHECK((NULL != pstFix) && (NULL != pstInn), "V-01 both cards scored");
+      if ((NULL != pstFix) && (NULL != pstInn))
+      {
+        dFixedScore = pstFix->dScore;
+        dInnovScore = pstInn->dScore;
+        dUseNoPen = pstFix->adDims[2];
+        CHECK(dInnovScore > dFixedScore, "V-01 innovative task review gets 0.3x exploration discount");
+        CHECK(dUseNoPen >= 70.0, "V-01 na_penalty_below=0.0 gives 0 penalty on all-N/A checklist");
+      }
+    }
+    dao_scores_free(&stScores);
+
+    /* Now enable na_penalty_below=0.25 and verify all-N/A checklist penalizes USE dim (#120 P2-1) */
+    stCfg.stScore.dNaPenaltyBelow = 0.25;
+    CHECK(DAO_ERR_OK == dao_score_compute(&stLib, &stState, &stCfg, &stScores), "V-01 score 0.25");
+    {
+      const dao_card_score_st *pstFix = dao_scores_find(&stScores, "qi-asset-bgm");
+      if (NULL != pstFix)
+      {
+        dUseWithPen = pstFix->adDims[2];
+        CHECK(dUseWithPen < dUseNoPen,
+              "V-01 (#120 P2-1) na_penalty_below=0.25 penalizes USE dim on all-N/A card");
+      }
+    }
+    dao_scores_free(&stScores);
+    dao_state_free(&stState);
+    dao_event_list_free(&stEvs);
+    dao_load_report_free(&stRep);
+    dao_records_store_free(&stStore);
+    dao_lib_free(&stLib);
+    dao_config_free(&stCfg);
+    dao_sb_free(&stRecDir);
+    (void)dm_fs_rm_rf(stRoot.pcData);
+    dao_sb_free(&stRoot);
+  }
+
+  /* ---- V-02 (F2) & V-03 (F3): 0 leaf chain penalty, require_ext_for_good, 2x P1->WEAK, self_min clamp ---- */
+  {
+    dao_config_st stCfg;
+    dao_score_engine_st stEng;
+    dao_score_ev_st stEv;
+    dao_lib_st stLib;
+    dao_record_store_st stStore;
+    dao_event_list_st stEvs;
+    dao_load_report_st stRep;
+    dao_state_st stState;
+    dao_scores_st stScores;
+    dao_sb_st stRecDir;
+    int64 i64Now = dao_plat_now_ms();
+    int iK = 0;
+
+    dao__tmp_dir("dao_147_v02_03", &stRoot);
+    dao__write_file(stRoot.pcData, "ti/config.toml",
+                    "git_commit = false\n"
+                    "[score]\nprior = 60.0\nself_min = 0.20\nclean = 0.15\ninflate = 0.7\n"
+                    "require_ext_for_good = true\n"
+                    "[score.source]\nself = 0.15\n"
+                    "[score.bands]\ngood = 80.0\nok = 60.0\ndoubt = 50.0\n"
+                    "[score.strength]\ndao = 8.0\nfa = 6.0\nshu = 4.0\nqi = 3.0\nshi = 5.0\n"
+                    "[score.min_uses]\nqi = 3\n");
+    dao__write_file(stRoot.pcData, "yong/demo/config.toml", "role_order = [\"画面\"]\n");
+    dao__write_file(stRoot.pcData, "yong/demo/qi/public/qi-self.md",
+                    "---\nid: qi-self\nlayer: 器\nmode: 固定\ntitle: 自评测试器\n"
+                    "use_when: 测试\nnot_when: 无\nproblem_types: [音频]\n"
+                    "preconditions:\n  - p1\n  - p2\nlifecycle: 在用\nversion: 1\n---\n"
+                    "# 自评测试器\n\n## 执行清单\n- [ ] 检查A\n- [ ] 检查B\n");
+    dao__write_file(stRoot.pcData, "yong/demo/qi/public/qi-fail2.md",
+                    "---\nid: qi-fail2\nlayer: 器\nmode: 固定\ntitle: 淘汰测试器\n"
+                    "use_when: 淘汰\nnot_when: 无\nproblem_types: [崩溃]\n"
+                    "preconditions:\n  - p1\n  - p2\nlifecycle: 在用\nversion: 1\n---\n"
+                    "# 淘汰测试器\n\n## 执行清单\n- [ ] 步骤1\n- [ ] 步骤2\n");
+
+    dao_err_clear(&stErr);
+    CHECK(DAO_ERR_OK == dao_config_load(stRoot.pcData, "demo", &stCfg, &stErr), "V-03 cfg load");
+    CHECK(stCfg.stScore.dSelfMin <= 0.15 + 1e-9,
+          "V-03 F3 self_min=0.20 clamped to self=0.15 on load");
+
+    /* Monotonic bInflate guard test */
+    stCfg.stScore.dSelfMin = 0.05;
+    dao_score_engine_init(DAO_LAYER_QI, &stCfg.stScore, &stEng);
+    memset(&stEv, 0, sizeof(stEv));
+    stEv.eSrc = DAO_SRC_NONE;
+    stEv.bInflate = DM_TRUE;
+    {
+      double dPrev = stEng.dSelfW;
+      for (iK = 0; iK < 5; iK++)
+      {
+        (void)dao_score_engine_apply(&stEng, &stEv, &stCfg.stScore);
+        CHECK(stEng.dSelfW <= dPrev + 1e-12, "V-03 dSelfW strictly non-increasing under bInflate");
+        dPrev = stEng.dSelfW;
+      }
+      CHECK((stEng.dSelfW >= 0.05 - 1e-9) && (stEng.dSelfW <= 0.05 + 1e-9),
+            "V-03 dSelfW floors at self_min=0.05");
+    }
+
+    /* 10 self-only effect=5 tasks on qi-self + 1 unattributed QA fail -> cap at OK, 0 EFF/STAB drop, u32Ext==0, dSelfW compressed */
+    for (iK = 0; iK < 10; iK++)
+    {
+      char acTid[32];
+      (void)snprintf(acTid, sizeof(acTid), "T-SELF-%d", iK);
+      dao__append_raw_ev(stRoot.pcData, i64Now - 50000 + (iK * 1000), "task_started", acTid,
+                         "{\"episode\":\"ep1\",\"subtask\":\"s\",\"goal\":\"g\",\"kind\":\"固定\","
+                         "\"domain\":\"用\",\"post\":\"画面·d147\"}");
+      dao__append_raw_ev(stRoot.pcData, i64Now - 49900 + (iK * 1000), "selected", acTid,
+                         "{\"how\":\"选定\",\"layer\":\"器\",\"card\":\"qi-self\",\"version\":1,"
+                         "\"reason\":\"r\",\"expected\":\"e\"}");
+      dao__append_raw_ev(stRoot.pcData, i64Now - 49800 + (iK * 1000), "backfilled", acTid,
+                         "{\"achieved\":\"达到\",\"effect\":5,\"result\":\"ok\","
+                         "\"evidence\":[],\"checklist\":{\"qi-self\":[1,2]}}");
+      dao__append_raw_ev(stRoot.pcData, i64Now - 49700 + (iK * 1000), "finished", acTid,
+                         "{\"outputs\":[],\"no_output_reason\":\"ok\"}");
+    }
+    dao__append_raw_ev(stRoot.pcData, i64Now - 30000, "reviewed", "T-SELF-9",
+                       "{\"id\":\"R-UNATTR\",\"src\":\"qc\",\"task\":\"T-SELF-9\",\"pass\":false,"
+                       "\"note\":\"完全无关无匹配现象zzz\",\"problem\":{\"phenomenon\":\"完全无关无匹配现象zzz\","
+                       "\"reason\":\"卡写错了\",\"level\":\"P1\"}}");
+
+    /* 3 uses + 2 explicit card=qi-fail2 QC P1 rejections -> DAO_GRADE_WEAK (<47.0) */
+    for (iK = 0; iK < 3; iK++)
+    {
+      char acTid[32];
+      char acStartDat[256];
+      (void)snprintf(acTid, sizeof(acTid), "T-F2-%d", iK);
+      (void)snprintf(acStartDat, sizeof(acStartDat),
+                     "{\"episode\":\"ep2\",\"subtask\":\"f-%d\",\"goal\":\"g\",\"kind\":\"固定\","
+                     "\"domain\":\"用\",\"post\":\"画面·d147\"}",
+                     iK);
+      dao__append_raw_ev(stRoot.pcData, i64Now - 20000 + (iK * 1000), "task_started", acTid,
+                         acStartDat);
+      dao__append_raw_ev(stRoot.pcData, i64Now - 19900 + (iK * 1000), "selected", acTid,
+                         "{\"how\":\"选定\",\"layer\":\"器\",\"card\":\"qi-fail2\",\"version\":1,"
+                         "\"reason\":\"r\",\"expected\":\"e\"}");
+      dao__append_raw_ev(stRoot.pcData, i64Now - 19800 + (iK * 1000), "backfilled", acTid,
+                         "{\"achieved\":\"达到\",\"effect\":4,\"result\":\"ok\","
+                         "\"evidence\":[],\"checklist\":{}}");
+      dao__append_raw_ev(stRoot.pcData, i64Now - 19700 + (iK * 1000), "finished", acTid,
+                         "{\"outputs\":[],\"no_output_reason\":\"ok\"}");
+      if (iK < 2)
+      {
+        char acRev[384];
+        (void)snprintf(acRev, sizeof(acRev),
+                       "{\"id\":\"R-F2-%d\",\"src\":\"qc\",\"task\":\"%s\",\"pass\":false,"
+                       "\"note\":\"bad\",\"problem\":{\"phenomenon\":\"崩溃%d\","
+                       "\"reason\":\"卡写错了\",\"card\":\"qi-fail2\",\"level\":\"P1\"}}",
+                       iK, acTid, iK);
+        dao__append_raw_ev(stRoot.pcData, i64Now - 19600 + (iK * 1000), "reviewed", acTid, acRev);
+      }
+    }
+
+    dao_sb_init(&stRecDir);
+    dao_resolve_records_dir(stRoot.pcData, &stCfg, "demo", &stRecDir);
+    CHECK(DAO_ERR_OK == dao_lib_load(stRoot.pcData, "demo", &stLib, &stErr), "V-02 lib load");
+    CHECK(DAO_ERR_OK == dao_records_store_init(stRecDir.pcData, "t", &stStore), "V-02 store");
+    CHECK(DAO_ERR_OK == dao_records_load(&stStore, &stEvs, &stRep, &stErr), "V-02 load evs");
+    CHECK(DAO_ERR_OK == dao_state_fold(&stEvs, &stState), "V-02 fold");
+    CHECK(DAO_ERR_OK == dao_score_compute(&stLib, &stState, &stCfg, &stScores), "V-02 score");
+    {
+      const dao_card_score_st *pstSelf = dao_scores_find(&stScores, "qi-self");
+      const dao_card_score_st *pstFail2 = dao_scores_find(&stScores, "qi-fail2");
+      CHECK(NULL != pstSelf, "V-02 qi-self scored");
+      if (NULL != pstSelf)
+      {
+        CHECK(DAO_GRADE_OK == pstSelf->eState,
+              "V-02 require_ext_for_good caps self-only 10x5 card at OK (not GOOD)");
+        CHECK(DM_FALSE == pstSelf->bRated,
+              "V-02 unattributed review pure-inflate does NOT increment u32Ext");
+        CHECK(pstSelf->dSelfWeight < 0.15, "V-02 unattributed review compresses dSelfWeight");
+        CHECK(pstSelf->adDims[0] >= 65.0,
+              "V-02 0 leaf chain penalty keeps EFF dim untouched by unattributed review");
+      }
+      CHECK(NULL != pstFail2, "V-02 qi-fail2 scored");
+      if (NULL != pstFail2)
+      {
+        if (!((DAO_GRADE_WEAK == pstFail2->eState) && (pstFail2->dScore < 47.0)))
+        {
+          (void)fprintf(stderr,
+                        "[DIAG V-02] qi-fail2 score=%.2f state=%d uses=%u dims=%.1f/%.1f/%.1f/%.1f\n",
+                        pstFail2->dScore, (int)pstFail2->eState, (unsigned)pstFail2->u32Uses,
+                        pstFail2->adDims[0], pstFail2->adDims[1], pstFail2->adDims[2],
+                        pstFail2->adDims[3]);
+        }
+        CHECK((DAO_GRADE_WEAK == pstFail2->eState) && (pstFail2->dScore < 47.0),
+              "V-02 2x explicit QC P1 rejects drive qi-fail2 into DAO_GRADE_WEAK (<47.0)");
+      }
+    }
+    dao_scores_free(&stScores);
+    dao_state_free(&stState);
+    dao_event_list_free(&stEvs);
+    dao_load_report_free(&stRep);
+    dao_records_store_free(&stStore);
+    dao_lib_free(&stLib);
+    dao_config_free(&stCfg);
+    dao_sb_free(&stRecDir);
+    (void)dm_fs_rm_rf(stRoot.pcData);
+    dao_sb_free(&stRoot);
+  }
+
+  /* ---- V-04 (F4): DAO_LAYER_SHI exemption + min_flow_tasks + flow_owned_only + dual clock ---- */
+  {
+    dao_config_st stCfg;
+    dao_lib_st stLib;
+    dao_record_store_st stStore;
+    dao_event_list_st stEvs;
+    dao_load_report_st stRep;
+    dao_state_st stState;
+    dao_scores_st stScores;
+    dao_sb_st stRecDir;
+    int64 i64Now = dao_plat_now_ms();
+    int iT = 0;
+
+    dao__tmp_dir("dao_147_v04", &stRoot);
+    dao__write_file(stRoot.pcData, "ti/config.toml",
+                    "git_commit = false\n"
+                    "[score]\nprior = 70.0\nlong_unused_days = 21\n"
+                    "long_unused_min_flow_tasks = 20\nlong_unused_task_window = 60\n"
+                    "long_unused_flow_owned_only = true\n");
+    dao__write_file(stRoot.pcData, "ti/qi/public/qi-ti-unused.md",
+                    "---\nid: qi-ti-unused\nlayer: 器\nmode: 固定\ntitle: 体未用卡\n"
+                    "use_when: a\nnot_when: b\nproblem_types: [c]\n"
+                    "preconditions:\n  - p1\n  - p2\nlifecycle: 在用\nversion: 1\n---\n# ti\n");
+    dao__write_file(stRoot.pcData, "yong/demo/config.toml", "role_order = [\"画面\"]\n");
+    dao__write_file(stRoot.pcData, "yong/demo/shi/public/shi-active.md",
+                    "---\nid: shi-active\nlayer: 势\nmode: 固定\ntitle: 势入口卡\n"
+                    "use_when: a\nnot_when: b\nproblem_types: [c]\n"
+                    "preconditions:\n  - p1\n  - p2\nlifecycle: 在用\nversion: 1\n---\n# shi\n");
+    dao__write_file(stRoot.pcData, "yong/demo/qi/public/qi-used.md",
+                    "---\nid: qi-used\nlayer: 器\nmode: 固定\ntitle: 在用器\n"
+                    "use_when: a\nnot_when: b\nproblem_types: [c]\n"
+                    "preconditions:\n  - p1\n  - p2\nlifecycle: 在用\nversion: 1\n---\n# u\n");
+    dao__write_file(stRoot.pcData, "yong/demo/qi/public/qi-demo-unused.md",
+                    "---\nid: qi-demo-unused\nlayer: 器\nmode: 固定\ntitle: 流内未用器\n"
+                    "use_when: a\nnot_when: b\nproblem_types: [c]\n"
+                    "preconditions:\n  - p1\n  - p2\nlifecycle: 在用\nversion: 1\n---\n# nu\n");
+
+    /* 5 finished tasks spanning 30 days (< 20 min_flow_tasks -> 0 unused alerts) */
+    for (iT = 0; iT < 5; iT++)
+    {
+      char acTid[32];
+      int64 i64Ts = i64Now - ((30LL - (int64)iT) * 86400000LL);
+      (void)snprintf(acTid, sizeof(acTid), "T-LOW-%d", iT);
+      dao__append_raw_ev(stRoot.pcData, i64Ts, "task_started", acTid,
+                         "{\"episode\":\"ep1\",\"subtask\":\"s\",\"goal\":\"g\",\"kind\":\"固定\","
+                         "\"domain\":\"用\",\"post\":\"画面·d147\"}");
+      dao__append_raw_ev(stRoot.pcData, i64Ts + 10, "selected", acTid,
+                         "{\"how\":\"选定\",\"layer\":\"器\",\"card\":\"qi-used\",\"version\":1,"
+                         "\"reason\":\"r\",\"expected\":\"e\"}");
+      dao__append_raw_ev(stRoot.pcData, i64Ts + 20, "backfilled", acTid,
+                         "{\"achieved\":\"达到\",\"effect\":4,\"result\":\"ok\","
+                         "\"evidence\":[],\"checklist\":{}}");
+      dao__append_raw_ev(stRoot.pcData, i64Ts + 30, "finished", acTid,
+                         "{\"outputs\":[],\"no_output_reason\":\"ok\"}");
+    }
+    dao_err_clear(&stErr);
+    dao_sb_init(&stRecDir);
+    CHECK(DAO_ERR_OK == dao_config_load(stRoot.pcData, "demo", &stCfg, &stErr), "V-04 cfg");
+    dao_resolve_records_dir(stRoot.pcData, &stCfg, "demo", &stRecDir);
+    CHECK(DAO_ERR_OK == dao_lib_load(stRoot.pcData, "demo", &stLib, &stErr), "V-04 lib");
+    CHECK(DAO_ERR_OK == dao_records_store_init(stRecDir.pcData, "t", &stStore), "V-04 store");
+    CHECK(DAO_ERR_OK == dao_records_load(&stStore, &stEvs, &stRep, &stErr), "V-04 evs");
+    CHECK(DAO_ERR_OK == dao_state_fold(&stEvs, &stState), "V-04 fold");
+    CHECK(DAO_ERR_OK == dao_score_compute(&stLib, &stState, &stCfg, &stScores), "V-04 score <20");
+    {
+      const dao_card_score_st *pstNu = dao_scores_find(&stScores, "qi-demo-unused");
+      CHECK((NULL != pstNu) && (DM_FALSE == pstNu->bLongUnused),
+            "V-04 <20 finished tasks suppresses long_unused");
+    }
+    dao_scores_free(&stScores);
+    dao_state_free(&stState);
+    dao_event_list_free(&stEvs);
+    dao_load_report_free(&stRep);
+
+    /* Add 16 more finished tasks (total 21 >= 20, span 25d > 21d) */
+    for (iT = 5; iT < 21; iT++)
+    {
+      char acTid[32];
+      int64 i64Ts = i64Now - ((29LL - (int64)iT) * 86400000LL);
+      (void)snprintf(acTid, sizeof(acTid), "T-ACT-%d", iT);
+      dao__append_raw_ev(stRoot.pcData, i64Ts, "task_started", acTid,
+                         "{\"episode\":\"ep1\",\"subtask\":\"s\",\"goal\":\"g\",\"kind\":\"固定\","
+                         "\"domain\":\"用\",\"post\":\"画面·d147\"}");
+      dao__append_raw_ev(stRoot.pcData, i64Ts + 10, "selected", acTid,
+                         "{\"how\":\"选定\",\"layer\":\"器\",\"card\":\"qi-used\",\"version\":1,"
+                         "\"reason\":\"r\",\"expected\":\"e\"}");
+      dao__append_raw_ev(stRoot.pcData, i64Ts + 20, "backfilled", acTid,
+                         "{\"achieved\":\"达到\",\"effect\":4,\"result\":\"ok\","
+                         "\"evidence\":[],\"checklist\":{}}");
+      dao__append_raw_ev(stRoot.pcData, i64Ts + 30, "finished", acTid,
+                         "{\"outputs\":[],\"no_output_reason\":\"ok\"}");
+    }
+    CHECK(DAO_ERR_OK == dao_records_load(&stStore, &stEvs, &stRep, &stErr), "V-04 evs 21");
+    CHECK(DAO_ERR_OK == dao_state_fold(&stEvs, &stState), "V-04 fold 21");
+    CHECK(DAO_ERR_OK == dao_score_compute(&stLib, &stState, &stCfg, &stScores), "V-04 score 21");
+    {
+      const dao_card_score_st *pstShi = dao_scores_find(&stScores, "shi-active");
+      const dao_card_score_st *pstTi = dao_scores_find(&stScores, "qi-ti-unused");
+      const dao_card_score_st *pstNu = dao_scores_find(&stScores, "qi-demo-unused");
+      CHECK((NULL != pstShi) && (DM_FALSE == pstShi->bLongUnused),
+            "V-04 DAO_LAYER_SHI card always exempt from bLongUnused");
+      CHECK((NULL != pstTi) && (DM_FALSE == pstTi->bLongUnused),
+            "V-04 ti/ card exempt in yong/demo when flow_owned_only=true");
+      CHECK((NULL != pstNu) && (DM_TRUE == pstNu->bLongUnused),
+            "V-04 yong/demo unused qi card flagged bLongUnused on active flow");
+    }
+    dao_scores_free(&stScores);
+    dao_state_free(&stState);
+    dao_event_list_free(&stEvs);
+    dao_load_report_free(&stRep);
+    dao_records_store_free(&stStore);
+    dao_lib_free(&stLib);
+    dao_config_free(&stCfg);
+    dao_sb_free(&stRecDir);
+    (void)dm_fs_rm_rf(stRoot.pcData);
+    dao_sb_free(&stRoot);
+  }
+
+  /* ---- V-05 (Bug B): 3 sequential substantive writes on fa-plan -> exactly 1 上层改了 per descendant ---- */
+  {
+    int64 i64Now = dao_plat_now_ms();
+    dao__tmp_dir("dao_147_v05", &stRoot);
+    dao__seed_base_repo(stRoot.pcData, "quiet_triggers = []\n");
+    dao__append_raw_ev(stRoot.pcData, i64Now - 3000, "written", NULL,
+                       "{\"draft\":\"D-U1\",\"card\":\"fa-plan\",\"path\":\"fa-plan.md\","
+                       "\"from_version\":1,\"to_version\":2,\"change\":\"实质\"}");
+    dao__append_raw_ev(stRoot.pcData, i64Now - 2000, "written", NULL,
+                       "{\"draft\":\"D-U2\",\"card\":\"fa-plan\",\"path\":\"fa-plan.md\","
+                       "\"from_version\":2,\"to_version\":3,\"change\":\"实质\"}");
+    dao__append_raw_ev(stRoot.pcData, i64Now - 1000, "written", NULL,
+                       "{\"draft\":\"D-U3\",\"card\":\"fa-plan\",\"path\":\"fa-plan.md\","
+                       "\"from_version\":3,\"to_version\":4,\"change\":\"实质\"}");
+    dao_err_clear(&stErr);
+    CHECK(DAO_ERR_OK == dao_ctx_open(stRoot.pcData, "demo", &pstCtx, &stErr), "V-05 open");
+    CHECK(DAO_ERR_OK == dao__call(pstCtx, &stDir, "dao_queue", "{\"all\":true}", &pstJ),
+          "V-05 queue");
+    {
+      const dao_json_st *pstTrg = dao_json_obj_get(pstJ, "triggers");
+      size_t uShuCnt = 0u;
+      bool_t bHasV4 = DM_FALSE;
+      size_t uI = 0u;
+      for (uI = 0u; (NULL != pstTrg) && (uI < pstTrg->u.stArr.uLen); uI++)
+      {
+        const dao_json_st *pstR = pstTrg->u.stArr.ppstItems[uI];
+        const char *pcK = dao__jstr(pstR, "kind");
+        const char *pcKey = dao__jstr(pstR, "key");
+        if ((NULL != pcK) && (0 == strcmp(pcK, "上层改了")) && (NULL != pcKey) &&
+            (NULL != strstr(pcKey, "shu-cut:fa-plan:")))
+        {
+          uShuCnt++;
+          if (0 == strcmp(pcKey, "trg:上层改了:shu-cut:fa-plan:v4"))
+          {
+            bHasV4 = DM_TRUE;
+          }
+        }
+      }
+      CHECK((1u == uShuCnt) && (DM_TRUE == bHasV4),
+            "V-05 Bug B: 3 substantive upper writes yield exactly 1 上层改了 (latest v4 only)");
+    }
+    dao_json_free(pstJ);
+    dao_ctx_free(pstCtx);
+    (void)dm_fs_rm_rf(stRoot.pcData);
+    dao_sb_free(&stRoot);
+  }
+
+  /* ---- V-06 (R-1 & R-2): card=none at finish+review, no reattribution_required, R-2 explicit card ---- */
+  {
+    dao_sb_st stArgs;
+    dao_sb_init(&stArgs);
+    dao__tmp_dir("dao_147_v06", &stRoot);
+    dao__seed_base_repo(stRoot.pcData, NULL);
+    dao_err_clear(&stErr);
+    CHECK(DAO_ERR_OK == dao_ctx_open(stRoot.pcData, "demo", &pstCtx, &stErr), "V-06 open");
+
+    /* Start + select + finish with effect=2 and problem.card="none" (R-1 finish entry!) */
+    CHECK(DAO_ERR_OK == dao__call(pstCtx, &stPost, "dao_start_task",
+                                  "{\"episode\":\"ep6\",\"subtask\":\"subtask_v06\",\"goal\":\"test finish card none\","
+                                  "\"kind\":\"固定\",\"domain\":\"用\"}",
+                                  &pstJ),
+          "V-06 start T1");
+    {
+      char acTid[64];
+      (void)snprintf(acTid, sizeof(acTid), "%s", dao__jstr(pstJ, "task"));
+      dao_json_free(pstJ);
+
+      dao_sb_clear(&stArgs);
+      (void)dao_sb_appendf(&stArgs, "{\"task\":\"%s\",\"cards\":[\"dao-root\",\"fa-plan\",\"shu-cut\",\"qi-asset-bgm\"]}",
+                           acTid);
+      CHECK(DAO_ERR_OK == dao__call(pstCtx, &stPost, "dao_select_chain", stArgs.pcData, &pstJ),
+            "V-06 select chain");
+      dao_json_free(pstJ);
+
+      dao_sb_clear(&stArgs);
+      (void)dao_sb_appendf(
+          &stArgs,
+          "{\"task\":\"%s\",\"no_output_reason\":\"test finish card=none\",\"achieved\":\"部分\","
+          "\"effect\":2,\"result\":\"pure impl typo\",\"evidence\":[\"yong/demo/evidence.txt\"],"
+          "\"checklist\":{\"dao-root\":[1,2,3],\"fa-plan\":[1,2,3],\"shu-cut\":[1,2,3],"
+          "\"qi-asset-bgm\":[1,2,3]},"
+          "\"problem\":{\"phenomenon\":\"拼写错\",\"reason\":\"没照卡做\",\"card\":\"none\","
+          "\"answers\":{\"visible\":\"可复现\",\"scope\":\"局部\",\"card_itself\":false}}}",
+          acTid);
+      dao_err_clear(&stErr);
+      CHECK(DAO_ERR_OK == dao__call_err(pstCtx, &stPost, "dao_finish", stArgs.pcData, &pstJ, &stErr),
+            "V-06 R-1 dao_finish accepts problem.card=none without DAO_ERR_NOT_FOUND");
+      if ('\0' != stErr.acMessage[0])
+      {
+        (void)fprintf(stderr, "[DIAG V-06 finish] %s\n", stErr.acMessage);
+      }
+      dao_json_free(pstJ);
+
+      /* R-1 review entry: card="none" and card="无卡责任" both pass validation, 0 judgment, no reattribution_required */
+      dao_sb_clear(&stArgs);
+      (void)dao_sb_appendf(
+          &stArgs,
+          "{\"task\":\"%s\",\"verdict\":\"退回\",\"note\":\"impl bug 1\","
+          "\"problem\":{\"phenomenon\":\"空指针1\",\"reason\":\"没照卡做\",\"level\":\"P1\",\"card\":\"none\"}}",
+          acTid);
+      CHECK(DAO_ERR_OK == dao__call(pstCtx, &stQc, "dao_review", stArgs.pcData, &pstJ),
+            "V-06 R-1 dao_review accepts problem.card=none");
+      CHECK(NULL == dao_json_obj_get(pstJ, "attribution_hint"),
+            "V-06 explicit card=none suppresses attribution_hint");
+      CHECK(NULL == dao_json_obj_get(pstJ, "reattribution_required"),
+            "V-06 R-1 explicit card=none does not trigger reattribution_required (1st)");
+      dao_json_free(pstJ);
+
+      dao_sb_clear(&stArgs);
+      (void)dao_sb_appendf(
+          &stArgs,
+          "{\"task\":\"%s\",\"verdict\":\"退回\",\"note\":\"impl bug 2\","
+          "\"problem\":{\"phenomenon\":\"空指针2\",\"reason\":\"没照卡做\",\"level\":\"P1\",\"card\":\"无卡责任\"}}",
+          acTid);
+      CHECK(DAO_ERR_OK == dao__call(pstCtx, &stQc, "dao_review", stArgs.pcData, &pstJ),
+            "V-06 R-1 dao_review accepts problem.card=无卡责任");
+      CHECK(NULL == dao_json_obj_get(pstJ, "reattribution_required"),
+            "V-06 R-1 repeated explicit card=无卡责任 skips reattribution_required");
+      dao_json_free(pstJ);
+
+      /* Missing card in failed review -> returns attribution_hint */
+      dao_sb_clear(&stArgs);
+      (void)dao_sb_appendf(
+          &stArgs,
+          "{\"task\":\"%s\",\"verdict\":\"退回\",\"note\":\"missing card\","
+          "\"problem\":{\"phenomenon\":\"未指定卡现象xyz\",\"reason\":\"卡写错了\",\"level\":\"P1\"}}",
+          acTid);
+      CHECK(DAO_ERR_OK == dao__call(pstCtx, &stQc, "dao_review", stArgs.pcData, &pstJ),
+            "V-06 review without card succeeds");
+      CHECK(NULL != dao__jstr(pstJ, "attribution_hint"),
+            "V-06 failed review missing card returns attribution_hint");
+      dao_json_free(pstJ);
+    }
+
+    /* R-2 direct unit checks on dao_attr_evaluate (explicit card, omitted reason) */
+    {
+      dao_config_st stCfg;
+      dao_lib_st stLib;
+      dao_task_st stTask;
+      dao_step_st stStep;
+      dao_card_marks_st stMark;
+      size_t uTickItem = 1u;
+      dao_problem_report_st stProb;
+      dao_attr_eval_req_st stReq;
+      dao_attr_eval_res_st stRes;
+
+      dao_err_clear(&stErr);
+      CHECK(DAO_ERR_OK == dao_config_load(stRoot.pcData, "demo", &stCfg, &stErr), "V-06 R-2 cfg");
+      CHECK(DAO_ERR_OK == dao_lib_load(stRoot.pcData, "demo", &stLib, &stErr), "V-06 R-2 lib");
+
+      memset(&stTask, 0, sizeof(stTask));
+      memset(&stStep, 0, sizeof(stStep));
+      memset(&stProb, 0, sizeof(stProb));
+      memset(&stReq, 0, sizeof(stReq));
+      stStep.eHow = DAO_STEP_SELECTED;
+      stStep.pcCard = "qi-asset-bgm";
+      stStep.pcAutoBy = NULL;
+      stTask.pstSteps = &stStep;
+      stTask.uStepsLen = 1u;
+      stProb.pcPhenomenon = "任意现象不依赖中文猜词";
+      stProb.pcCard = "qi-asset-bgm";
+      stReq.pstLib = &stLib;
+      stReq.pstCfg = &stCfg;
+      stReq.pstTask = &stTask;
+      stReq.pstRep = &stProb;
+      stReq.pcSrc = "qc";
+
+      /* (a) bHasBackfill == DM_FALSE -> CARD_WRONG */
+      stTask.bHasBackfill = DM_FALSE;
+      dao_attr_evaluate(&stReq, &stRes);
+      CHECK(DAO_REASON_CARD_WRONG == stRes.eReason, "V-06 R-2 no backfill -> CARD_WRONG");
+      dao_attr_eval_res_free(&stRes);
+
+      /* (b) quick=true empty checklist:{} -> CARD_WRONG */
+      stTask.bHasBackfill = DM_TRUE;
+      stTask.stBackfill.uChecklistLen = 0u;
+      stTask.stBackfill.uNotAppLen = 0u;
+      dao_attr_evaluate(&stReq, &stRes);
+      CHECK(DAO_REASON_CARD_WRONG == stRes.eReason, "V-06 R-2 empty checklist -> CARD_WRONG");
+      dao_attr_eval_res_free(&stRes);
+
+      /* (c) explicit partial checklist (1/3 ticked) -> OFF_SCRIPT */
+      memset(&stMark, 0, sizeof(stMark));
+      stMark.pcCardId = "qi-asset-bgm";
+      stMark.puItems = &uTickItem;
+      stMark.uLen = 1u;
+      stTask.stBackfill.pstChecklist = &stMark;
+      stTask.stBackfill.uChecklistLen = 1u;
+      dao_attr_evaluate(&stReq, &stRes);
+      CHECK(DAO_REASON_OFF_SCRIPT == stRes.eReason,
+            "V-06 R-2 partial explicit checklist (1/3) -> OFF_SCRIPT");
+      dao_attr_eval_res_free(&stRes);
+
+      /* (d) auto-parent selected (pcAutoBy != NULL) -> CARD_WRONG even with partial checklist */
+      stStep.pcAutoBy = "auto-parent";
+      dao_attr_evaluate(&stReq, &stRes);
+      CHECK(DAO_REASON_CARD_WRONG == stRes.eReason, "V-06 R-2 auto-selected card -> CARD_WRONG");
+      dao_attr_eval_res_free(&stRes);
+
+      /* (e) unknown card (NULL == pstGiven) -> CARD_WRONG without crash */
+      stStep.pcAutoBy = NULL;
+      stProb.pcCard = "nonexistent-card-id";
+      dao_attr_evaluate(&stReq, &stRes);
+      CHECK(DAO_REASON_CARD_WRONG == stRes.eReason, "V-06 R-2 unknown card -> CARD_WRONG safely");
+      dao_attr_eval_res_free(&stRes);
+
+      dao_lib_free(&stLib);
+      dao_config_free(&stCfg);
+    }
+
+    dao_ctx_free(pstCtx);
+    dao_sb_free(&stArgs);
+    (void)dm_fs_rm_rf(stRoot.pcData);
+    dao_sb_free(&stRoot);
+  }
+
+  /* ---- V-07 (R-3 batch_filter) & V-08 (卡库体检 + doctor #12 + queue) ---- */
+  {
+    int64 i64Now = dao_plat_now_ms();
+    dao_sb_st stDocJson;
+    dao_doctor_opt_st stDopt;
+    bool_t bHealthy = DM_FALSE;
+    dao_json_st *pstDoc = NULL;
+
+    dao__tmp_dir("dao_147_v07_08", &stRoot);
+    dao__seed_base_repo(stRoot.pcData, NULL);
+    /* Add a ti/ card (DAO_DOMAIN_TI) with trial_ready uses to verify yong/demo excludes ti/ domain */
+    dao__write_file(stRoot.pcData, "ti/dao/public/dao-ti-trial.md",
+                    "---\nid: dao-ti-trial\nlayer: 道\nmode: 固定\ntitle: 体试行道卡\n"
+                    "use_when: a\nnot_when: b\nproblem_types: [c]\n"
+                    "preconditions:\n  - p1\n  - p2\nlifecycle: 在用\nversion: 1\n---\n# ti\n");
+    dao__append_raw_ev(stRoot.pcData, i64Now - 5000, "task_started", "T-CLEAN",
+                       "{\"episode\":\"ep7\",\"subtask\":\"s\",\"goal\":\"g\",\"kind\":\"固定\","
+                       "\"domain\":\"用\",\"post\":\"画面·d147\"}");
+    dao__append_raw_ev(stRoot.pcData, i64Now - 4900, "selected", "T-CLEAN",
+                       "{\"how\":\"选定\",\"layer\":\"道\",\"card\":\"dao-ti-trial\",\"version\":1,"
+                       "\"reason\":\"r\",\"expected\":\"e\"}");
+    dao__append_raw_ev(stRoot.pcData, i64Now - 4800, "backfilled", "T-CLEAN",
+                       "{\"achieved\":\"达到\",\"effect\":4,\"result\":\"ok\","
+                       "\"evidence\":[],\"checklist\":{}}");
+    dao__append_raw_ev(stRoot.pcData, i64Now - 4700, "finished", "T-CLEAN",
+                       "{\"outputs\":[],\"no_output_reason\":\"ok\"}");
+
+    dao_err_clear(&stErr);
+    CHECK(DAO_ERR_OK == dao_ctx_open(stRoot.pcData, "demo", &pstCtx, &stErr), "V-08 clean open");
+    /* Clean (<3 actionable) checks */
+    CHECK(DAO_ERR_OK ==
+              dao__call(pstCtx, &stDir, "dao_report", "{\"kind\":\"卡库体检\"}", &pstJ),
+          "V-08 report kind=卡库体检 ok");
+    CHECK((NULL != dao__jstr(pstJ, "verdict")) &&
+              (0 == strcmp(dao__jstr(pstJ, "verdict"), "CLEAN_SKIP")),
+          "V-08 clean repo verdict is CLEAN_SKIP");
+    CHECK(0.0 == dao__jnum(dao_json_obj_get(pstJ, "counts"), "trial_ready"),
+          "V-08 R-3 yong/demo trial_ready excludes ti/ domain card");
+    dao_json_free(pstJ);
+
+    CHECK(DAO_ERR_OK == dao__call(pstCtx, &stDir, "dao_report", "{\"kind\":\"meditate\"}", &pstJ),
+          "V-08 report alias meditate ok");
+    dao_json_free(pstJ);
+
+    /* QC queue section=gaps must NOT include card_health */
+    CHECK(DAO_ERR_OK ==
+              dao__call(pstCtx, &stQc, "dao_queue", "{\"section\":\"gaps\"}", &pstJ),
+          "V-08 QC queue section=gaps ok");
+    CHECK(NULL == dao_json_obj_get(pstJ, "card_health"),
+          "V-08 QC queue section=gaps omits card_health");
+    dao_json_free(pstJ);
+    dao_ctx_free(pstCtx);
+
+    /* Seed 3 open unmatched_attr judgments + 1 non-matching judgment + 1 source_chat gap */
+    dao__append_raw_ev(
+        stRoot.pcData, i64Now - 3000, "judgment_opened", "T-CLEAN",
+        "{\"id\":\"J-UM1\",\"kind\":\"归因\",\"subject\":{\"source\":\"review:R1\"},"
+        "\"default\":{},\"confidence\":0.2,"
+        "\"note\":\"phenomenon matched no chain sentence above attr_match\"}");
+    dao__append_raw_ev(
+        stRoot.pcData, i64Now - 2900, "judgment_opened", "T-CLEAN",
+        "{\"id\":\"J-UM2\",\"kind\":\"归因\",\"subject\":{\"source\":\"review:R2\"},"
+        "\"default\":{},\"confidence\":0.2,"
+        "\"note\":\"phenomenon matched no chain sentence above attr_match\"}");
+    dao__append_raw_ev(
+        stRoot.pcData, i64Now - 2800, "judgment_opened", "T-CLEAN",
+        "{\"id\":\"J-UM3\",\"kind\":\"归因\",\"subject\":{\"source\":\"review:R3\"},"
+        "\"default\":{},\"confidence\":0.2,"
+        "\"note\":\"phenomenon matched no chain sentence above attr_match\"}");
+    dao__append_raw_ev(
+        stRoot.pcData, i64Now - 2700, "judgment_opened", "T-CLEAN",
+        "{\"id\":\"J-OTHER\",\"kind\":\"归因\",\"subject\":{\"source\":\"review:R4\"},"
+        "\"default\":{},\"confidence\":0.55,\"note\":\"top two candidate cards within attr_margin\"}");
+    dao__append_raw_ev(
+        stRoot.pcData, i64Now - 2600, "gap_reported", "T-CLEAN",
+        "{\"id\":\"G-CHAT1\",\"layer\":\"器\",\"kind\":\"缺卡\",\"goal\":\"chat gap\","
+        "\"source_chat\":\"dm_human:1\"}");
+
+    CHECK(DAO_ERR_OK == dao_ctx_open(stRoot.pcData, "demo", &pstCtx, &stErr), "V-07 open");
+
+    /* V-08 actionable (>=3) checks: report, queue summary, queue all_flows, doctor #12 */
+    CHECK(DAO_ERR_OK ==
+              dao__call(pstCtx, &stDir, "dao_report", "{\"kind\":\"card_health\"}", &pstJ),
+          "V-08 report card_health actionable ok");
+    CHECK((NULL != dao__jstr(pstJ, "verdict")) &&
+              (0 == strcmp(dao__jstr(pstJ, "verdict"), "ACTION_NEEDED")) &&
+              (3.0 == dao__jnum(pstJ, "actionable_total")),
+          "V-08 actionable repo verdict=ACTION_NEEDED total=3");
+    dao_json_free(pstJ);
+
+    CHECK(DAO_ERR_OK == dao__call(pstCtx, &stDir, "dao_queue", "{}", &pstJ),
+          "V-08 queue summary actionable ok");
+    CHECK((NULL != dao_json_obj_get(pstJ, "card_health")) &&
+              (0 == strcmp(dao__jstr(dao_json_obj_get(pstJ, "card_health"), "status"),
+                           "ACTION_NEEDED")),
+          "V-08 queue summary exposes card_health=ACTION_NEEDED");
+    dao_json_free(pstJ);
+
+    CHECK(DAO_ERR_OK == dao__call(pstCtx, &stDir, "dao_queue", "{\"all_flows\":true}", &pstJ),
+          "V-08 queue all_flows actionable ok");
+    CHECK((NULL != dao__jstr(pstJ, "card_health_summary")) &&
+              (NULL != strstr(dao__jstr(pstJ, "card_health_summary"), "report kind=卡库体检")),
+          "V-08 queue --all-flows surfaces card_health_summary with command hint");
+    dao_json_free(pstJ);
+
+    memset(&stDopt, 0, sizeof(stDopt));
+    stDopt.pcRoot = stRoot.pcData;
+    stDopt.pcFlow = "demo";
+    stDopt.bSkipHubProbe = DM_TRUE;
+    dao_sb_init(&stDocJson);
+    CHECK(DAO_ERR_OK == dao_doctor_run_ex(&stDopt, &stDocJson, &bHealthy), "V-08 doctor run");
+    CHECK(DAO_ERR_OK == dao_json_parse(stDocJson.pcData, &pstDoc, &stErr), "V-08 doctor parse");
+    {
+      const dao_json_st *pstChecks = dao_json_obj_get(pstDoc, "checks");
+      bool_t bFoundWarn = DM_FALSE;
+      size_t uCi = 0u;
+      for (uCi = 0u; (NULL != pstChecks) && (uCi < pstChecks->u.stArr.uLen); uCi++)
+      {
+        const dao_json_st *pstC = pstChecks->u.stArr.ppstItems[uCi];
+        const char *pcN = dao__jstr(pstC, "name");
+        const char *pcS = dao__jstr(pstC, "status");
+        const char *pcD = dao__jstr(pstC, "detail");
+        if ((NULL != pcN) && (0 == strcmp(pcN, "card_health")) && (NULL != pcS) &&
+            (0 == strcmp(pcS, "warn")) && (NULL != pcD) &&
+            (NULL != strstr(pcD, "report kind=卡库体检")))
+        {
+          bFoundWarn = DM_TRUE;
+        }
+      }
+      CHECK(DM_TRUE == bFoundWarn, "V-08 doctor #12 card_health emits non-blocking warn w/ hint");
+    }
+    dao_json_free(pstDoc);
+    dao_sb_free(&stDocJson);
+
+    /* V-07: permissions, default dry_run=true, invalid dry_run string, short note, limit + full close */
+    CHECK(DAO_ERR_PERMISSION ==
+              dao__call(pstCtx, &stPost, "dao_judge", "{\"batch_filter\":\"unmatched_attr\"}",
+                        NULL),
+          "V-07 post forbidden on batch_filter");
+    CHECK(DAO_ERR_PERMISSION ==
+              dao__call(pstCtx, &stQc, "dao_judge", "{\"batch_filter\":\"unmatched_attr\"}", NULL),
+          "V-07 qc forbidden on batch_filter");
+    CHECK(DAO_ERR_OK == dao__call(pstCtx, &stDir, "dao_judge",
+                                  "{\"batch_filter\":\"unmatched_attr\"}", &pstJ),
+          "V-07 default dry_run=true preview ok");
+    CHECK((3.0 == dao__jnum(pstJ, "matched_count")) && (0.0 == dao__jnum(pstJ, "closed_count")),
+          "V-07 R-3 omitted dry_run defaults true (0 writes, matched=3)");
+    dao_json_free(pstJ);
+
+    CHECK(DAO_ERR_ARGS == dao__call(pstCtx, &stDir, "dao_judge",
+                                    "{\"batch_filter\":\"unmatched_attr\",\"dry_run\":\"bogus\","
+                                    "\"verdict\":\"none\",\"note\":\"batch close note\"}",
+                                    NULL),
+          "V-07 R-3 invalid dry_run string rejected fail-safe");
+    CHECK(DAO_ERR_GATE == dao__call(pstCtx, &stDir, "dao_judge",
+                                    "{\"batch_filter\":\"unmatched_attr\",\"dry_run\":\"false\","
+                                    "\"verdict\":\"none\",\"note\":\"ok\"}",
+                                    NULL),
+          "V-07 dry_run=false requires note >= 4 chars");
+    CHECK(DAO_ERR_OK == dao__call(pstCtx, &stDir, "dao_judge",
+                                  "{\"batch_filter\":\"unmatched_attr\",\"dry_run\":\"false\","
+                                  "\"verdict\":\"none\",\"limit\":2,\"note\":\"DAO-147 batch 1\"}",
+                                  &pstJ),
+          "V-07 string dry_run=\"false\" + limit=2 closes 2");
+    CHECK((3.0 == dao__jnum(pstJ, "matched_count")) && (2.0 == dao__jnum(pstJ, "closed_count")),
+          "V-07 limit=2 matched=3 closed=2");
+    dao_json_free(pstJ);
+
+    CHECK(DAO_ERR_OK == dao__call(pstCtx, &stDir, "dao_judge",
+                                  "{\"batch_filter\":\"unmatched_attr\",\"dry_run\":false,"
+                                  "\"verdict\":\"none\",\"note\":\"DAO-147 batch 2\"}",
+                                  &pstJ),
+          "V-07 bool dry_run=false closes remaining 1");
+    CHECK((1.0 == dao__jnum(pstJ, "matched_count")) && (1.0 == dao__jnum(pstJ, "closed_count")),
+          "V-07 remaining matched=1 closed=1");
+    dao_json_free(pstJ);
+
+    /* Verify J-OTHER untouched & report now CLEAN_SKIP */
+    CHECK(DAO_ERR_OK == dao__call(pstCtx, &stDir, "dao_judgments", "{}", &pstJ),
+          "V-07 judgments after batch close");
+    CHECK((1u == dao_json_obj_get(pstJ, "judgments")->u.stArr.uLen) &&
+              (DM_TRUE == dao__jarr_has_field(dao_json_obj_get(pstJ, "judgments"), "id", "J-OTHER")),
+          "V-07 J-OTHER untouched after unmatched_attr batch close");
+    dao_json_free(pstJ);
+
+    CHECK(DAO_ERR_OK ==
+              dao__call(pstCtx, &stDir, "dao_report", "{\"kind\":\"卡库体检\"}", &pstJ),
+          "V-07 report after batch close");
+    CHECK((NULL != dao__jstr(pstJ, "verdict")) &&
+              (0 == strcmp(dao__jstr(pstJ, "verdict"), "CLEAN_SKIP")),
+          "V-07/V-08 after clearing 3 unmatched_attr -> CLEAN_SKIP");
+    dao_json_free(pstJ);
+
+    dao_ctx_free(pstCtx);
+    (void)dm_fs_rm_rf(stRoot.pcData);
+    dao_sb_free(&stRoot);
+  }
+
+  /* ---- V-09 (#390 P2-2 + Boss S1228-184942 unbounded episode redlines) ---- */
+  {
+    int64 i64Now = dao_plat_now_ms();
+    int iR = 0;
+
+    dao__tmp_dir("dao_147_v09", &stRoot);
+    dao__seed_base_repo(stRoot.pcData, NULL);
+    /* Inject 12 matching scope=本期 + 2 scope=全局 (1 with dirty scope_value) */
+    for (iR = 1; iR <= 12; iR++)
+    {
+      char acDat[384];
+      (void)snprintf(
+          acDat, sizeof(acDat),
+          "{\"id\":\"S-EP-%02d\",\"date\":\"2026-12-28\",\"scope\":\"本期\","
+          "\"scope_value\":\"EP-UNB\",\"quote\":\"原话%02d\",\"content\":\"本期红线%02d\"}",
+          iR, iR, iR);
+      dao__append_raw_ev(stRoot.pcData, i64Now - 20000 + (iR * 100), "settled_recorded", NULL,
+                         acDat);
+    }
+    dao__append_raw_ev(
+        stRoot.pcData, i64Now - 5000, "settled_recorded", NULL,
+        "{\"id\":\"S-GL-01\",\"date\":\"2026-12-28\",\"scope\":\"全局\","
+        "\"scope_value\":\"DIRTY-LEGACY\",\"quote\":\"全局原话1\",\"content\":\"全局红线1\"}");
+    dao__append_raw_ev(stRoot.pcData, i64Now - 4000, "settled_recorded", NULL,
+                       "{\"id\":\"S-GL-02\",\"date\":\"2026-12-28\",\"scope\":\"全局\","
+                       "\"quote\":\"全局原话2\",\"content\":\"全局红线2\"}");
+
+    dao_err_clear(&stErr);
+    CHECK(DAO_ERR_OK == dao_ctx_open(stRoot.pcData, "demo", &pstCtx, &stErr), "V-09 open");
+
+    /* Start task on EP-UNB -> ALL 12 matching scope=本期 emitted unbounded, redline_total=14, truncated=true */
+    CHECK(DAO_ERR_OK == dao__call(pstCtx, &stPost, "dao_start_task",
+                                  "{\"episode\":\"EP-UNB\",\"subtask\":\"subtask_v09a\",\"goal\":\"test unbounded episode redlines\","
+                                  "\"kind\":\"固定\",\"domain\":\"用\"}",
+                                  &pstJ),
+          "V-09 start EP-UNB ok");
+    {
+      const dao_json_st *pstReds = dao_json_obj_get(pstJ, "active_redlines");
+      const dao_json_st *pstTrunc = dao_json_obj_get(pstJ, "redline_truncated");
+      CHECK((NULL != pstReds) && (12u == pstReds->u.stArr.uLen),
+            "V-09 S1228-184942 emits ALL 12 matching scope=本期 redlines unbounded");
+      CHECK(14.0 == dao__jnum(pstJ, "redline_total"), "V-09 redline_total == 14 (12 ep + 2 global)");
+      CHECK((NULL != pstTrunc) && (DAO_JSON_BOOL == pstTrunc->eType) && (DM_TRUE == pstTrunc->u.bVal),
+            "V-09 redline_truncated == true when 2 global redlines did not fit");
+    }
+    dao_json_free(pstJ);
+
+    /* Start task on EP-OTHER -> 2 global redlines emitted, redline_truncated=false, 0 scope_value leak (#390 P2-2) */
+    CHECK(DAO_ERR_OK == dao__call(pstCtx, &stPost, "dao_start_task",
+                                  "{\"episode\":\"EP-OTHER\",\"subtask\":\"subtask_v09b\",\"goal\":\"test global redline scope_value\","
+                                  "\"kind\":\"固定\",\"domain\":\"用\"}",
+                                  &pstJ),
+          "V-09 start EP-OTHER ok");
+    {
+      const dao_json_st *pstReds = dao_json_obj_get(pstJ, "active_redlines");
+      const dao_json_st *pstTrunc = dao_json_obj_get(pstJ, "redline_truncated");
+      size_t uI = 0u;
+      bool_t bDirtyLeaked = DM_FALSE;
+      CHECK((NULL != pstReds) && (2u == pstReds->u.stArr.uLen),
+            "V-09 EP-OTHER emits 2 global redlines");
+      CHECK((NULL != pstTrunc) && (DAO_JSON_BOOL == pstTrunc->eType) &&
+                (DM_FALSE == pstTrunc->u.bVal),
+            "V-09 EP-OTHER redline_truncated == false");
+      for (uI = 0u; (NULL != pstReds) && (uI < pstReds->u.stArr.uLen); uI++)
+      {
+        if (NULL != dao_json_obj_get(pstReds->u.stArr.ppstItems[uI], "scope_value"))
+        {
+          bDirtyLeaked = DM_TRUE;
+        }
+      }
+      CHECK(DM_FALSE == bDirtyLeaked,
+            "V-09 (#390 P2-2) scope=全局 redlines never leak historical dirty scope_value");
+    }
+    dao_json_free(pstJ);
+
+    dao_ctx_free(pstCtx);
+    (void)dm_fs_rm_rf(stRoot.pcData);
+    dao_sb_free(&stRoot);
+  }
+
+  dao_actor_free(&stDir);
+  dao_actor_free(&stQc);
+  dao_actor_free(&stPost);
+  return;
+}
+
 int main(void)
 {
   int iTag = 0;
@@ -3058,6 +4651,9 @@ int main(void)
   test_dao055_inbox_and_gap_fields();
   test_dao068_locked_draft_boundaries();
   test_dao088_gap_queue_batch_approve();
+  test_dao141_qc_queue_gaps_readonly();
+  test_dao144_track_c_gitlink_and_early_notice();
+  test_dao147_t1_engine_suite();
 
   for (iTag = 0; iTag < DM_MEM_TAG_COUNT; iTag++)
   {

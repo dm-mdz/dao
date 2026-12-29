@@ -13,8 +13,8 @@ preconditions:
   - 待执行回归的测试用例已完成评审并处于 APPROVED 状态
   - 明确开发、提单方与独立 QA 三方状态流转角色分工
 lifecycle: 在用
-version: 2
-derived_from: 多端桌面/移动研发项目二轮回归与 P1 三件套联动；项目级工程协作规范问题单铁律；原 shu-code-tc-tracker 纠偏重建
+version: 3
+derived_from: 多端桌面/移动研发项目三件套联动与问题单铁律；v3（DAO-145）对齐 TC 6 要素/test_kind 枚举、Bug 7 要素/公共 CR 4 要素与 P0/P1 关单 injected_stage 逃逸归因
 ---
 # shu-code-tc-tracker 分期测试用例评审留证与问题单流转/复发四要素实操
 
@@ -26,6 +26,10 @@ derived_from: 多端桌面/移动研发项目二轮回归与 P1 三件套联动�
    - 同轮次发现同一未关缺陷：合并补充复现环境到已有未关单，严禁一单塞多个无关根因；
    - **已关闭/已修过的历史缺陷再次复发：绝不标重复关闭！必须新建独立问题单 + 强关联历史单号（如 `复发关联：PROJ-xxx`）+ 写齐复发四要素 + 同步登记 `dao` 问题推动升级门禁**。
 4. **状态机及时闭环，严禁滞留 `IN_DEV`**：单据建立后及时指派；修复提交推仓后按状态机及时推进 `submit_dev → reporter_pass → mark_committed`，由独立 QA 或提单方实测关闭，严禁开发自审自关。
+5. **结构化字段与逃逸阶段归因（确定性枚举，零猜词）**：
+   - **TC 字段与占比**：建 TC 核验 6 要素非空（编号/标题/优先级/前置/步骤/可量化预期），标明确定性枚举 `test_kind=positive|negative|boundary|fault|scenario` 与可选 `req_id`（关联 `SR/AR`）；轮次汇总核对负向/边界/故障占比 `>= 40%`（单点文案小修豁免）。
+   - **Bug 7 要素与公共 CR 4 要素**：建 Bug 核齐标题/版本/频率/环境/步骤/实际 vs 预期/证据（严重度引 `fa-ti-judge`）；跨仓公共平台需求单（`kind=cr`）核齐通用多调用方价值、零调用方私活抽象、`Given-When-Then` 与按需兼容影响。
+   - **缺陷逃逸相含率标签（`M-6`）**：关闭 P0/P1 Bug 时补 1 个确定性枚举 **`injected_stage=S1|S2|S4|S5a|ENV`**（需求/设计/编码/集成/环境；P2/P3 可选），供 `fa-code-macro-qa-audit` 统计阶段相含率并反哺前置门禁（禁写长篇事后检讨）。
 
 ## 执行清单
 
@@ -49,7 +53,7 @@ derived_from: 多端桌面/移动研发项目二轮回归与 P1 三件套联动�
 | `NEW` | 指派开发（`assign` / `PATCH`） | 总控 / QA | `assignee_id`、`stage_id`、`severity` | `IN_DEV` |
 | `IN_DEV` | 开发提交修复（`submit_dev`） | 开发岗 | 修复 commit SHA、改动说明、本地自测结果 | `DEV_FIXED` / 待验 |
 | 待验 | 提单方/独立 QA 实测通过（`reporter_pass`） | 独立 QA / 提单方 | 本回合真实复测证据（命令/截图/轮次号） | 待入库/验收通过 |
-| 验收通过 | 标记已合入归档（`mark_committed`） | 发布 / 总控 | 主分支合入 commit SHA / 封版标签 | `CLOSED` |
+| 验收通过 | 标记已合入归档（`mark_committed`） | 发布 / 总控 | 主分支合入 commit SHA / 封版标签 + P0/P1 Bug 标 `injected_stage=S1\|S2\|S4\|S5a\|ENV` | `CLOSED` |
 | 待验 | 复测未通过打回（`reject`） | 独立 QA | 失败现场日志/截图（第 3 次退回停下报用户） | `IN_DEV` |
 
 ### 二、复发问题单正文强制模板

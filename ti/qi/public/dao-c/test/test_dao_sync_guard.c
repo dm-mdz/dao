@@ -1343,7 +1343,91 @@ static void dao__sg_tc_dao134_director_audit_mutations(dm_in const char *pcData,
   return;
 }
 
-/* Guard 7b (DAO-102/103/133/134): 体积 <=18432B、必含正反例/电报体/用户绝对最高豁免权与行级四轨锚点、0 嵌套中文括号、0 违禁词 */
+/* Guard 7b-DAO136: line-scoped anchors & mutation self-test for P0 distinct-root breaker */
+static bool_t dao__sg_validate_dao136_p0_breaker_guard(dm_in const char *pcData)
+{
+  static const char *const s_pcPrefix =
+      "- **\xe5\xa4\x96\xe9\x83\xa8 AI \xe4\xb8\x8e\xe7\xa6\x81\xe8\xb7\xb3\xe5\xae\xa1**";
+  static const char *const s_apcReq[] = {
+      "\xe5\x90\x8c\xe6\xa0\xb9\xe5\x9b\xa0\xe6\x88\x96\xe6\x97\xa0\xe8\xb4\xa8\xe6\xa3\x80\xe9\x89\xb4\xe8\xaf\x81",
+      "\xe6\x8a\xa5\xe4\xba\xba\xe7\xa6\x81\xe5\xae\xb9\xe5\xbf\x8d",
+      "\xe5\x89\x8d P0 \xe5\xb7\xb2\xe9\x97\xad\xe7\x8e\xaf\xe4\xb8\x94\xe6\x96\xb0\xe4\xb8\x8d\xe5\x90\x8c\xe6\xa0\xb9\xe5\x9b\xa0",
+      "\xe5\x87\xad\xe8\xb4\xa8\xe6\xa3\x80\xe9\x89\xb4\xe8\xaf\x81\xe5\x8f\xaf\xe6\x80\xbb\xe7\x9b\x91\xe8\xa7\xa3\xe9\x94\x81\xe8\xa1\xa5\xe4\xbf\xae",
+      "\xe7\xa1\xac\xe9\xa1\xb6 4 \xe8\xbd\xae",
+  };
+  const char *pcStart = NULL;
+  size_t uLineLen = 0u;
+  dao_sb_st stLine;
+  bool_t bOk = DM_TRUE;
+  size_t uIdx = 0u;
+
+  if ((NULL == pcData) ||
+      (DM_FALSE == dao__sg_find_line_span_by_prefix(pcData, s_pcPrefix, &pcStart, &uLineLen)))
+  {
+    return DM_FALSE;
+  }
+  dao_sb_init(&stLine);
+  (void)dao_sb_append_n(&stLine, pcStart, uLineLen);
+  for (uIdx = 0u; (DM_TRUE == bOk) && (uIdx < (sizeof(s_apcReq) / sizeof(s_apcReq[0]))); uIdx++)
+  {
+    if ((NULL == stLine.pcData) || (NULL == strstr(stLine.pcData, s_apcReq[uIdx])))
+    {
+      bOk = DM_FALSE;
+    }
+  }
+  dao_sb_free(&stLine);
+  return bOk;
+}
+
+static void dao__sg_tc_dao136_p0_breaker_mutations(dm_in const char *pcData, dm_in size_t uLen)
+{
+  static const char *const s_pcPrefix =
+      "- **\xe5\xa4\x96\xe9\x83\xa8 AI \xe4\xb8\x8e\xe7\xa6\x81\xe8\xb7\xb3\xe5\xae\xa1**";
+  static const char *const s_apcReq[] = {
+      "\xe5\x90\x8c\xe6\xa0\xb9\xe5\x9b\xa0\xe6\x88\x96\xe6\x97\xa0\xe8\xb4\xa8\xe6\xa3\x80\xe9\x89\xb4\xe8\xaf\x81",
+      "\xe6\x8a\xa5\xe4\xba\xba\xe7\xa6\x81\xe5\xae\xb9\xe5\xbf\x8d",
+      "\xe5\x89\x8d P0 \xe5\xb7\xb2\xe9\x97\xad\xe7\x8e\xaf\xe4\xb8\x94\xe6\x96\xb0\xe4\xb8\x8d\xe5\x90\x8c\xe6\xa0\xb9\xe5\x9b\xa0",
+      "\xe5\x87\xad\xe8\xb4\xa8\xe6\xa3\x80\xe9\x89\xb4\xe8\xaf\x81\xe5\x8f\xaf\xe6\x80\xbb\xe7\x9b\x91\xe8\xa7\xa3\xe9\x94\x81\xe8\xa1\xa5\xe4\xbf\xae",
+      "\xe7\xa1\xac\xe9\xa1\xb6 4 \xe8\xbd\xae",
+  };
+  const char *pcStart = NULL;
+  size_t uLineLen = 0u;
+  size_t uIdx = 0u;
+
+  SG_CHECK(DM_TRUE == dao__sg_validate_dao136_p0_breaker_guard(pcData),
+           "SG7b-DAO136 live template passes all 5 line-scoped P0 breaker invariants");
+  SG_CHECK(DM_TRUE == dao__sg_find_line_span_by_prefix(pcData, s_pcPrefix, &pcStart, &uLineLen),
+           "SG7b-DAO136 locates external-AI/review line");
+  if (NULL != pcStart)
+  {
+    for (uIdx = 0u; uIdx < (sizeof(s_apcReq) / sizeof(s_apcReq[0])); uIdx++)
+    {
+      dao_sb_st stLine;
+      dao_sb_st stMut;
+      const char *pcHit = NULL;
+      dao_sb_init(&stLine);
+      dao_sb_init(&stMut);
+      (void)dao_sb_append_n(&stLine, pcStart, uLineLen);
+      pcHit = (NULL != stLine.pcData) ? strstr(stLine.pcData, s_apcReq[uIdx]) : NULL;
+      SG_CHECK(NULL != pcHit, "SG7b-DAO136 mutation target exists inside scoped line");
+      if (NULL != pcHit)
+      {
+        size_t uAbsOff = (size_t)(pcStart - pcData) + (size_t)(pcHit - stLine.pcData);
+        size_t uTokLen = strlen(s_apcReq[uIdx]);
+        (void)dao_sb_append_n(&stMut, pcData, uAbsOff);
+        (void)dao_sb_append(&stMut, "X");
+        (void)dao_sb_append_n(&stMut, pcData + uAbsOff + uTokLen, uLen - (uAbsOff + uTokLen));
+        SG_CHECK(DM_FALSE == dao__sg_validate_dao136_p0_breaker_guard(stMut.pcData),
+                 "SG7b-DAO136 mutation removing line anchor MUST fail");
+      }
+      dao_sb_free(&stMut);
+      dao_sb_free(&stLine);
+    }
+  }
+  return;
+}
+
+/* Guard 7b (DAO-102/103/133/134/136): 体积 <=18432B、必含正反例/电报体/用户绝对最高豁免权/行级四轨/治理/P0分流锚点、0 嵌套中文括号、0 违禁词 */
 static void dao__sg_check_agents_inject_guard7b(dm_in const char *pcData, dm_in size_t uLen)
 {
   static const char *const s_apcForbidden[] = {
@@ -1394,8 +1478,23 @@ static void dao__sg_check_agents_inject_guard7b(dm_in const char *pcData, dm_in 
            "SG7b template includes DAO-112 desktop hygiene anchor");
   SG_CHECK((NULL != pcData) && (NULL != strstr(pcData, "user_quotes")),
            "SG7b template includes DAO-114 user_quotes anchor");
+  SG_CHECK((NULL != pcData) &&
+               (NULL != strstr(pcData, "1 \xe8\xbd\xa6\xe6\xac\xa1 1 \xe5\x85\xb1\xe4\xba\xab"
+                                       "\xe5\xb7\xa5\xe4\xbd\x9c\xe5\x8c\xba")),
+           "SG7b template includes DAO-145 Turn-0 1-train-1-shared-worktree anchor");
+  SG_CHECK((NULL != pcData) &&
+               (NULL != strstr(pcData, "git worktree remove --force && git worktree prune")),
+           "SG7b template includes DAO-145 Turn-0 worktree cleanup anchor");
+  SG_CHECK((NULL != pcData) && (NULL != strstr(pcData, "dm_human")),
+           "SG7b template includes DAO-145 Turn-0 dm_human anti-channel-leak anchor");
+  SG_CHECK((NULL != pcData) && (NULL != strstr(pcData, "NOT_FOUND")),
+           "SG7b template includes DAO-145 Turn-0 zombie-schedule NOT_FOUND P0b anchor");
+  SG_CHECK((NULL != pcData) && (NULL != strstr(pcData, "vX.Y.Z-rc.N")) &&
+               (NULL != strstr(pcData, "proj/*")),
+           "SG7b template includes DAO-148 3-tier branch/version 1:1 anchor");
   dao__sg_tc_dao133_redline_guard_mutations(pcData, uLen);
   dao__sg_tc_dao134_director_audit_mutations(pcData, uLen);
+  dao__sg_tc_dao136_p0_breaker_mutations(pcData, uLen);
 
   for (uIdx = 0u; (NULL != pcData) && (uIdx < uLen); uIdx++)
   {
@@ -1526,6 +1625,432 @@ static void dao__sg_tc_agents_inject_sync(dm_in const char *pcRepoRoot)
   return;
 }
 
+static void dao__sg_tc_dao138_githooks_guard(dm_in const char *pcRepoRoot)
+{
+  static const char *const s_apcPairs[3][2] = {
+      {".githooks/pre-push", "yong/code-flow/qi/public/githooks/pre-push"},
+      {".githooks/pre-commit", "yong/code-flow/qi/public/githooks/pre-commit"},
+      {".githooks/commit-msg", "yong/code-flow/qi/public/githooks/commit-msg"},
+  };
+  size_t uIdx = 0u;
+
+  for (uIdx = 0u; uIdx < 3u; uIdx++)
+  {
+    dao_sb_st stA;
+    dao_sb_st stB;
+    char *pcBufA = NULL;
+    size_t uLenA = 0u;
+    char *pcBufB = NULL;
+    size_t uLenB = 0u;
+
+    dao_sb_init(&stA);
+    dao_sb_init(&stB);
+    (void)dao_plat_path_join(&stA, pcRepoRoot, s_apcPairs[uIdx][0]);
+    (void)dao_plat_path_join(&stB, pcRepoRoot, s_apcPairs[uIdx][1]);
+    SG_CHECK(DM_TRUE == dao_plat_path_is_file(stA.pcData), "SG8 repo githook exists");
+    SG_CHECK(DM_TRUE == dao_plat_path_is_file(stB.pcData), "SG8 template githook exists");
+    if ((DM_OK == dm_fs_read_file(stA.pcData, 0u, &pcBufA, &uLenA)) &&
+        (DM_OK == dm_fs_read_file(stB.pcData, 0u, &pcBufB, &uLenB)))
+    {
+      bool_t bRawSame =
+          ((uLenA == uLenB) && ((0u == uLenA) || (0 == memcmp(pcBufA, pcBufB, uLenA)))) ? DM_TRUE
+                                                                                        : DM_FALSE;
+      SG_CHECK(DM_TRUE == bRawSame,
+               "SG8 repo githook is raw-byte 0-diff with code-flow template githook");
+      SG_CHECK((NULL == memchr(pcBufA, '\r', uLenA)) && (NULL == memchr(pcBufB, '\r', uLenB)),
+               "SG8 githook pair uses strict LF (zero CR bytes)");
+      if (uIdx < 2u)
+      {
+        SG_CHECK((NULL != pcBufA) && (NULL == strstr(pcBufA, ":3847")),
+                 "SG8 pre-push/pre-commit has zero hardcoded legacy :3847 port");
+        SG_CHECK((NULL != pcBufA) && (NULL == strstr(pcBufA, "/c/msys64")),
+                 "SG8 pre-push/pre-commit has zero drive-specific /c/msys64 path");
+      }
+    }
+    else
+    {
+      SG_CHECK(DM_FALSE, "SG8 read githook pair succeeded");
+    }
+    if (NULL != pcBufA)
+    {
+      dm_free(pcBufA);
+    }
+    if (NULL != pcBufB)
+    {
+      dm_free(pcBufB);
+    }
+    dao_sb_free(&stB);
+    dao_sb_free(&stA);
+  }
+  return;
+}
+
+static void dao__sg_write_abs_file(dm_in const char *pcPath, dm_in const char *pcBody)
+{
+  const char *pcSl = dao_path_last_sep(pcPath);
+  if ((NULL != pcSl) && (pcSl > pcPath))
+  {
+    dao_sb_st stDir;
+    dao_sb_init(&stDir);
+    (void)dao_sb_append_n(&stDir, pcPath, (size_t)(pcSl - pcPath));
+    (void)dm_fs_mkdir_p(stDir.pcData, 0755);
+    dao_sb_free(&stDir);
+  }
+  SG_CHECK(DM_OK == dm_fs_write_atomic(pcPath, pcBody, strlen(pcBody), 0644),
+           "SG9 write test fixture file ok");
+  return;
+}
+
+static void dao__sg_tc_host_agents_audit(dm_in const char *pcRepoRoot, dm_in const char *pcBinPath)
+{
+  dao_sb_st stHome;
+  dao_sb_st stGem;
+  dao_sb_st stCla;
+  dao_sb_st stCod;
+  dao_sb_st stConflict1;
+  dao_sb_st stConflict2;
+  dao_sb_st stDetail;
+  dao_sb_st stDocJson;
+  dao_inject_host_audit_st stAudit;
+  dao_error_st stErr;
+  bool_t bHealthy = DM_FALSE;
+  char acOldOverride[1024];
+  bool_t bHadOldOverride = DM_FALSE;
+  const char *pcUserRules = "# Personal Rules\n\nKeep code clean.\n";
+  const char *pcLegacyBlock =
+      "# Personal Rules\n\nKeep code clean.\n\n"
+      "<!-- dao:begin version=\"0.2.1\" -->\nold block content\n<!-- dao:end -->\n";
+  const char *pcDriftedBlock =
+      "# Personal Rules (DRIFTED)\n\nDifferent line.\n\n"
+      "<!-- dao:begin version=\"0.2.1\" -->\nold block content\n<!-- dao:end -->\n";
+
+  dao_sb_init(&stHome);
+  dao_sb_init(&stGem);
+  dao_sb_init(&stCla);
+  dao_sb_init(&stCod);
+  dao_sb_init(&stConflict1);
+  dao_sb_init(&stConflict2);
+  dao_sb_init(&stDetail);
+  dao_sb_init(&stDocJson);
+
+  if (DM_OK == dao_plat_getenv("DAO_HOME_OVERRIDE", acOldOverride, sizeof(acOldOverride)))
+  {
+    bHadOldOverride = DM_TRUE;
+  }
+
+  /* 1. 首次外部用户：仅自定义 .claude/CLAUDE.md（无 dao 块）-> sync-hosts 不写、host-audit 放行 */
+  dao__sg_mk_tmp("host_audit_first", &stHome);
+  (void)dao_plat_path_join(&stCla, stHome.pcData, ".claude/CLAUDE.md");
+  dao__sg_write_abs_file(stCla.pcData, pcUserRules);
+  dao_err_clear(&stErr);
+  SG_CHECK(DAO_ERR_OK == dao_inject_sync_hosts(stHome.pcData, &stAudit, &stDetail, &stErr),
+           "SG9 first-time unmanaged CLAUDE.md sync-hosts ok");
+  SG_CHECK((1u == stAudit.u32HostsFound) && (0u == stAudit.u32ManagedHosts) &&
+               (0u == stAudit.u32Updated) && (0u == stAudit.u32Conflicts) &&
+               (DM_TRUE == stAudit.bParityOk) && ('\0' == stAudit.acBlockSha12[0]) &&
+               (12u == strlen(stAudit.acOutsideSha12)),
+           "SG9 first-time unmanaged CLAUDE.md untouched (u32Updated=0, block_sha12='', outside_sha12=12hex)");
+  (void)dao_plat_path_join(&stGem, stHome.pcData, ".gemini/AGENTS.md");
+  SG_CHECK(DM_FALSE == dao_plat_path_exists(stGem.pcData),
+           "SG9 sync-hosts NEVER creates missing host files");
+  dao_err_clear(&stErr);
+  SG_CHECK(DAO_ERR_OK == dao_inject_host_audit(stHome.pcData, DM_TRUE, &stAudit, &stDetail, &stErr),
+           "SG9 first-time unmanaged CLAUDE.md host-audit ok (no brick)");
+  SG_CHECK(('\0' == stAudit.acBlockSha12[0]) && (12u == strlen(stAudit.acOutsideSha12)),
+           "SG9 first-time unmanaged host-audit leaves block_sha12='' and populates outside_sha12");
+  (void)dm_fs_rm_rf(stHome.pcData);
+
+  /* 2. 三端旧块升级 + 冲突拦截 + 块外漂移拦截 + dao_doctor DAO_HOME_OVERRIDE 响应 */
+  dao__sg_mk_tmp("host_audit_3h", &stHome);
+  (void)dao_plat_path_join(&stGem, stHome.pcData, ".gemini/AGENTS.md");
+  (void)dao_plat_path_join(&stCla, stHome.pcData, ".claude/CLAUDE.md");
+  (void)dao_plat_path_join(&stCod, stHome.pcData, ".codex/AGENTS.md");
+  (void)dao_plat_path_join(&stConflict1, stHome.pcData,
+                           ".gemini/config/plugins/dao/rules/AGENTS.md");
+  (void)dao_plat_path_join(&stConflict2, stHome.pcData, ".gemini/GEMINI.md");
+
+  dao__sg_write_abs_file(stGem.pcData, pcLegacyBlock);
+  dao__sg_write_abs_file(stCla.pcData, pcDriftedBlock);
+  dao__sg_write_abs_file(stCod.pcData, pcLegacyBlock);
+
+  /* 2a. 三端块外漂移：host_audit 与 sync_hosts 均 fail-closed（0 写入、0 个人正文泄漏） */
+  dao_err_clear(&stErr);
+  SG_CHECK(DAO_ERR_GATE == dao_inject_host_audit(stHome.pcData, DM_FALSE, &stAudit, &stDetail,
+                                                 &stErr),
+           "SG9 outside-block drift rejected by host_audit");
+  SG_CHECK((DM_FALSE == stAudit.bParityOk) && (NULL != strstr(stErr.acMessage, "HOST_OUTSIDE_BLOCK_DRIFT")) &&
+               (NULL == strstr(stErr.acMessage, "Personal Rules")) &&
+               ('\0' == stAudit.acOutsideSha12[0]) && ('\0' == stAudit.acBlockSha12[0]),
+           "SG9 drift error reports path/line with ZERO personal text leak & empty outside/outdated block sha12");
+  dao_err_clear(&stErr);
+  SG_CHECK(DAO_ERR_GATE == dao_inject_sync_hosts(stHome.pcData, &stAudit, &stDetail, &stErr),
+           "SG9 sync_hosts refuses to write on outside-block drift");
+  SG_CHECK((0u == stAudit.u32Updated) && ('\0' == stAudit.acOutsideSha12[0]),
+           "SG9 sync_hosts updates 0 files and keeps outside_sha12 empty when drift detected");
+
+  (void)dm_os_setenv("DAO_HOME_OVERRIDE", stHome.pcData);
+  dao_sb_clear(&stDocJson);
+  SG_CHECK(DAO_ERR_OK == dao_doctor_run(pcRepoRoot, "ti", pcBinPath, &stDocJson, &bHealthy),
+           "SG9 dao_doctor runs with DAO_HOME_OVERRIDE on drift");
+  SG_CHECK((DM_FALSE == bHealthy) && (NULL != stDocJson.pcData) &&
+               (NULL != strstr(stDocJson.pcData, "agents_host_parity")) &&
+               (NULL != strstr(stDocJson.pcData, "HOST_OUTSIDE_BLOCK_DRIFT")) &&
+               (NULL != strstr(stDocJson.pcData, "\"outside_sha12\"")) &&
+               (NULL != strstr(stDocJson.pcData, "outside_sha12=-")) &&
+               (NULL == strstr(stDocJson.pcData, "Personal Rules")),
+           "SG9 dao_doctor fails closed on HOST_OUTSIDE_BLOCK_DRIFT with empty outside_sha12 & 0 leak");
+
+  /* 2b. 对齐三端块外正文 -> 加入残留冲突文件 plugins/dao/rules/AGENTS.md -> 必拦 */
+  dao__sg_write_abs_file(stCla.pcData, pcLegacyBlock);
+  dao__sg_write_abs_file(stConflict1.pcData, "stale conflict\n");
+  dao_err_clear(&stErr);
+  SG_CHECK(DAO_ERR_GATE == dao_inject_host_audit(stHome.pcData, DM_FALSE, &stAudit, &stDetail,
+                                                 &stErr),
+           "SG9 plugins/dao/rules/AGENTS.md conflict fails closed");
+  SG_CHECK((stAudit.u32Conflicts >= 1u) && (NULL != strstr(stErr.acMessage, "CONFLICT_RULE_FILE")),
+           "SG9 conflict count >= 1 and error reports CONFLICT_RULE_FILE");
+  dao_err_clear(&stErr);
+  SG_CHECK(DAO_ERR_GATE == dao_inject_sync_hosts(stHome.pcData, &stAudit, &stDetail, &stErr),
+           "SG9 sync_hosts refuses to write on conflict file (0 writes)");
+  (void)dao_plat_remove_file(stConflict1.pcData);
+
+  /* 2c. GEMINI.md 与 AGENTS.md 并存 -> 必拦 */
+  dao__sg_write_abs_file(stConflict2.pcData, "stale gemini md\n");
+  dao_err_clear(&stErr);
+  SG_CHECK(DAO_ERR_GATE == dao_inject_host_audit(stHome.pcData, DM_FALSE, &stAudit, &stDetail,
+                                                 &stErr),
+           "SG9 GEMINI.md coexisting with AGENTS.md fails closed");
+  (void)dao_plat_remove_file(stConflict2.pcData);
+
+  /* 2d. 无冲突且三端块外一致：旧块下 host-audit(check=true) 拦、sync-hosts 无损升 3/3、再 host-audit 通 */
+  dao_err_clear(&stErr);
+  SG_CHECK(DAO_ERR_GATE == dao_inject_host_audit(stHome.pcData, DM_TRUE, &stAudit, &stDetail,
+                                                 &stErr),
+           "SG9 outdated managed blocks fail host_audit(check_blocks=true)");
+  SG_CHECK((3u == stAudit.u32HostsFound) && (3u == stAudit.u32ManagedHosts) &&
+               (DM_TRUE == stAudit.bParityOk) && (DM_FALSE == stAudit.bBlocksUpToDate) &&
+               ('\0' == stAudit.acBlockSha12[0]) && (12u == strlen(stAudit.acOutsideSha12)),
+           "SG9 outdated blocks: block_sha12='' (no lie) & outside_sha12=12hex");
+
+  dao_err_clear(&stErr);
+  SG_CHECK(DAO_ERR_OK == dao_inject_sync_hosts(stHome.pcData, &stAudit, &stDetail, &stErr),
+           "SG9 sync_hosts upgrades 3/3 managed hosts to 15238B template");
+  SG_CHECK((3u == stAudit.u32Updated) && (DM_TRUE == stAudit.bBlocksUpToDate) &&
+               (0 == strcmp(stAudit.acBlockSha12, "40aa8108f940")) &&
+               (12u == strlen(stAudit.acOutsideSha12)),
+           "SG9 sync_hosts backfills canonical 15238B block_sha12=40aa8108f940 & outside_sha12");
+
+  dao_err_clear(&stErr);
+  SG_CHECK(DAO_ERR_OK == dao_inject_host_audit(stHome.pcData, DM_TRUE, &stAudit, &stDetail, &stErr),
+           "SG9 post-sync host_audit passes 100%");
+  SG_CHECK((0 == strcmp(stAudit.acBlockSha12, "40aa8108f940")) &&
+               (12u == strlen(stAudit.acOutsideSha12)),
+           "SG9 post-sync host_audit emits block_sha12=40aa8108f940 & 12hex outside_sha12");
+  {
+    dao_sb_st stExpectOut;
+    dao_json_st *pstDoc = NULL;
+    const dao_json_st *pstItems = NULL;
+    const dao_json_st *pstAhp = NULL;
+    size_t uItem = 0u;
+    dao_sb_init(&stExpectOut);
+    (void)dao_sb_appendf(&stExpectOut, "outside_sha12=%s", stAudit.acOutsideSha12);
+    dao_sb_clear(&stDocJson);
+    SG_CHECK(DAO_ERR_OK == dao_doctor_run(pcRepoRoot, "ti", pcBinPath, &stDocJson, &bHealthy),
+             "SG9 healthy dao_doctor runs with DAO_HOME_OVERRIDE");
+    dao_err_clear(&stErr);
+    SG_CHECK((NULL != stDocJson.pcData) &&
+                 (DAO_ERR_OK == dao_json_parse(stDocJson.pcData, &pstDoc, &stErr)),
+             "SG9 healthy dao_doctor JSON parses cleanly");
+    pstItems = (NULL != pstDoc) ? dao_json_obj_get(pstDoc, "checks") : NULL;
+    if ((NULL != pstItems) && (DAO_JSON_ARR == pstItems->eType))
+    {
+      for (uItem = 0u; uItem < pstItems->u.stArr.uLen; uItem++)
+      {
+        const dao_json_st *pstRow = pstItems->u.stArr.ppstItems[uItem];
+        const dao_json_st *pstName = dao_json_obj_get(pstRow, "name");
+        if ((NULL != pstName) && (DAO_JSON_STR == pstName->eType) && (NULL != pstName->u.pcStr) &&
+            (0 == strcmp(pstName->u.pcStr, "agents_host_parity")))
+        {
+          pstAhp = pstRow;
+          break;
+        }
+      }
+    }
+    {
+      const dao_json_st *pstBlk = (NULL != pstAhp) ? dao_json_obj_get(pstAhp, "block_sha12") : NULL;
+      const dao_json_st *pstOut =
+          (NULL != pstAhp) ? dao_json_obj_get(pstAhp, "outside_sha12") : NULL;
+      const dao_json_st *pstDet = (NULL != pstAhp) ? dao_json_obj_get(pstAhp, "detail") : NULL;
+      SG_CHECK((NULL != pstBlk) && (DAO_JSON_STR == pstBlk->eType) && (NULL != pstBlk->u.pcStr) &&
+                   (0 == strcmp(pstBlk->u.pcStr, "40aa8108f940")) && (NULL != pstOut) &&
+                   (DAO_JSON_STR == pstOut->eType) && (NULL != pstOut->u.pcStr) &&
+                   (0 == strcmp(pstOut->u.pcStr, stAudit.acOutsideSha12)) && (NULL != pstDet) &&
+                   (DAO_JSON_STR == pstDet->eType) && (NULL != pstDet->u.pcStr) &&
+                   (NULL != strstr(pstDet->u.pcStr, "hosts=3, managed=3, conflicts=0, parity=ok")) &&
+                   (NULL != strstr(pstDet->u.pcStr, "block_sha12=40aa8108f940")) &&
+                   (NULL != strstr(pstDet->u.pcStr, stExpectOut.pcData)) &&
+                   (NULL == strstr(stDocJson.pcData, "Personal Rules")),
+               "SG9 dao_doctor surfaces block_sha12=40aa8108f940 + outside_sha12 in JSON & detail, 0 leak");
+    }
+    dao_json_free(pstDoc);
+    dao_sb_free(&stExpectOut);
+  }
+  /* 2e. 纯托管宿主（块外 0 字节）：outside_sha12 == e3b0c44298fc（区分于漂移空串） */
+  {
+    dao_sb_st stPureHome;
+    dao_sb_st stPureGem;
+    dao_inject_res_st stPureInj;
+    dao_inject_host_audit_st stPureAudit;
+
+    dao_sb_init(&stPureHome);
+    dao_sb_init(&stPureGem);
+    dao__sg_mk_tmp("host_audit_pure", &stPureHome);
+    (void)dao_plat_path_join(&stPureGem, stPureHome.pcData, ".gemini/AGENTS.md");
+    dao_err_clear(&stErr);
+    SG_CHECK(DAO_ERR_OK == dao_inject_agents(stPureGem.pcData, DM_FALSE, &stPureInj, &stErr),
+             "SG9 seed pure managed host ok");
+    dao_err_clear(&stErr);
+    SG_CHECK(DAO_ERR_OK ==
+                 dao_inject_host_audit(stPureHome.pcData, DM_TRUE, &stPureAudit, &stDetail, &stErr),
+             "SG9 pure managed host_audit passes");
+    SG_CHECK((0 == strcmp(stPureAudit.acBlockSha12, "40aa8108f940")) &&
+                 (0 == strcmp(stPureAudit.acOutsideSha12, "e3b0c44298fc")),
+             "SG9 pure managed host outside_sha12 == e3b0c44298fc (empty SHA-256)");
+    (void)dm_fs_rm_rf(stPureHome.pcData);
+    dao_sb_free(&stPureGem);
+    dao_sb_free(&stPureHome);
+  }
+  {
+    char *pcBuf = NULL;
+    size_t uLen = 0u;
+    SG_CHECK(DM_OK == dm_fs_read_file(stGem.pcData, 0u, &pcBuf, &uLen),
+             "SG9 read upgraded .gemini/AGENTS.md ok");
+    SG_CHECK((NULL != pcBuf) && (0 == strncmp(pcBuf, pcUserRules, strlen(pcUserRules))) &&
+                 (NULL != strstr(pcBuf, "dm_human")),
+             "SG9 outside-block user text preserved byte-for-byte & new 15238B block present");
+    if (NULL != pcBuf)
+    {
+      dm_free(pcBuf);
+    }
+  }
+
+  /* 3. CLI 端到端：--sync-hosts / --host-audit / 裸 --check 兼容 / QA P2-1 四组互斥参数退 1 */
+  if ((NULL != pcBinPath) && ('\0' != pcBinPath[0]))
+  {
+    dao_sb_st stBareDir;
+    dao_sb_st stBareAgents;
+    dao_sb_init(&stBareDir);
+    dao_sb_init(&stBareAgents);
+    dao__sg_mk_tmp("host_audit_bare", &stBareDir);
+    (void)dao_plat_path_join(&stBareAgents, stBareDir.pcData, "AGENTS.md");
+
+    {
+      const char *apcCmd[] = {pcBinPath, "inject-agents", "--host-audit", "--json", NULL};
+      dao_spawn_cfg_st stCfg;
+      dao_spawn_res_st stOut;
+      memset(&stCfg, 0, sizeof(stCfg));
+      stCfg.pcFile = pcBinPath;
+      stCfg.ppcArgv = apcCmd;
+      stCfg.u32TimeoutMs = 5000u;
+      SG_CHECK(DM_OK == dao_plat_spawn_sync(&stCfg, &stOut), "SG9 cli --host-audit spawn ok");
+      SG_CHECK((0 == stOut.i64ExitCode) && (NULL != stOut.stStdout.pcData) &&
+                   (NULL != strstr(stOut.stStdout.pcData, "\"mode\": \"host-audit\"")) &&
+                   (NULL != strstr(stOut.stStdout.pcData, "\"hosts_found\": 3")) &&
+                   (NULL != strstr(stOut.stStdout.pcData, "\"blocks_up_to_date\": true")) &&
+                   (NULL != strstr(stOut.stStdout.pcData, "\"block_sha12\": \"40aa8108f940\"")) &&
+                   (NULL != strstr(stOut.stStdout.pcData, "\"outside_sha12\": \"")) &&
+                   (NULL == strstr(stOut.stStdout.pcData, "Personal Rules")),
+               "SG9 cli --host-audit --json emits block_sha12=40aa8108f940 + outside_sha12, 0 leak");
+      dao_spawn_res_free(&stOut);
+    }
+    {
+      const char *apcCmd[] = {pcBinPath, "inject-agents", "--host-audit", NULL};
+      dao_spawn_cfg_st stCfg;
+      dao_spawn_res_st stOut;
+      memset(&stCfg, 0, sizeof(stCfg));
+      stCfg.pcFile = pcBinPath;
+      stCfg.ppcArgv = apcCmd;
+      stCfg.u32TimeoutMs = 5000u;
+      SG_CHECK(DM_OK == dao_plat_spawn_sync(&stCfg, &stOut), "SG9 cli --host-audit text spawn ok");
+      SG_CHECK((0 == stOut.i64ExitCode) && (NULL != stOut.stStdout.pcData) &&
+                   (NULL != strstr(stOut.stStdout.pcData, "block_sha12=40aa8108f940")) &&
+                   (NULL != strstr(stOut.stStdout.pcData, "outside_sha12=")) &&
+                   (NULL == strstr(stOut.stStdout.pcData, "Personal Rules")),
+               "SG9 cli --host-audit text emits block_sha12=40aa8108f940 + outside_sha12, 0 leak");
+      dao_spawn_res_free(&stOut);
+    }
+    /* 裸 dao inject-agents --check（向后兼容原 JSON Schema） */
+    {
+      dao_inject_res_st stBareRes;
+      dao_err_clear(&stErr);
+      SG_CHECK(DAO_ERR_OK == dao_inject_agents(stBareAgents.pcData, DM_FALSE, &stBareRes, &stErr),
+               "SG9 seed bare AGENTS.md ok");
+      {
+        const char *apcCmd[] = {pcBinPath, "inject-agents", "--check", "--json", NULL};
+        dao_spawn_cfg_st stCfg;
+        dao_spawn_res_st stOut;
+        memset(&stCfg, 0, sizeof(stCfg));
+        stCfg.pcFile = pcBinPath;
+        stCfg.ppcArgv = apcCmd;
+        stCfg.pcCwd = stBareDir.pcData;
+        stCfg.u32TimeoutMs = 5000u;
+        SG_CHECK(DM_OK == dao_plat_spawn_sync(&stCfg, &stOut), "SG9 cli bare --check spawn ok");
+        SG_CHECK((0 == stOut.i64ExitCode) && (NULL != stOut.stStdout.pcData) &&
+                     (NULL != strstr(stOut.stStdout.pcData, "\"action\": \"unchanged\"")) &&
+                     (NULL != strstr(stOut.stStdout.pcData, "\"target\": \"AGENTS.md\"")) &&
+                     (NULL != strstr(stOut.stStdout.pcData, "\"up_to_date\": true")),
+                 "SG9 bare `dao inject-agents --check --json` preserves legacy schema & ./AGENTS.md");
+        dao_spawn_res_free(&stOut);
+      }
+    }
+    /* QA P2-1：4 组互斥参数组合全部退 1 */
+    {
+      const char *apcBad1[] = {pcBinPath, "inject-agents", "--target", "x.md", "--host-audit", NULL};
+      const char *apcBad2[] = {pcBinPath, "inject-agents", "--target", "x.md", "--sync-hosts", NULL};
+      const char *apcBad3[] = {pcBinPath, "inject-agents", "--check", "--sync-hosts", NULL};
+      const char *apcBad4[] = {pcBinPath, "inject-agents", "--host-audit", "--sync-hosts", NULL};
+      const char *apcBad5[] = {pcBinPath, "inject-agents", "--host-audit", "--check", NULL};
+      const char *const *aapcBads[5] = {apcBad1, apcBad2, apcBad3, apcBad4, apcBad5};
+      size_t uB = 0u;
+      for (uB = 0u; uB < 5u; uB++)
+      {
+        dao_spawn_cfg_st stCfg;
+        dao_spawn_res_st stOut;
+        memset(&stCfg, 0, sizeof(stCfg));
+        stCfg.pcFile = pcBinPath;
+        stCfg.ppcArgv = aapcBads[uB];
+        stCfg.u32TimeoutMs = 5000u;
+        SG_CHECK(DM_OK == dao_plat_spawn_sync(&stCfg, &stOut), "SG9 cli mutex flags spawn ok");
+        SG_CHECK(1 == stOut.i64ExitCode, "SG9 QA P2-1 mutually exclusive flags rejected exit=1");
+        dao_spawn_res_free(&stOut);
+      }
+    }
+
+    (void)dm_fs_rm_rf(stBareDir.pcData);
+    dao_sb_free(&stBareAgents);
+    dao_sb_free(&stBareDir);
+  }
+
+  if (DM_TRUE == bHadOldOverride)
+  {
+    (void)dm_os_setenv("DAO_HOME_OVERRIDE", acOldOverride);
+  }
+  else
+  {
+    (void)dm_os_unsetenv("DAO_HOME_OVERRIDE");
+  }
+  (void)dm_fs_rm_rf(stHome.pcData);
+  dao_sb_free(&stDocJson);
+  dao_sb_free(&stDetail);
+  dao_sb_free(&stConflict2);
+  dao_sb_free(&stConflict1);
+  dao_sb_free(&stCod);
+  dao_sb_free(&stCla);
+  dao_sb_free(&stGem);
+  dao_sb_free(&stHome);
+  return;
+}
+
 int main(int argc, char **argv)
 {
   dao_sb_st stRepo;
@@ -1546,8 +2071,10 @@ int main(int argc, char **argv)
     dao__sg_tc_no_loose_shi_cards(stRepo.pcData);
     dao__sg_tc_agents_inject_sync(stRepo.pcData);
     dao__sg_tc_dao133_ti_cards_guard(stRepo.pcData);
+    dao__sg_tc_dao138_githooks_guard(stRepo.pcData);
     if ((NULL != stBin.pcData) && ('\0' != stBin.pcData[0]))
     {
+      dao__sg_tc_host_agents_audit(stRepo.pcData, stBin.pcData);
       dao__sg_tc_tool_count(stRepo.pcData, stBin.pcData);
       dao__sg_tc_view_mixed_args(stBin.pcData);
       dao__sg_tc_pack_depth_cli(stBin.pcData);

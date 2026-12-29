@@ -491,7 +491,7 @@ static void dao__trig_score_and_revise(dm_in const dao_scores_st *pstScores,
       dao__trigf(pstSink, "\xe5\xbe\x85\xe6\xb7\x98\xe6\xb1\xb0", pstS->pcId,
                  "%s score %.1f below doubt", pstS->pcId, pstS->dScore);
     }
-    if ((pstS->u32Uses > 0u) && ((double)pstS->u32Uses >= dMinU))
+    if ((DAO_GRADE_TRIAL == pstS->eState) && (pstS->u32Uses > 0u) && ((double)pstS->u32Uses >= dMinU))
     {
       dao__trigf(pstSink,
                  "\xe8\xaf\x95\xe8\xa1\x8c\xe7\x94\xa8\xe5\xa4\x9f\xe6\xac\xa1\xe6\x95\xb0",
@@ -791,6 +791,25 @@ static void dao__trig_upper_and_style(dm_io dao__trig_sink_st *pstSink)
         (0 != strcmp(pstW->pcChange, DAO_Z_SUBST)))
     {
       continue;
+    }
+    /* Bug B: 仅保留每张上层卡最新 1 次实质改版，避免历史旧实质写卡持续生成僵尸「上层改了」 */
+    {
+      bool_t bSuperseded = DM_FALSE;
+      size_t uNext = 0u;
+      for (uNext = uIdx + 1u; uNext < pstC->pstState->uWritesLen; uNext++)
+      {
+        const dao_written_st *pstWN = &pstC->pstState->pstWrites[uNext];
+        if ((NULL != pstWN->pcCard) && (0 == strcmp(pstWN->pcCard, pstW->pcCard)) &&
+            (NULL != pstWN->pcChange) && (0 == strcmp(pstWN->pcChange, DAO_Z_SUBST)))
+        {
+          bSuperseded = DM_TRUE;
+          break;
+        }
+      }
+      if (DM_TRUE == bSuperseded)
+      {
+        continue;
+      }
     }
     dao_sv_init(&stDesc);
     dao_session_descendants(pstC->pstLib, pstW->pcCard, &stDesc);
@@ -2343,6 +2362,34 @@ static dao_json_st *dao__queue_collect(dm_io dao_call_ctx_st *pstC, dm_in bool_t
   (void)dao_json_obj_set(pstAll, "gaps", pstGaps);
   (void)dao_json_obj_set(pstAll, "missing", dao_evolve_missing_json(pstC));
   (void)dao_json_obj_set(pstAll, "stop_work", dao_evolve_stop_items_json(pstC));
+  /* DAO-147 (#120 P2-2): 零重复磁盘 I/O，直接用已加载状态计算 card_health 摘要（质检角色跳过） */
+  if ((NULL == pstC->pstActor) || (DAO_ROLE_QC != pstC->pstActor->eRole))
+  {
+    dao_card_health_summary_st stHealth;
+    dao_json_st *pstHealthObj = dao_json_new_obj();
+    dao_json_st *pstHCounts = dao_json_new_obj();
+    dao_card_health_summary_from_state(pstC->pstLib, pstC->pstState, pstC->pstCfg,
+                                       dao_cctx_scores(pstC), pstC->pcFlow, &stHealth);
+    if ((NULL != pstHealthObj) && (NULL != pstHCounts))
+    {
+      dao_jset_str(pstHealthObj, "status", stHealth.acVerdict);
+      dao_jset_int(pstHealthObj, "actionable_count", (int64)stHealth.uActionableTotal);
+      dao_jset_bool(pstHealthObj, "early_exit_recommended", stHealth.bEarlyExit);
+      dao_jset_str(pstHealthObj, "summary", stHealth.acOneLiner);
+      dao_jset_int(pstHCounts, "weak_or_declining", (int64)stHealth.uWeakOrDeclining);
+      dao_jset_int(pstHCounts, "high_na_clauses", (int64)stHealth.uHighNaClauses);
+      dao_jset_int(pstHCounts, "unused_active", (int64)stHealth.uUnusedActive);
+      dao_jset_int(pstHCounts, "trial_ready", (int64)stHealth.uTrialReady);
+      dao_jset_int(pstHCounts, "stale_judgments", (int64)stHealth.uStaleJudgments);
+      (void)dao_json_obj_set(pstHealthObj, "counts", pstHCounts);
+      (void)dao_json_obj_set(pstAll, "card_health", pstHealthObj);
+    }
+    else
+    {
+      dao_json_free(pstHealthObj);
+      dao_json_free(pstHCounts);
+    }
+  }
   return pstAll;
 }
 
@@ -2387,7 +2434,8 @@ static void dao__queue_slice_tagged(dm_in const dao_json_st *pstSrc, dm_in bool_
 
 static dao_err_code_et dao__queue_page(dm_in const dao_json_st *pstAll,
                                        dm_in const dao_json_st *pstArgs, dm_in const char *pcSec,
-                                       dm_out dao_json_st **ppstOut, dm_out dao_error_st *pstErr)
+                                       dm_in bool_t bGapsOnly, dm_out dao_json_st **ppstOut,
+                                       dm_out dao_error_st *pstErr)
 {
   const char *pcCanon = dao__queue_sec_canon(pcSec);
   double dV = 0.0;
@@ -2442,9 +2490,13 @@ static dao_err_code_et dao__queue_page(dm_in const dao_json_st *pstAll,
   dao_jset_int(pstOut, "page", (int64)uPage);
   dao_jset_int(pstOut, "page_size", (int64)uPsize);
   (void)dao_json_obj_set(pstOut, "items", pstItems);
-  (void)dao_json_obj_set(pstOut, "quiet_counts",
-                         dao_st_jclone_opt(dao_json_obj_get(pstAll, "quiet_triggers")));
-  if (((0 == strcmp(pcCanon, "triggers")) || (0 == strcmp(pcCanon, "quiet_triggers"))) &&
+  if (DM_FALSE == bGapsOnly)
+  {
+    (void)dao_json_obj_set(pstOut, "quiet_counts",
+                           dao_st_jclone_opt(dao_json_obj_get(pstAll, "quiet_triggers")));
+  }
+  if ((DM_FALSE == bGapsOnly) &&
+      ((0 == strcmp(pcCanon, "triggers")) || (0 == strcmp(pcCanon, "quiet_triggers"))) &&
       (NULL != dao_json_obj_get(pstAll, "quiet_items")))
   {
     (void)dao_json_obj_set(pstOut, "quiet_items",
@@ -2727,8 +2779,9 @@ static void dao__queue_append_flow_items(dm_in const dao_json_st *pstFlowAll,
 
 static void dao__queue_merge_one_flow(dm_in const char *pcFlow, dm_in const dao_json_st *pstFlowAll,
                                       dm_in const char *pcCanon, dm_in bool_t bIncludeQuiet,
-                                      dm_io dao_json_st *pstByFlow, dm_io dao_json_st *pstItems,
-                                      dm_io size_t *puTotalDrafts, dm_io size_t *puTotalGaps)
+                                      dm_in bool_t bGapsOnly, dm_io dao_json_st *pstByFlow,
+                                      dm_io dao_json_st *pstItems, dm_io size_t *puTotalDrafts,
+                                      dm_io size_t *puTotalGaps)
 {
   static const char *const apcSecs[8] = {"for_user", "to_approve", "to_write", "judgments",
                                          "triggers", "gaps",       "missing",  "stop_work"};
@@ -2739,32 +2792,50 @@ static void dao__queue_merge_one_flow(dm_in const char *pcFlow, dm_in const dao_
   size_t uGapCnt = 0u;
   size_t uIdx = 0u;
 
-  for (uIdx = 0u; uIdx < 8u; uIdx++)
+  if (DM_TRUE == bGapsOnly)
   {
-    const dao_json_st *pstArr = dao_json_obj_get(pstFlowAll, apcSecs[uIdx]);
-    size_t uLen = (NULL != pstArr) ? pstArr->u.stArr.uLen : 0u;
-    dao_jset_int(pstCounts, apcSecs[uIdx], (int64)uLen);
-    (void)dao_json_obj_set(
-        pstPrev, apcSecs[uIdx],
-        dao__queue_preview3(pstArr, (0 == strcmp(apcSecs[uIdx], "gaps")) ? DM_TRUE : DM_FALSE));
-    if (uIdx < 3u)
-    {
-      uDraftSum += uLen;
-    }
-    if (5u == uIdx)
-    {
-      uGapCnt = uLen;
-    }
+    const dao_json_st *pstGaps = dao_json_obj_get(pstFlowAll, "gaps");
+    uGapCnt = (NULL != pstGaps) ? pstGaps->u.stArr.uLen : 0u;
+    dao_jset_int(pstCounts, "gaps", (int64)uGapCnt);
+    (void)dao_json_obj_set(pstPrev, "gaps", dao__queue_preview3(pstGaps, DM_TRUE));
   }
-  if (DM_TRUE == bIncludeQuiet)
+  else
   {
-    const dao_json_st *pstQi = dao_json_obj_get(pstFlowAll, "quiet_items");
-    dao_jset_int(pstCounts, "quiet_items", (NULL != pstQi) ? (int64)pstQi->u.stArr.uLen : 0);
-    (void)dao_json_obj_set(pstPrev, "quiet_items", dao__queue_preview3(pstQi, DM_FALSE));
+    for (uIdx = 0u; uIdx < 8u; uIdx++)
+    {
+      const dao_json_st *pstArr = dao_json_obj_get(pstFlowAll, apcSecs[uIdx]);
+      size_t uLen = (NULL != pstArr) ? pstArr->u.stArr.uLen : 0u;
+      dao_jset_int(pstCounts, apcSecs[uIdx], (int64)uLen);
+      (void)dao_json_obj_set(
+          pstPrev, apcSecs[uIdx],
+          dao__queue_preview3(pstArr, (0 == strcmp(apcSecs[uIdx], "gaps")) ? DM_TRUE : DM_FALSE));
+      if (uIdx < 3u)
+      {
+        uDraftSum += uLen;
+      }
+      if (5u == uIdx)
+      {
+        uGapCnt = uLen;
+      }
+    }
+    if (DM_TRUE == bIncludeQuiet)
+    {
+      const dao_json_st *pstQi = dao_json_obj_get(pstFlowAll, "quiet_items");
+      dao_jset_int(pstCounts, "quiet_items", (NULL != pstQi) ? (int64)pstQi->u.stArr.uLen : 0);
+      (void)dao_json_obj_set(pstPrev, "quiet_items", dao__queue_preview3(pstQi, DM_FALSE));
+    }
+    dao_jset_int(pstCounts, "drafts", (int64)uDraftSum);
   }
-  dao_jset_int(pstCounts, "drafts", (int64)uDraftSum);
   (void)dao_json_obj_set(pstEntry, "counts", pstCounts);
   (void)dao_json_obj_set(pstEntry, "preview", pstPrev);
+  if (DM_FALSE == bGapsOnly)
+  {
+    const dao_json_st *pstCh = dao_json_obj_get(pstFlowAll, "card_health");
+    if (NULL != pstCh)
+    {
+      (void)dao_json_obj_set(pstEntry, "card_health", dao_st_jclone_opt(pstCh));
+    }
+  }
   (void)dao_json_obj_set(pstByFlow, pcFlow, pstEntry);
   *puTotalDrafts += uDraftSum;
   *puTotalGaps += uGapCnt;
@@ -2774,7 +2845,7 @@ static void dao__queue_merge_one_flow(dm_in const char *pcFlow, dm_in const dao_
 
 static dao_err_code_et dao__queue_all_flows(dm_io dao_call_ctx_st *pstC, dm_in const char *pcSec,
                                             dm_in const char *pcCanon, dm_in bool_t bIncludeQuiet,
-                                            dm_out dao_json_st **ppstOut,
+                                            dm_in bool_t bGapsOnly, dm_out dao_json_st **ppstOut,
                                             dm_out dao_error_st *pstErr)
 {
   dao_sv_st stFlows;
@@ -2803,8 +2874,8 @@ static dao_err_code_et dao__queue_all_flows(dm_io dao_call_ctx_st *pstC, dm_in c
         ((NULL != pstC->pcFlow) && ('\0' != pstC->pcFlow[0])) ? pstC->pcFlow : "default";
     dao_json_st *pstFlowAll = dao__queue_collect(pstC, bIncludeQuiet);
     (void)dao_sv_push(&stScanned, pcCurFlow);
-    dao__queue_merge_one_flow(pcCurFlow, pstFlowAll, pcCanon, bIncludeQuiet, pstByFlow, pstItems,
-                              &uTotalDrafts, &uTotalGaps);
+    dao__queue_merge_one_flow(pcCurFlow, pstFlowAll, pcCanon, bIncludeQuiet, bGapsOnly, pstByFlow,
+                              pstItems, &uTotalDrafts, &uTotalGaps);
     dao_json_free(pstFlowAll);
   }
   else
@@ -2817,8 +2888,8 @@ static dao_err_code_et dao__queue_all_flows(dm_io dao_call_ctx_st *pstC, dm_in c
           (NULL != pstFlowAll))
       {
         (void)dao_sv_push(&stScanned, pcFlow);
-        dao__queue_merge_one_flow(pcFlow, pstFlowAll, pcCanon, bIncludeQuiet, pstByFlow, pstItems,
-                                  &uTotalDrafts, &uTotalGaps);
+        dao__queue_merge_one_flow(pcFlow, pstFlowAll, pcCanon, bIncludeQuiet, bGapsOnly, pstByFlow,
+                                  pstItems, &uTotalDrafts, &uTotalGaps);
         dao_json_free(pstFlowAll);
       }
     }
@@ -2827,7 +2898,48 @@ static dao_err_code_et dao__queue_all_flows(dm_io dao_call_ctx_st *pstC, dm_in c
   dao_jset_bool(pstOut, "all_flows", DM_TRUE);
   dao_jset_str(pstOut, "section", (NULL != pcCanon) ? pcCanon : "all");
   dao_jset_sv(pstOut, "flows_scanned", &stScanned);
-  dao_jset_int(pstOut, "total_drafts", (int64)uTotalDrafts);
+  if (DM_FALSE == bGapsOnly)
+  {
+    dao_sb_st stChSum;
+    const char *pcFirstWarnFlow = NULL;
+    size_t uWarnFlows = 0u;
+    dao_jset_int(pstOut, "total_drafts", (int64)uTotalDrafts);
+    dao_sb_init(&stChSum);
+    for (uIdx = 0u; uIdx < stScanned.uLen; uIdx++)
+    {
+      const char *pcF = stScanned.ppcItems[uIdx];
+      const dao_json_st *pstFEnt = dao_json_obj_get(pstByFlow, pcF);
+      const dao_json_st *pstCh = (NULL != pstFEnt) ? dao_json_obj_get(pstFEnt, "card_health") : NULL;
+      double dAct = 0.0;
+      if ((NULL != pstCh) && (DM_TRUE == dao_st_jnum(pstCh, "actionable_count", &dAct)) &&
+          (dAct >= 3.0))
+      {
+        if (uWarnFlows > 0u)
+        {
+          (void)dao_sb_append(&stChSum, ", ");
+        }
+        else
+        {
+          pcFirstWarnFlow = pcF;
+        }
+        (void)dao_sb_appendf(&stChSum, "%s=%u", pcF, (unsigned)dAct);
+        uWarnFlows++;
+      }
+    }
+    if (0u == uWarnFlows)
+    {
+      dao_jset_str(pstOut, "card_health_summary", "CLEAN_SKIP (all flows < 3 actionable)");
+    }
+    else
+    {
+      (void)dao_sb_appendf(&stChSum,
+                           "; run: dao --flow %s --role \xe6\x80\xbb\xe7\x9b\x91 report "
+                           "kind=\xe5\x8d\xa1\xe5\xba\x93\xe4\xbd\x93\xe6\xa3\x80",
+                           (NULL != pcFirstWarnFlow) ? pcFirstWarnFlow : "ti");
+      dao_jset_str(pstOut, "card_health_summary", stChSum.pcData);
+    }
+    dao_sb_free(&stChSum);
+  }
   dao_jset_int(pstOut, "total_gaps", (int64)uTotalGaps);
   (void)dao_json_obj_set(pstOut, "by_flow", pstByFlow);
   (void)dao_json_obj_set(pstOut, "items", pstItems);
@@ -2835,6 +2947,57 @@ static dao_err_code_et dao__queue_all_flows(dm_io dao_call_ctx_st *pstC, dm_in c
   dao_sv_free(&stScanned);
   dao_sv_free(&stFlows);
   *ppstOut = pstOut;
+  return DAO_ERR_OK;
+}
+
+static dao_err_code_et dao__queue_check_qc_scope(dm_in const dao_call_ctx_st *pstC,
+                                                 dm_in const dao_json_st *pstArgs,
+                                                 dm_in const char *pcSec,
+                                                 dm_in const char *pcCanon,
+                                                 dm_out dao_error_st *pstErr)
+{
+  const dao_json_st *pstSecArg = NULL;
+
+  if ((NULL == pstC) || (NULL == pstC->pstActor) || (DAO_ROLE_QC != pstC->pstActor->eRole))
+  {
+    return DAO_ERR_OK;
+  }
+  if (DM_TRUE == dao_arg_bool(pstArgs, "all"))
+  {
+    return dao_err_set(
+        pstErr, DAO_ERR_PERMISSION,
+        "role \xe8\xb4\xa8\xe6\xa3\x80 may only read dao_queue with section=gaps (all=true is forbidden)");
+  }
+  if (DM_TRUE == dao_arg_bool(pstArgs, "include_quiet"))
+  {
+    return dao_err_set(
+        pstErr, DAO_ERR_PERMISSION,
+        "role \xe8\xb4\xa8\xe6\xa3\x80 may only read dao_queue with section=gaps (include_quiet=true is forbidden)");
+  }
+  pstSecArg = (NULL != pstArgs) ? dao_json_obj_get(pstArgs, "section") : NULL;
+  if (NULL == pstSecArg)
+  {
+    return dao_err_set(
+        pstErr, DAO_ERR_PERMISSION,
+        "role \xe8\xb4\xa8\xe6\xa3\x80 requires explicit section=gaps when calling dao_queue");
+  }
+  if ((DAO_JSON_STR != pstSecArg->eType) || (NULL == pcSec) || ('\0' == pcSec[0]))
+  {
+    return dao_err_set(
+        pstErr, DAO_ERR_PERMISSION,
+        "role \xe8\xb4\xa8\xe6\xa3\x80 requires string section=gaps when calling dao_queue");
+  }
+  if (NULL == pcCanon)
+  {
+    return dao_err_set(pstErr, DAO_ERR_ARGS, "unknown queue section: %s", pcSec);
+  }
+  if (0 != strcmp(pcCanon, "gaps"))
+  {
+    return dao_err_set(
+        pstErr, DAO_ERR_PERMISSION,
+        "role \xe8\xb4\xa8\xe6\xa3\x80 may only read dao_queue section=gaps (got section=%s)",
+        pcCanon);
+  }
   return DAO_ERR_OK;
 }
 
@@ -2847,6 +3010,11 @@ dao_err_code_et dao_eng_queue(dm_io dao_call_ctx_st *pstC, dm_in const dao_json_
   const char *pcCanon = (NULL != pcSec) ? dao__queue_sec_canon(pcSec) : NULL;
   bool_t bIncQuiet = (DM_TRUE == dao_arg_bool(pstArgs, "include_quiet")) ||
                      ((NULL != pcCanon) && (0 == strcmp(pcCanon, "quiet_triggers")));
+  bool_t bGapsOnly =
+      ((NULL != pstC) && (NULL != pstC->pstActor) && (DAO_ROLE_QC == pstC->pstActor->eRole))
+          ? DM_TRUE
+          : DM_FALSE;
+  dao_err_code_et eScopeRc = DAO_ERR_OK;
   dao_json_st *pstAll = NULL;
   dao_json_st *pstOut = NULL;
   dao_json_st *pstCounts = NULL;
@@ -2854,9 +3022,14 @@ dao_err_code_et dao_eng_queue(dm_io dao_call_ctx_st *pstC, dm_in const dao_json_
   size_t uDraftSum = 0u;
   size_t uIdx = 0u;
 
+  eScopeRc = dao__queue_check_qc_scope(pstC, pstArgs, pcSec, pcCanon, pstErr);
+  if (DAO_ERR_OK != eScopeRc)
+  {
+    return eScopeRc;
+  }
   if (DM_TRUE == dao_arg_bool(pstArgs, "all_flows"))
   {
-    return dao__queue_all_flows(pstC, pcSec, pcCanon, bIncQuiet, ppstOut, pstErr);
+    return dao__queue_all_flows(pstC, pcSec, pcCanon, bIncQuiet, bGapsOnly, ppstOut, pstErr);
   }
   pstAll = dao__queue_collect(pstC, bIncQuiet);
 
@@ -2867,7 +3040,7 @@ dao_err_code_et dao_eng_queue(dm_io dao_call_ctx_st *pstC, dm_in const dao_json_
   }
   if (NULL != pcSec)
   {
-    dao_err_code_et eRc = dao__queue_page(pstAll, pstArgs, pcSec, ppstOut, pstErr);
+    dao_err_code_et eRc = dao__queue_page(pstAll, pstArgs, pcSec, bGapsOnly, ppstOut, pstErr);
     dao_json_free(pstAll);
     return eRc;
   }
@@ -2948,6 +3121,14 @@ dao_err_code_et dao_eng_queue(dm_io dao_call_ctx_st *pstC, dm_in const dao_json_
   dao_jset_str(pstOut, "mode", "summary");
   (void)dao_json_obj_set(pstOut, "counts", pstCounts);
   (void)dao_json_obj_set(pstOut, "preview", pstPrev);
+  if (DM_FALSE == bGapsOnly)
+  {
+    const dao_json_st *pstCh = dao_json_obj_get(pstAll, "card_health");
+    if (NULL != pstCh)
+    {
+      (void)dao_json_obj_set(pstOut, "card_health", dao_st_jclone_opt(pstCh));
+    }
+  }
   (void)dao_json_obj_set(pstOut, "quiet_counts",
                          dao_st_jclone_opt(dao_json_obj_get(pstAll, "quiet_triggers")));
   (void)dao_json_obj_set(pstOut, "quiet_triggers",

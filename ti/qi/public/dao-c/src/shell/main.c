@@ -10,6 +10,7 @@
  */
 
 #include "engine/dao_engine_internal.h"
+#include "lib/dao_oss_internal.h"
 
 #include <dm.h>
 #include <dm/fs_util.h>
@@ -85,13 +86,15 @@ static void dao__print_usage(void)
        "  search <query> [--limit N] [--layer L] [--domain ti|yong] [--mode 固定|创新]\n"
        "  view <card_id> [task=<T>] [--brief|--full|--raw]  Display card (--full keeps Mermaid full text)\n"
        "  pick --post <post> --goal <goal> [--stage S] [--limit N]\n"
-       "  oss-check                                         Run 3-tier OSS whitelist gate\n"
+       "  oss-check [--target <dir>] [--terms-file <path>] [--exclude <dir>] [--include <dir>] [--max-file-bytes <N>] [--json]\n"
+       "                                                    Run 3-mode OSS gate (v5 / generic-dao / external repo)\n"
        "  oss-export [--force] <dest_dir>                   Pre-check & export OSS tree\n"
        "  init-flow <flow> [--title T] [--roles R] [--force]  Scaffold a new v5 flow under yong/\n"
        "  lock [--reason R]                                 Lock framework against edits (CLI only)\n"
        "  unlock [--reason R]                               Unlock local framework lock (CLI only)\n"
        "  lock-status [--json]                              Show framework lock status\n"
-       "  inject-agents [--target <path>] [--check]         Idempotently inject dao block into AGENTS.md\n"
+       "  inject-agents [--target <path>] [--check] | [--sync-hosts] | [--host-audit]\n"
+       "                                                    Inject/audit/sync dao block in AGENTS.md / host rules\n"
        "  sync [--from <dir_or_file>]                       Merge peer records idempotently\n"
        "  replay --config <toml_path>                       Read-only replay with alt config\n"
        "  usage-probe [--transcript <path>] [--conversation-id <id>] [--host <h>]\n"
@@ -1006,68 +1009,306 @@ static int dao__cmd_pick(dm_in const dao__cli_opt_st *pstOpt, dm_in const char *
   return 0;
 }
 
-static int dao__cmd_oss(dm_in const dao__cli_opt_st *pstOpt, dm_in const char *pcRoot,
-                        dm_in const char *pcDest, dm_in bool_t bForce)
+static void dao__print_oss_findings_json(dm_in const dao_oss_report_st *pstRep)
 {
-  dao_oss_report_st stRep;
-  dao_error_st stErr;
-  dao_err_code_et eRc = DAO_ERR_OK;
-  bool_t bExport = (NULL != pcDest) ? DM_TRUE : DM_FALSE;
   size_t uIdx = 0u;
 
-  dao_err_clear(&stErr);
-  eRc = (DM_TRUE == bExport) ? dao_oss_export(pcRoot, pcDest, bForce, &stRep, &stErr)
-                             : dao_oss_check(pcRoot, DM_TRUE, &stRep, &stErr);
-  if (DAO_ERR_OK != eRc)
+  fputs(", \"finding_items\": [", stdout);
+  for (uIdx = 0u; uIdx < pstRep->uFindingsLen; uIdx++)
   {
-    fprintf(stderr, "error: %s\n", stErr.acMessage);
-    return dao_err_exit_code(eRc);
+    if (uIdx > 0u)
+    {
+      fputs(", ", stdout);
+    }
+    fputs("{\"file\": ", stdout);
+    dao__print_json_str(pstRep->pstFindings[uIdx].pcFile);
+    printf(", \"line\": %zu, \"category\": ", pstRep->pstFindings[uIdx].uLine);
+    dao__print_json_str(pstRep->pstFindings[uIdx].pcCategory);
+    fputs(", \"rule\": ", stdout);
+    dao__print_json_str(pstRep->pstFindings[uIdx].pcRule);
+    fputs(", \"snippet\": ", stdout);
+    dao__print_json_str(pstRep->pstFindings[uIdx].pcSnippet);
+    fputs("}", stdout);
   }
+  fputs("]", stdout);
+  return;
+}
+
+static int dao__cmd_oss_render(dm_in const dao__cli_opt_st *pstOpt, dm_in const char *pcDest,
+                               dm_in const dao_oss_report_st *pstRep,
+                               dm_in const dao_oss_ext_meta_st *pstMeta)
+{
+  bool_t bExport = (NULL != pcDest) ? DM_TRUE : DM_FALSE;
+  dao_oss_layout_et eLayout =
+      (NULL != pstMeta) ? pstMeta->eLayout
+                        : ((DM_TRUE == pstRep->bIsV5) ? DAO_OSS_LAYOUT_V5
+                                                      : DAO_OSS_LAYOUT_GENERIC_DAO);
+  size_t uBinSkip = (NULL != pstMeta) ? pstMeta->uBinarySkipped : 0u;
+  size_t uIdx = 0u;
+
   if (DM_TRUE == pstOpt->bJson)
   {
-    printf("{\"ok\": %s, \"whitelisted\": %zu, \"nonpublic_cards\": %zu, "
-           "\"private_terms\": %zu, \"findings\": %zu}\n",
-           ((0u == stRep.uFindingsLen) && (DM_FALSE == stRep.bAborted)) ? "true" : "false",
-           stRep.uFilesScanned, stRep.uNonpublicIndexed, stRep.uPrivateTermsLoaded,
-           stRep.uFindingsLen);
+    printf("{\"ok\": %s, \"layout\": \"%s\", \"whitelisted\": %zu, \"files_scanned\": %zu, "
+           "\"binary_skipped\": %zu, \"nonpublic_cards\": %zu, \"private_terms\": %zu, "
+           "\"findings\": %zu",
+           ((0u == pstRep->uFindingsLen) && (DM_FALSE == pstRep->bAborted)) ? "true" : "false",
+           dao_oss_layout_name(eLayout), pstRep->uFilesScanned, pstRep->uFilesScanned, uBinSkip,
+           pstRep->uNonpublicIndexed, pstRep->uPrivateTermsLoaded, pstRep->uFindingsLen);
+    if (pstRep->uFindingsLen > 0u)
+    {
+      dao__print_oss_findings_json(pstRep);
+    }
+    puts("}");
   }
   else
   {
     if (DM_TRUE == bExport)
     {
-      if (DM_TRUE == stRep.bAborted)
+      if (DM_TRUE == pstRep->bAborted)
       {
         printf("[dao oss-export] pre-check failed, export aborted (%s)\n", pcDest);
       }
       else
       {
-        printf("[dao oss-export] exported %zu files -> %s (blocked %zu)\n", stRep.uExportedFiles,
-               pcDest, stRep.uBlockedFiles);
+        printf("[dao oss-export] exported %zu files -> %s (blocked %zu)\n", pstRep->uExportedFiles,
+               pcDest, pstRep->uBlockedFiles);
       }
     }
-    printf("[dao oss-check] layout=%s | whitelisted=%zu | nonpublic_cards=%zu | "
-           "private_terms=%zu | findings=%zu\n",
-           (DM_TRUE == stRep.bIsV5) ? "v5" : "generic", stRep.uFilesScanned,
-           stRep.uNonpublicIndexed, stRep.uPrivateTermsLoaded, stRep.uFindingsLen);
-    if ((0u == stRep.uPrivateTermsLoaded) &&
-        ((stRep.stIsoPrivate.uLen > 0u) || (stRep.stIsoProtected.uLen > 0u)))
+    if (DAO_OSS_LAYOUT_EXTERNAL == eLayout)
     {
-      fprintf(stderr,
-              "[dao oss-check] WARN: 0 private_terms loaded while private/protected dirs exist; "
-              "add ti/qi/private/private_terms.toml\n");
+      printf("[dao oss-check] layout=%s | files_scanned=%zu | binary_skipped=%zu | "
+             "private_terms=%zu | findings=%zu\n",
+             dao_oss_layout_name(eLayout), pstRep->uFilesScanned, uBinSkip,
+             pstRep->uPrivateTermsLoaded, pstRep->uFindingsLen);
     }
-    for (uIdx = 0u; uIdx < stRep.uFindingsLen; uIdx++)
+    else
     {
-      printf("  [%s/%s] %s:%zu -> %s\n", stRep.pstFindings[uIdx].pcCategory,
-             stRep.pstFindings[uIdx].pcRule, stRep.pstFindings[uIdx].pcFile,
-             stRep.pstFindings[uIdx].uLine, stRep.pstFindings[uIdx].pcSnippet);
+      printf("[dao oss-check] layout=%s | whitelisted=%zu | nonpublic_cards=%zu | "
+             "private_terms=%zu | findings=%zu\n",
+             dao_oss_layout_name(eLayout), pstRep->uFilesScanned, pstRep->uNonpublicIndexed,
+             pstRep->uPrivateTermsLoaded, pstRep->uFindingsLen);
+      if ((0u == pstRep->uPrivateTermsLoaded) &&
+          ((pstRep->stIsoPrivate.uLen > 0u) || (pstRep->stIsoProtected.uLen > 0u)))
+      {
+        fprintf(stderr,
+                "[dao oss-check] WARN: 0 private_terms loaded while private/protected dirs exist; "
+                "add ti/qi/private/private_terms.toml\n");
+      }
+    }
+    for (uIdx = 0u; uIdx < pstRep->uFindingsLen; uIdx++)
+    {
+      printf("  [%s/%s] %s:%zu -> %s\n", pstRep->pstFindings[uIdx].pcCategory,
+             pstRep->pstFindings[uIdx].pcRule, pstRep->pstFindings[uIdx].pcFile,
+             pstRep->pstFindings[uIdx].uLine, pstRep->pstFindings[uIdx].pcSnippet);
     }
   }
+  return ((0u == pstRep->uFindingsLen) && (DM_FALSE == pstRep->bAborted)) ? 0 : 1;
+}
+
+static int dao__cmd_oss(dm_in const dao__cli_opt_st *pstOpt, dm_in const char *pcRoot,
+                        dm_in const char *pcDest, dm_in bool_t bForce)
+{
+  dao_oss_report_st stRep;
+  dao_oss_ext_meta_st stMeta;
+  dao_oss_check_opt_st stCOpt;
+  dao_error_st stErr;
+  dao_err_code_et eRc = DAO_ERR_OK;
+  bool_t bExport = (NULL != pcDest) ? DM_TRUE : DM_FALSE;
+  int iRet = 1;
+
+  memset(&stMeta, 0, sizeof(stMeta));
+  memset(&stCOpt, 0, sizeof(stCOpt));
+  stCOpt.bIncludeTop = DM_TRUE;
+  dao_err_clear(&stErr);
+  if (DM_TRUE == bExport)
   {
-    int iRet = ((0u == stRep.uFindingsLen) && (DM_FALSE == stRep.bAborted)) ? 0 : 1;
-    dao_oss_report_free(&stRep);
-    return iRet;
+    eRc = dao_oss_export(pcRoot, pcDest, bForce, &stRep, &stErr);
+    if (DAO_ERR_OK == eRc)
+    {
+      stMeta.eLayout = (DM_TRUE == stRep.bIsV5) ? DAO_OSS_LAYOUT_V5 : DAO_OSS_LAYOUT_GENERIC_DAO;
+    }
   }
+  else
+  {
+    eRc = dao_oss_check_ex(pcRoot, &stCOpt, &stRep, &stMeta, &stErr);
+  }
+  if (DAO_ERR_OK != eRc)
+  {
+    fprintf(stderr, "error: %s\n", stErr.acMessage);
+    return dao_err_exit_code(eRc);
+  }
+  iRet = dao__cmd_oss_render(pstOpt, pcDest, &stRep, &stMeta);
+  dao_oss_report_free(&stRep);
+  return iRet;
+}
+
+static bool_t dao__oss_parse_size_arg(dm_in const char *pcVal, dm_out size_t *puOut)
+{
+  char *pcEnd = NULL;
+  unsigned long long ullVal = 0ull;
+
+  if ((NULL == pcVal) || ('\0' == pcVal[0]) || ('-' == pcVal[0]))
+  {
+    return DM_FALSE;
+  }
+  ullVal = strtoull(pcVal, &pcEnd, 10);
+  if ((NULL == pcEnd) || ('\0' != *pcEnd) || (0ull == ullVal))
+  {
+    return DM_FALSE;
+  }
+  *puOut = (size_t)ullVal;
+  return DM_TRUE;
+}
+
+static int dao__cmd_oss_check_early(dm_in const dao__cli_opt_st *pstOpt, dm_in int iArgc,
+                                    dm_in char **ppcArgv)
+{
+  const char *pcTarget = NULL;
+  dao_sv_st stTermsFiles;
+  dao_sv_st stExcludes;
+  dao_sv_st stIncludes;
+  dao_sb_st stRoot;
+  dao_oss_check_opt_st stCOpt;
+  dao_oss_report_st stRep;
+  dao_oss_ext_meta_st stMeta;
+  dao_error_st stErr;
+  dao_err_code_et eRc = DAO_ERR_OK;
+  char acEnv[1024];
+  size_t uMaxFileBytes = 0u;
+  int iArg = 0;
+  int iRet = 1;
+
+  dao_sv_init(&stTermsFiles);
+  dao_sv_init(&stExcludes);
+  dao_sv_init(&stIncludes);
+  dao_sb_init(&stRoot);
+  memset(&stCOpt, 0, sizeof(stCOpt));
+  memset(&stMeta, 0, sizeof(stMeta));
+
+  for (iArg = 0; iArg < iArgc; iArg++)
+  {
+    const char *pcA = ppcArgv[iArg];
+    if (0 == strcmp(pcA, "--target"))
+    {
+      if (iArg + 1 >= iArgc)
+      {
+        fprintf(stderr, "error: --target requires a directory argument\n");
+        goto cleanup;
+      }
+      pcTarget = ppcArgv[++iArg];
+    }
+    else if (0 == strncmp(pcA, "--target=", 9u))
+    {
+      pcTarget = pcA + 9u;
+    }
+    else if (0 == strcmp(pcA, "--terms-file"))
+    {
+      if (iArg + 1 >= iArgc)
+      {
+        fprintf(stderr, "error: --terms-file requires a path argument\n");
+        goto cleanup;
+      }
+      (void)dao_sv_push(&stTermsFiles, ppcArgv[++iArg]);
+    }
+    else if (0 == strncmp(pcA, "--terms-file=", 13u))
+    {
+      (void)dao_sv_push(&stTermsFiles, pcA + 13u);
+    }
+    else if (0 == strcmp(pcA, "--exclude"))
+    {
+      if (iArg + 1 >= iArgc)
+      {
+        fprintf(stderr, "error: --exclude requires a path argument\n");
+        goto cleanup;
+      }
+      (void)dao_sv_push(&stExcludes, ppcArgv[++iArg]);
+    }
+    else if (0 == strncmp(pcA, "--exclude=", 10u))
+    {
+      (void)dao_sv_push(&stExcludes, pcA + 10u);
+    }
+    else if (0 == strcmp(pcA, "--include"))
+    {
+      if (iArg + 1 >= iArgc)
+      {
+        fprintf(stderr, "error: --include requires a path argument\n");
+        goto cleanup;
+      }
+      (void)dao_sv_push(&stIncludes, ppcArgv[++iArg]);
+    }
+    else if (0 == strncmp(pcA, "--include=", 10u))
+    {
+      (void)dao_sv_push(&stIncludes, pcA + 10u);
+    }
+    else if (0 == strcmp(pcA, "--max-file-bytes"))
+    {
+      if ((iArg + 1 >= iArgc) ||
+          (DM_FALSE == dao__oss_parse_size_arg(ppcArgv[iArg + 1], &uMaxFileBytes)))
+      {
+        fprintf(stderr, "error: --max-file-bytes requires a positive integer\n");
+        goto cleanup;
+      }
+      iArg++;
+    }
+    else if (0 == strncmp(pcA, "--max-file-bytes=", 17u))
+    {
+      if (DM_FALSE == dao__oss_parse_size_arg(pcA + 17u, &uMaxFileBytes))
+      {
+        fprintf(stderr, "error: --max-file-bytes requires a positive integer\n");
+        goto cleanup;
+      }
+    }
+    else
+    {
+      fprintf(stderr, "error: unknown option for oss-check: %s\n", pcA);
+      goto cleanup;
+    }
+  }
+
+  /* 目标目录解析优先级：--target -> --root -> DAO_ROOT -> dao_find_repo_root */
+  if ((NULL != pcTarget) && ('\0' != pcTarget[0]))
+  {
+    (void)dao_sb_append(&stRoot, pcTarget);
+  }
+  else if ((NULL != pstOpt->pcRoot) && ('\0' != pstOpt->pcRoot[0]))
+  {
+    (void)dao_sb_append(&stRoot, pstOpt->pcRoot);
+  }
+  else if (DM_OK == dao_plat_getenv("DAO_ROOT", acEnv, sizeof(acEnv)))
+  {
+    (void)dao_sb_append(&stRoot, acEnv);
+  }
+  else if (DAO_ERR_OK != dao_find_repo_root(NULL, &stRoot))
+  {
+    fprintf(stderr,
+            "error: oss-check target directory not found; pass --target <dir>, --root <dir>, "
+            "or set DAO_ROOT\n");
+    goto cleanup;
+  }
+
+  stCOpt.bIncludeTop = DM_TRUE;
+  stCOpt.pstTermsFiles = (stTermsFiles.uLen > 0u) ? &stTermsFiles : NULL;
+  stCOpt.pstExcludes = (stExcludes.uLen > 0u) ? &stExcludes : NULL;
+  stCOpt.pstIncludes = (stIncludes.uLen > 0u) ? &stIncludes : NULL;
+  stCOpt.uMaxFileBytes = uMaxFileBytes;
+
+  dao_err_clear(&stErr);
+  eRc = dao_oss_check_ex(stRoot.pcData, &stCOpt, &stRep, &stMeta, &stErr);
+  if (DAO_ERR_OK != eRc)
+  {
+    fprintf(stderr, "error: %s\n", stErr.acMessage);
+    iRet = dao_err_exit_code(eRc);
+    goto cleanup;
+  }
+  iRet = dao__cmd_oss_render(pstOpt, NULL, &stRep, &stMeta);
+  dao_oss_report_free(&stRep);
+
+cleanup:
+  dao_sb_free(&stRoot);
+  dao_sv_free(&stIncludes);
+  dao_sv_free(&stExcludes);
+  dao_sv_free(&stTermsFiles);
+  return iRet;
 }
 
 static int dao__cmd_oss_export(dm_in const dao__cli_opt_st *pstOpt, dm_in const char *pcRoot,
@@ -2093,23 +2334,60 @@ static int dao__cmd_sync(dm_in const dao__cli_opt_st *pstOpt, dm_in const char *
   return 0;
 }
 
+static bool_t dao__probe_jset_owned(dm_io dao_json_st *pstObj, dm_in const char *pcKey,
+                                    dm_in dao_json_st *pstVal)
+{
+  if ((NULL == pstObj) || (NULL == pcKey) || (NULL == pstVal))
+  {
+    dao_json_free(pstVal);
+    return DM_FALSE;
+  }
+  if (DAO_ERR_OK != dao_json_obj_set(pstObj, pcKey, pstVal))
+  {
+    dao_json_free(pstVal);
+    return DM_FALSE;
+  }
+  return DM_TRUE;
+}
+
 static int dao__probe_apply_usage(dm_in const dao__cli_opt_st *pstOpt, dm_in const char *pcRoot,
                                   dm_in const char *pcFlow, dm_in const char *pcTask,
-                                  dm_in const dao_probe_res_st *pstRes)
+                                  dm_in const dao_probe_res_st *pstRes, dm_out bool_t *pbApplied,
+                                  dm_out char *pcReasonCode, dm_in size_t uReasonCodeCap,
+                                  dm_out char *pcReason, dm_in size_t uReasonCap)
 {
   dao_actor_st stAct;
   dao_ctx_st *pstCtx = NULL;
   dao_json_st *pstArgsObj = NULL;
+  dao_json_st *pstResp = NULL;
   dao_sb_st stArgs;
   dao_sb_st stOut;
   dao_call_req_st stReq;
   dao_error_st stErr;
   dao_err_code_et eRc = DAO_ERR_OK;
+  bool_t bBuildOk = DM_TRUE;
 
+  if (NULL != pbApplied)
+  {
+    *pbApplied = DM_FALSE;
+  }
+  if ((NULL != pcReasonCode) && (uReasonCodeCap > 0u))
+  {
+    pcReasonCode[0] = '\0';
+  }
+  if ((NULL != pcReason) && (uReasonCap > 0u))
+  {
+    pcReason[0] = '\0';
+  }
   if ((NULL == pcRoot) || ('\0' == pcRoot[0]))
   {
     fprintf(stderr, "error: usage-probe --apply requires a valid dao repo root\n");
     return 1;
+  }
+  if ((NULL == pcTask) || ('\0' == pcTask[0]))
+  {
+    fprintf(stderr, "error: usage-probe --apply requires a non-empty --task id\n");
+    return dao_err_exit_code(DAO_ERR_ARGS);
   }
   dao_err_clear(&stErr);
   eRc = dao_actor_from(pstOpt->pcRole, pstOpt->pcName, pstOpt->pcPlatform, &stAct, &stErr);
@@ -2126,31 +2404,95 @@ static int dao__probe_apply_usage(dm_in const dao__cli_opt_st *pstOpt, dm_in con
     return dao_err_exit_code(eRc);
   }
   pstArgsObj = dao_json_new_obj();
-  dao_jset_str(pstArgsObj, "task", pcTask);
-  dao_jset_int(pstArgsObj, "current_context", (int64)pstRes->u64CurrentContext);
-  dao_jset_int(pstArgsObj, "peak_context", (int64)pstRes->u64PeakContext);
-  dao_jset_int(pstArgsObj, "compact_count", (int64)pstRes->u32Compacts);
-  dao_jset_int(pstArgsObj, "turns", (int64)pstRes->u32Turns);
-  if ('\0' != pstRes->acModel[0])
+  if (NULL == pstArgsObj)
   {
-    dao_jset_str(pstArgsObj, "model", pstRes->acModel);
+    bBuildOk = DM_FALSE;
   }
-  if ('\0' != pstRes->acSessionId[0])
+  if (DM_TRUE == bBuildOk)
   {
-    dao_jset_str(pstArgsObj, "session_id", pstRes->acSessionId);
+    bBuildOk = dao__probe_jset_owned(pstArgsObj, "task", dao_json_new_str(pcTask));
   }
-  dao_jset_bool(pstArgsObj, "add", DM_FALSE);
+  if (DM_TRUE == bBuildOk)
+  {
+    bBuildOk = dao__probe_jset_owned(pstArgsObj, "current_context",
+                                     dao_json_new_int((int64)pstRes->u64CurrentContext));
+  }
+  if (DM_TRUE == bBuildOk)
+  {
+    bBuildOk = dao__probe_jset_owned(pstArgsObj, "peak_context",
+                                     dao_json_new_int((int64)pstRes->u64PeakContext));
+  }
+  if (DM_TRUE == bBuildOk)
+  {
+    bBuildOk = dao__probe_jset_owned(pstArgsObj, "compact_count",
+                                     dao_json_new_int((int64)pstRes->u32Compacts));
+  }
+  if (DM_TRUE == bBuildOk)
+  {
+    bBuildOk = dao__probe_jset_owned(pstArgsObj, "turns", dao_json_new_int((int64)pstRes->u32Turns));
+  }
+  if ((DM_TRUE == bBuildOk) && ('\0' != pstRes->acModel[0]))
+  {
+    bBuildOk = dao__probe_jset_owned(pstArgsObj, "model", dao_json_new_str(pstRes->acModel));
+  }
+  if ((DM_TRUE == bBuildOk) && ('\0' != pstRes->acSessionId[0]))
+  {
+    bBuildOk =
+        dao__probe_jset_owned(pstArgsObj, "session_id", dao_json_new_str(pstRes->acSessionId));
+  }
+  if (DM_TRUE == bBuildOk)
+  {
+    bBuildOk = dao__probe_jset_owned(pstArgsObj, "add", dao_json_new_bool(DM_FALSE));
+  }
 
   dao_sb_init(&stArgs);
   dao_sb_init(&stOut);
-  (void)dao_json_serialize(pstArgsObj, DM_FALSE, &stArgs);
+  if ((DM_FALSE == bBuildOk) || (DAO_ERR_OK != dao_json_serialize(pstArgsObj, DM_FALSE, &stArgs)) ||
+      (NULL == stArgs.pcData) || ('\0' == stArgs.pcData[0]))
+  {
+    dao_json_free(pstArgsObj);
+    dao_sb_free(&stArgs);
+    dao_sb_free(&stOut);
+    dao_ctx_free(pstCtx);
+    dao_actor_free(&stAct);
+    fprintf(stderr, "error: out of memory preparing usage-probe --apply arguments\n");
+    return dao_err_exit_code(DAO_ERR_IO);
+  }
   dao_json_free(pstArgsObj);
   memset(&stReq, 0, sizeof(stReq));
   stReq.pstCtx = pstCtx;
   stReq.pstActor = &stAct;
   stReq.pcTool = "dao_usage";
-  stReq.pcArgsJson = (NULL != stArgs.pcData) ? stArgs.pcData : "{}";
+  stReq.pcArgsJson = stArgs.pcData;
   eRc = dao_call(&stReq, &stOut, &stErr);
+  if ((DAO_ERR_OK == eRc) && (NULL != stOut.pcData) && ('\0' != stOut.pcData[0]))
+  {
+    dao_error_st stParseErr;
+    dao_err_clear(&stParseErr);
+    if ((DAO_ERR_OK == dao_json_parse(stOut.pcData, &pstResp, &stParseErr)) && (NULL != pstResp))
+    {
+      const dao_json_st *pstRec = dao_json_obj_get(pstResp, "recorded");
+      const dao_json_st *pstRcCode = dao_json_obj_get(pstResp, "reason_code");
+      const dao_json_st *pstRsn = dao_json_obj_get(pstResp, "reason");
+      bool_t bRec = ((NULL != pstRec) && (DAO_JSON_BOOL == pstRec->eType)) ? pstRec->u.bVal
+                                                                           : DM_FALSE;
+      if (NULL != pbApplied)
+      {
+        *pbApplied = bRec;
+      }
+      if ((NULL != pcReasonCode) && (uReasonCodeCap > 0u) && (NULL != pstRcCode) &&
+          (DAO_JSON_STR == pstRcCode->eType) && (NULL != pstRcCode->u.pcStr))
+      {
+        snprintf(pcReasonCode, uReasonCodeCap, "%s", pstRcCode->u.pcStr);
+      }
+      if ((NULL != pcReason) && (uReasonCap > 0u) && (NULL != pstRsn) &&
+          (DAO_JSON_STR == pstRsn->eType) && (NULL != pstRsn->u.pcStr))
+      {
+        snprintf(pcReason, uReasonCap, "%s", pstRsn->u.pcStr);
+      }
+      dao_json_free(pstResp);
+    }
+  }
   dao_sb_free(&stArgs);
   dao_sb_free(&stOut);
   dao_ctx_free(pstCtx);
@@ -2173,12 +2515,18 @@ static int dao__cmd_usage_probe(dm_in const dao__cli_opt_st *pstOpt, dm_in const
   const char *pcCwd = NULL;
   const char *pcTask = NULL;
   bool_t bApply = DM_FALSE;
+  bool_t bApplied = DM_FALSE;
+  char acApplyReasonCode[64];
+  char acApplyReason[256];
   dao_probe_locate_req_st stLocReq;
   dao_sb_st stPath;
   dao_config_st stCfg;
   dao_error_st stErr;
   dao_probe_res_st stRes;
   int iIdx = 0;
+
+  acApplyReasonCode[0] = '\0';
+  acApplyReason[0] = '\0';
 
   for (iIdx = 0; iIdx < iArgc; iIdx++)
   {
@@ -2258,7 +2606,9 @@ static int dao__cmd_usage_probe(dm_in const dao__cli_opt_st *pstOpt, dm_in const
   }
   if ((DM_TRUE == bApply) && (NULL != pcTask) && ('\0' != pcTask[0]))
   {
-    int iRc = dao__probe_apply_usage(pstOpt, pcRoot, pcFlow, pcTask, &stRes);
+    int iRc = dao__probe_apply_usage(pstOpt, pcRoot, pcFlow, pcTask, &stRes, &bApplied,
+                                     acApplyReasonCode, sizeof(acApplyReasonCode), acApplyReason,
+                                     sizeof(acApplyReason));
     if (0 != iRc)
     {
       dao_config_free(&stCfg);
@@ -2278,7 +2628,20 @@ static int dao__cmd_usage_probe(dm_in const dao__cli_opt_st *pstOpt, dm_in const
          stRes.uLines, (unsigned)stRes.u32Turns, (unsigned)stRes.u32Compacts,
          (unsigned long long)stRes.u64CurrentContext, (unsigned long long)stRes.u64PeakContext,
          dao_probe_zone_str(stRes.eZone), (stRes.u32Compacts >= 1u) ? "true" : "false",
-         ((DM_TRUE == bApply) && (NULL != pcTask)) ? "true" : "false");
+         (DM_TRUE == bApplied) ? "true" : "false");
+  if ((DM_TRUE == bApply) && (NULL != pcTask) && ('\0' != pcTask[0]) && (DM_FALSE == bApplied))
+  {
+    if ('\0' != acApplyReasonCode[0])
+    {
+      printf(",\"apply_reason_code\":");
+      dao__print_json_str(acApplyReasonCode);
+    }
+    if ('\0' != acApplyReason[0])
+    {
+      printf(",\"apply_reason\":");
+      dao__print_json_str(acApplyReason);
+    }
+  }
   if (DM_TRUE == stRes.bPreCompactWarn)
   {
     printf(",\"pre_compact_alert\":\"PRE_COMPACT_SYNC_ADVISED\"");
@@ -2447,10 +2810,12 @@ static int dao__cmd_help(dm_in const char *pcSub)
        "evidence.G-no-stub='scan; exit=0' coverage=40/40 tier=L3 doubles=none"},
       {"review", "dao_review",
        "dao review task=<T> verdict=<通过|退回|好用|要补|不能用|肯定|问题> [rating=1..5] "
-       "[severe=true] [tolerance_ref=S-*] [note=<评语>] [problem='{...}'] "
-       "[problems='[{\"phenomenon\":\"...\",\"reason\":\"...\",\"level\":\"P1\"}]']",
-       "dao --role 质检 --name 质检·q1 review task=T-01 verdict=退回 "
-       "problems='[{\"phenomenon\":\"空指针\",\"reason\":\"代码缺陷\",\"level\":\"P1\"}]'"},
+       "[severe=true] [prior_p0_closed=true] [tolerance_ref=S-*] [note=<评语>] [problem='{...}'] "
+       "[problems='[{\"phenomenon\":\"...\",\"reason\":\"...\",\"level\":\"P0|P1\","
+       "\"root_cause_key\":\"...\"}]']",
+       "dao --role 质检 --name 质检·q1 review task=T-01 verdict=退回 prior_p0_closed=true "
+       "problems='[{\"phenomenon\":\"超时误判通过\",\"reason\":\"代码缺陷\",\"level\":\"P0\","
+       "\"root_cause_key\":\"sim-timeout-pass\"}]'"},
       {"judge", "dao_judge", "dao judge judgment=<J> answer='{...}' [note=<说明>]",
        "dao --role 总监 judge judgment=J-01 answer='{\"allow\":true}' note=同意跳层"},
       {"draft", "dao_draft",
@@ -2483,6 +2848,10 @@ static int dao__cmd_help(dm_in const char *pcSub)
       {"usage-probe", NULL,
        "dao usage-probe [--transcript <path>] [--conversation-id <id>] [--host <h>] [--task <T> --apply]",
        "dao usage-probe  # 自动探测当前 Antigravity / Codex 会话水位"},
+      {"oss-check", NULL,
+       "dao oss-check [--target <dir>] [--terms-file <path>] [--exclude <dir>] "
+       "[--include <dir>] [--max-file-bytes <N>] [--json]",
+       "dao oss-check --json  |  dao oss-check --target /path/to/repo --terms-file terms.toml --json"},
       {"couple-check", NULL,
        "dao couple-check [--repo <dir>] [--base <ref>] [--staged] [--config <path>] [--strict] "
        "[--diff-fidelity] [--allow-skip <reason>] [--json]",
@@ -2904,7 +3273,10 @@ static int dao__cmd_inject_agents(dm_in const dao__cli_opt_st *pstOpt, dm_in int
                                   dm_in char **ppcArgv)
 {
   const char *pcTarget = "AGENTS.md";
+  bool_t bHasTarget = DM_FALSE;
   bool_t bCheck = DM_FALSE;
+  bool_t bHostAudit = DM_FALSE;
+  bool_t bSyncHosts = DM_FALSE;
   dao_inject_res_st stRes;
   dao_error_st stErr;
   dao_err_code_et eRc = DAO_ERR_OK;
@@ -2920,11 +3292,12 @@ static int dao__cmd_inject_agents(dm_in const dao__cli_opt_st *pstOpt, dm_in int
         fprintf(stderr,
                 "\xe9\x94\x99\xe8\xaf\xaf: dao inject-agents --target \xe7\xbc\xba\xe5\xb0\x91"
                 "\xe7\x9b\xae\xe6\xa0\x87\xe8\xb7\xaf\xe5\xbe\x84\xef\xbc\x88\xe7\x94\xa8\xe6\xb3"
-                "\x95: dao inject-agents [--target <\xe8\xb7\xaf\xe5\xbe\x84>] [--check]\xef\xbc"
-                "\x89\n");
+                "\x95: dao inject-agents [--target <\xe8\xb7\xaf\xe5\xbe\x84>] [--check] | "
+                "[--sync-hosts] | [--host-audit]\xef\xbc\x89\n");
         return 1;
       }
       pcTarget = ppcArgv[++iIdx];
+      bHasTarget = DM_TRUE;
     }
     else if (0 == strncmp(pcArg, "--target=", 9u))
     {
@@ -2933,24 +3306,97 @@ static int dao__cmd_inject_agents(dm_in const dao__cli_opt_st *pstOpt, dm_in int
         fprintf(stderr,
                 "\xe9\x94\x99\xe8\xaf\xaf: dao inject-agents --target= \xe4\xb8\x8d\xe8\x83\xbd"
                 "\xe4\xb8\xba\xe7\xa9\xba\xef\xbc\x88\xe7\x94\xa8\xe6\xb3\x95: dao inject-agents "
-                "[--target <\xe8\xb7\xaf\xe5\xbe\x84>] [--check]\xef\xbc\x89\n");
+                "[--target <\xe8\xb7\xaf\xe5\xbe\x84>] [--check] | [--sync-hosts] | "
+                "[--host-audit]\xef\xbc\x89\n");
         return 1;
       }
       pcTarget = pcArg + 9u;
+      bHasTarget = DM_TRUE;
     }
     else if (0 == strcmp(pcArg, "--check"))
     {
       bCheck = DM_TRUE;
+    }
+    else if (0 == strcmp(pcArg, "--host-audit"))
+    {
+      bHostAudit = DM_TRUE;
+    }
+    else if (0 == strcmp(pcArg, "--sync-hosts"))
+    {
+      bSyncHosts = DM_TRUE;
     }
     else
     {
       fprintf(stderr,
               "\xe9\x94\x99\xe8\xaf\xaf: dao inject-agents \xe4\xb8\x8d\xe8\xaf\x86\xe5\x88\xab"
               "\xe7\x9a\x84\xe5\x8f\x82\xe6\x95\xb0 '%s'\xef\xbc\x88\xe7\x94\xa8\xe6\xb3\x95: dao "
-              "inject-agents [--target <\xe8\xb7\xaf\xe5\xbe\x84>] [--check]\xef\xbc\x89\n",
+              "inject-agents [--target <\xe8\xb7\xaf\xe5\xbe\x84>] [--check] | [--sync-hosts] | "
+              "[--host-audit]\xef\xbc\x89\n",
               pcArg);
       return 1;
     }
+  }
+  if (((DM_TRUE == bHasTarget) && ((DM_TRUE == bHostAudit) || (DM_TRUE == bSyncHosts))) ||
+      ((DM_TRUE == bCheck) && (DM_TRUE == bSyncHosts)) ||
+      ((DM_TRUE == bHostAudit) && (DM_TRUE == bSyncHosts)) ||
+      ((DM_TRUE == bHostAudit) && (DM_TRUE == bCheck)))
+  {
+    fprintf(stderr,
+            "error: mutually exclusive flags for dao inject-agents "
+            "(usage: dao inject-agents [--target <path>] [--check] | [--sync-hosts] | "
+            "[--host-audit])\n");
+    return 1;
+  }
+  if ((DM_TRUE == bHostAudit) || (DM_TRUE == bSyncHosts))
+  {
+    dao_inject_host_audit_st stHostRes;
+    dao_sb_st stDetail;
+    const char *pcMode = (DM_TRUE == bSyncHosts) ? "sync-hosts" : "host-audit";
+
+    memset(&stHostRes, 0, sizeof(stHostRes));
+    dao_sb_init(&stDetail);
+    dao_err_clear(&stErr);
+    eRc = (DM_TRUE == bSyncHosts) ? dao_inject_sync_hosts(NULL, &stHostRes, &stDetail, &stErr)
+                                  : dao_inject_host_audit(NULL, DM_TRUE, &stHostRes, &stDetail,
+                                                          &stErr);
+    if (DM_TRUE == pstOpt->bJson)
+    {
+      printf("{\"ok\": %s, \"mode\": \"%s\", \"hosts_found\": %u, \"managed_hosts\": %u, "
+             "\"updated\": %u, \"conflicts\": %u, \"parity_ok\": %s, \"blocks_up_to_date\": %s, "
+             "\"block_sha12\": ",
+             (DAO_ERR_OK == eRc) ? "true" : "false", pcMode, (unsigned)stHostRes.u32HostsFound,
+             (unsigned)stHostRes.u32ManagedHosts, (unsigned)stHostRes.u32Updated,
+             (unsigned)stHostRes.u32Conflicts, (DM_TRUE == stHostRes.bParityOk) ? "true" : "false",
+             (DM_TRUE == stHostRes.bBlocksUpToDate) ? "true" : "false");
+      dao__print_json_str(stHostRes.acBlockSha12);
+      printf(", \"outside_sha12\": ");
+      dao__print_json_str(stHostRes.acOutsideSha12);
+      printf(", \"detail\": ");
+      dao__print_json_str((NULL != stDetail.pcData) ? stDetail.pcData : "");
+      if (DAO_ERR_OK != eRc)
+      {
+        printf(", \"error\": ");
+        dao__print_json_str(stErr.acMessage);
+      }
+      puts("}");
+    }
+    else if (DAO_ERR_OK != eRc)
+    {
+      fprintf(stderr, "error: %s\n", stErr.acMessage);
+    }
+    else
+    {
+      printf("OK  %s (hosts=%u, managed=%u, updated=%u, conflicts=%u, parity=%s, up_to_date=%s, "
+             "block_sha12=%s, outside_sha12=%s)\n",
+             pcMode, (unsigned)stHostRes.u32HostsFound, (unsigned)stHostRes.u32ManagedHosts,
+             (unsigned)stHostRes.u32Updated, (unsigned)stHostRes.u32Conflicts,
+             (DM_TRUE == stHostRes.bParityOk) ? "ok" : "drift",
+             (DM_TRUE == stHostRes.bBlocksUpToDate) ? "yes" : "no",
+             ('\0' != stHostRes.acBlockSha12[0]) ? stHostRes.acBlockSha12 : "-",
+             ('\0' != stHostRes.acOutsideSha12[0]) ? stHostRes.acOutsideSha12 : "-");
+    }
+    dao_sb_free(&stDetail);
+    return dao_err_exit_code(eRc);
   }
   dao_err_clear(&stErr);
   eRc = dao_inject_agents(pcTarget, bCheck, &stRes, &stErr);
@@ -3504,6 +3950,12 @@ static int dao__main_run(dm_in int iArgc, dm_in char **ppcArgv)
   if (0 == strcmp(ppcRest[0], "couple-check"))
   {
     iRc = dao__cmd_couple_check(&stOpt, stOpt.pcRoot, iRest - 1, ppcRest + 1);
+    dao_mem_free((void *)ppcRest);
+    return iRc;
+  }
+  if (0 == strcmp(ppcRest[0], "oss-check"))
+  {
+    iRc = dao__cmd_oss_check_early(&stOpt, iRest - 1, ppcRest + 1);
     dao_mem_free((void *)ppcRest);
     return iRc;
   }

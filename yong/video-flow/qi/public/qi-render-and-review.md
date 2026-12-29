@@ -11,14 +11,15 @@ preconditions:
   - 时间线已在达芬奇装好（dv_build.py 能渲母版），跨平台封装脚本 post.py 与离线审片工具可用
   - 频道交付清单已定（具体审片软件、端口与本机连接配置见私有频道包与本机私配）
 lifecycle: 在用
-version: 11
-derived_from: qi-render-and-review v10；v11 清理已弃用备用剪辑/渲染路线行，保留达芬奇、本机离线审片台与 aerender
+version: 13
+derived_from: qi-render-and-review v12；v13（DAO-143）归档去批量 SHA-256，改 S8 PASS 仓外整包文件级只读流通态（0444/+R）、精确字节数核验与先解锁再清理
 ---
 # qi-render-and-review 渲染、交付与审片
 
 ## 原则
 
-出成片即建离线审片工程（只给路径不算交付）；活跃制作与待审（≤ 1–2 期）全程在高速外置工作区 `${LOCAL_WORK_ROOT}/active/<期号>/` 执行（避 SMB 抖动，系统盘禁放工程）；交付 H.264 MP4 强制 `-g 60 -keyint_min 60`（2s GOP）+ `-movflags +faststart`；发布目录只放用户亲眼验收版本，**一切对外发布（成片/封面/文案含小改版 + 平台/日期/时段排期）须用户亲眼审片并亲口确认，AI 质检通过≠对外放行**；谁起谁收（禁 `kill -9` 杀 AE），喊「归档」并经 `${MEDIA_ROOT}` SHA-256 核验落盘成品包与 2–4 GB 精简底稿后，除清零外置热区工程外，**同步删除离线审片软件中该期项目及其本地媒体池/波形播放缓存并实测 `0B` 残留**；严禁触碰退役旧实例与用户在审的其他工程。
+- 出成片即建离线审片工程（只给路径不算交付）；活跃制作与待审（≤ 1–2 期）全程在高速外置工作区 `${LOCAL_WORK_ROOT}/active/<期号>/` 执行（避 SMB 抖动，系统盘禁放工程）；交付 H.264 MP4 强制 `-g 60 -keyint_min 60`（2s GOP）+ `-movflags +faststart`；发布目录只放用户亲眼验收版本，**一切对外发布（成片/封面/文案含小改版 + 平台/日期/时段排期）须用户亲眼审片并亲口确认，AI 质检通过≠对外放行**。
+- 谁起谁收（禁 `kill -9` 杀 AE），仅获终局 `S8 PASS` 喊「归档」后整包落盘 `${MEDIA_ROOT}`（仓外按版本目录+文件级只读 `chmod 0444`/`attrib +R`，凭 `exit 0`+精确字节数核验免批量 SHA-256；`outputs[]` 限 1–4 终交付），除清零外置热区工程外，**同步删除离线审片软件中该期项目及其本地媒体池/波形播放缓存并实测 `0B` 残留**；严禁触碰退役旧实例与用户在审的其他工程。
 
 ## 执行清单
 
@@ -28,7 +29,7 @@ derived_from: qi-render-and-review v10；v11 清理已弃用备用剪辑/渲染�
 4. 将自审问题与修订结论写入审片工程并读回 `revision` 核对
 5. 将成片路径与离线审片工程入口（按需附可选共享访问链接，不强绑定局域网 HTTPS）写入交付报告
 6. 发布目录只放用户已亲眼验收版本；一切对外上传/定时（成片/封面/文案含任何小改版 + 平台/日期/时段排期）须经用户双确认，AI 质检通过≠对外放行
-7. 归档收口优雅退出自起重型工具（禁 `kill -9` 杀 AE）；成品包与 2–4 GB 精简底稿经 SHA-256 核验落盘 `${MEDIA_ROOT}` 后（禁拷几十 GB 可重算 `clips_v*`/`*_ungraded_master.mov`/`resolve_graded_master*.mov`），除清零外置热区工程外，**同步删除离线审片软件中该期项目及其本地媒体池/波形播放缓存并实测 `0B` 残留**
+7. 归档收口优雅退出自起重型工具（禁 `kill -9` 杀 AE）；仅获终局 `S8 PASS` 后成品包（整包文件级只读 `0444`/`+R`）与 2–4 GB 精简底稿凭 `exit 0`+字节数落盘 `${MEDIA_ROOT}`（免批量 SHA-256，禁拷几十 GB 可重算 `clips_v*`/`*_ungraded_master.mov`/`resolve_graded_master*.mov`），除清零外置热区外，**同步删除离线审片软件本期项目及本地媒体池/波形播放缓存并实测 `0B` 残留**
 8. 严禁触碰退役旧实例与用户在审的其他工程
 
 ## AI 做不到的
@@ -47,7 +48,8 @@ derived_from: qi-render-and-review v10；v11 清理已弃用备用剪辑/渲染�
 
 ### 二、交付产出与通用离线可视化审片契约
 
-1. **成片文件与流畅度编码**：`dv_build.py` 在热区渲 `tmp/<渲染名>.mov` → `python3 post.py` 转 `deliver/<交付名>.mp4` 并跑 QA（见 `qi-qa`）。**交付 H.264 MP4 强约束**：必须强制 **`-g 60 -keyint_min 60`**（2s GOP，禁默认 250 帧 8.33s 超大 GOP）+ **`-movflags +faststart`**，确保任意设备拖动秒开、无峰值码率缓冲突刺。
+1. **成片文件与 BT.709 流畅度编码**：`dv_build.py` 在热区渲 `tmp/<渲染名>.mov` → `python3 post.py` 或 `${RUNTIME_ROOT}/tools/vtools_v1/deliver_encode.py` 转 `deliver/<交付名>.mp4` 并跑 QA（见 `qi-qa`）。**交付 H.264 MP4 硬契约**：`libx264`、`yuv420p`、`crf 16–17`、`preset medium`、`-g 60 -keyint_min 60`（2s GOP，禁默认 250 帧 8.33s 超大 GOP）、可配 `--threads`（默认 `2`，闲时制作机按低载红线可至 `4–6`）、`aac_at 320k`（macOS）/ `aac 320k`（其他平台）、`-movflags +faststart`、`-map_metadata -1`，显式写死 **BT.709 limited (`nclx 1/1/1`)**（`colorprim=bt709:transfer=bt709:colormatrix=bt709:fullrange=off`）并由 `ffprobe` 自动回读验真。
+   - **纯声音/时序返修快道**：若底片已调色且仅改旁白或局部时序，直接复用已调色 ProRes 母片做时序对齐与重封装（**零重启 Resolve、零云端消耗**）。
 2. **离线可视化审片工程通用契约**（具体审片软件命令、脚本目录、服务端口与配置文件只落私有频道包与本机私配，公卡仅守行为契约）：
    - **单整片建档与复用**：审片工程仅放一条音画合成整片，记录 `projectId`/入口/修订号 `revision`，已有工程即复用不重复新建；
    - **原地换版保批注**：修订出新版必须原地替换主成片，严禁新建空工程丢弃旧批注；
@@ -58,7 +60,12 @@ derived_from: qi-render-and-review v10；v11 清理已弃用备用剪辑/渲染�
 ### 三、修订连续性与发布目录
 
 - **修订连续性（可选引擎）**：记输入/参数/输出 SHA256；`python3 engine_root/framework/revision.py verify <assets.json> --root <工程>`、`compare <新> --root … --previous <旧>` 出受影响范围；`engine_root/tools/planning/review_bundle.py` 出关联审片说明（默认 `acceptance: pending`）；认可单个配音候选≠认可整片或授权发布。
-- **发布目录、双确认与冷热归档清场**：发布目录仅放经用户**亲眼审片验收**的成片、封面与文案（验收绑版本；AI 质检通过≠对外放行），任何上传/定时（含小改版与排期）须用户双确认。终审喊「归档」后执行四步：① 成品包（最终 MP4 + 封面 + 文案，SHA-256 核验）落盘 `${MEDIA_ROOT}/发布/<栏目>/<期号>/`；② 2–4 GB 精简底稿落盘 `${MEDIA_ROOT}/视频制作库/<栏目>/各期工程/<期号>/`（禁拷几十 GB 可重算 `clips_v*` / `*_ungraded_master.mov` / `resolve_graded_master*.mov`，禁建野生目录）；③ `${MEDIA_ROOT}` SHA-256 全过后整目录清零外置热区 `${LOCAL_WORK_ROOT}/active/<期号>/`；④ **同步删除离线审片软件中该期项目及其本地媒体池/波形播放缓存并实测确认 `0B` 残留**（严禁碰退役旧实例与其他在审工程）。
+- **发布目录与双确认**：发布目录仅放经用户**亲眼审片验收**的成片、封面与文案（验收绑版本；AI 质检通过≠对外放行），任何上传/定时（含小改版与排期）须用户双确认。
+- **冷热归档清场（仅终局 `S8 PASS` 喊「归档」后四步，流通态 O(1) 操作）**：
+  1. 成品包（最终 MP4 + 封面 + 文案，**整包绑定同一 `R*` 回执，改任一配套文件即退回生产态**）落盘严格位于任何 Git worktree 之外的 `${MEDIA_ROOT}/发布/<栏目>/<期号>/`（按 `<ver>_<R号>` 版本目录隔离），设文件级只读（POSIX `chmod 0444` / Win11 `attrib +R`，禁目录 `chmod a-w`/`chflags uchg`/`chattr +i`），退役清理先 `chmod -R u+w` / `attrib -R /S /D`；
+  2. 2–4 GB 精简底稿落盘 `${MEDIA_ROOT}/视频制作库/<栏目>/各期工程/<期号>/`（禁拷几十 GB 可重算 `clips_v*` / `*_ungraded_master.mov` / `resolve_graded_master*.mov`，禁建野生目录）；
+  3. 凭 `exit 0` + 精确字节数 + 版本号核验无误（**免批量 SHA-256 与重解码**，`dao finish outputs[]` 仅列 1–4 终交付），整目录清零外置热区 `${LOCAL_WORK_ROOT}/active/<期号>/`；
+  4. **同步删除离线审片软件中该期项目及其本地媒体池/波形播放缓存并实测确认 `0B` 残留**（严禁碰退役旧实例与其他在审工程）；跨队移交走 1s `stat` + `wake=true` 非阻塞两步异步交接（`shi-team-common`）。
 
 ### 四、用完回收表（谁起谁收，经 `dao_backfill` 登记）
 
@@ -87,4 +94,4 @@ derived_from: qi-render-and-review v10；v11 清理已弃用备用剪辑/渲染�
 
 ## 来源与继承
 
-- 挂 `shu-cutting` 下；v5–v8 固化单整片原地换片、2s GOP+faststart、冷热归档与 0B 清场；v9–v10（`DAO-067/069`）抽离私有审片工具、参数化 `<services.broll_api>`；v11 清理已弃用工具行。
+- 挂 `shu-cutting` 下；v5–v12（`DAO-067/069` 等）固化单整片原地换片、2s GOP+faststart、BT.709 `nclx 1/1/1` 与 0B 清场；v13（`DAO-143`）去归档批量 SHA-256，改 `S8 PASS` 整包文件级只读流通态与先解锁再清理。

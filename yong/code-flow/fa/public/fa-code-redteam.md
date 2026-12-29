@@ -8,7 +8,7 @@ uses: [shu-code-security-audit-playbook, shu-code-floor-guard-ratchet, shu-code-
 gates: [G-redteam-verdict, G-floor-guard]
 roles: [质检, 红队]
 use_when: 分期收官封版前、核心状态机/并发/安全边界/代理鉴权/RPC 协议大改后，需要独立深水区排雷、校验安全覆盖与三态裁决、拦 Diff 降标及审设计-代码漂移时
-not_when: 纯静态文案拼写修改或无逻辑变动的配色微调
+not_when: 日常小中单常规代码评审（走 shi-code-team-qa）、纯静态文案拼写修改、无逻辑变动的配色微调或不涉安全边界/协议/并发大改的普通迭代
 problem_types: ["执行/带队方缩窄验收范围导致核心链路漏测", "口头宣称已审但漏面且无覆盖台账", "把未实证猜测硬标高危或给needs_validation贴严重度", "开发偷删断言加消音注释绕过门禁", "实现偏离设计正本却无双向漂移巡检", "红队与开发多轮拉锯死循环"]
 preconditions:
   - 制作方已完成自查与基础单测，且待审分支已过 `dao-code floor-guard`
@@ -16,7 +16,7 @@ preconditions:
   - 已启动与制作方物理隔离的零上下文只读红队会话（条件允许优先异构模型）
   - 待审源码、设计正本、协议 Schema 与活运行态日志均可直接读取
 lifecycle: 在用
-version: 6
+version: 7
 derived_from: 继承自 dao-code-truth；接入纯 C11 dao-code audit-check/drift-check/floor-guard；v6（DAO-105）齐口执行/带队方术语
 ---
 # fa-code-redteam 独立冷盲红队、覆盖台账与设计漂移审计法
@@ -55,7 +55,7 @@ dao-code drift-check --doc <design_doc.md> --repo <dir> --json
 | 攻击面 | 必查要点 | 对应术卡 |
 | --- | --- | --- |
 | 1. RPC 契约与真线缆 | 实发路由、字段名、单层错误信封、敏感帧（`0x04`）与 string ID 类型 | `shu-code-protocol-contract` |
-| 2. 身份归属与双状态锁 | `conv_id` 属主越权；安全锁与业务态正交且安全锁恒优先 | `shu-code-protocol-contract` |
+| 2. 身份归属与双状态锁 | 会话/资源 ID 属主越权；安全锁与业务态正交且安全锁恒优先 | `shu-code-protocol-contract` |
 | 3. 本地代理与沙箱隔离 | Origin/CSRF 令牌、`realpath`+`relative` 防穿越、Install-Script Gate | `shu-code-agent-sandbox` / `shu-code-security-audit-playbook` |
 | 4. C11/FFI/IPC/DoS/数据 | OOB/UAF/FFI 跨界、Local IPC 对端凭证、取消孤儿、衍生副本 ACL 漂移 | `shu-code-security-audit-playbook` / `shu-code-dm-foundation` |
 | 5. 设计-代码双向漂移 | `drift-check` 路径/行号/符号 + Missing/Incomplete/Shortcut/Divergence 4 类语义 | 本法 + `egm-drift-report` |

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # dao 0.2.1 一键构建（dao + dao-code + dao-video）、技能同步、CTest 门禁与原子安装脚本（macOS / Linux）
-# 用法: bash scripts/install.sh [--prefix ~/.local/bin] [--dm-root /path/to/DM] [--skip-build] [--skip-tests] [--skip-dao-code] [--skip-dao-code-tests] [--skip-dao-video] [--skip-dao-video-tests] [--no-vars] [--no-doctor]
+# 用法: bash scripts/install.sh [--prefix ~/.local/bin] [--dm-root /path/to/DM] [--prebuilt-bin <path> --prebuilt-sha256 <sha>] [--skip-build] [--skip-tests] [--skip-dao-code] [--skip-dao-code-tests] [--skip-dao-video] [--skip-dao-video-tests] [--no-vars] [--no-doctor]
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -13,6 +13,8 @@ DM_ROOT_CLI=""
 DM_ROOT_ENV="${DM_ROOT:-}"
 DM_GIT_REPO="${DM_GIT_REPO:-https://github.com/dm-mdz/dm.git}"
 DM_GIT_TAG="${DM_GIT_TAG:-v3.5.4}"
+PREBUILT_BIN=""
+PREBUILT_SHA256=""
 GEN_VARS=1
 SKIP_BUILD=0
 SKIP_TESTS=0
@@ -38,6 +40,22 @@ while [ "$#" -gt 0 ]; do
         exit 1
       fi
       DM_ROOT_CLI="$2"
+      shift 2
+      ;;
+    --prebuilt-bin)
+      if [ "$#" -lt 2 ] || [ -z "${2:-}" ] || [ "${2#-}" != "$2" ]; then
+        echo "[dao install] 错误: --prebuilt-bin 缺少路径参数（示例: --prebuilt-bin /path/to/dao）" >&2
+        exit 1
+      fi
+      PREBUILT_BIN="$2"
+      shift 2
+      ;;
+    --prebuilt-sha256)
+      if [ "$#" -lt 2 ] || [ -z "${2:-}" ] || [ "${2#-}" != "$2" ]; then
+        echo "[dao install] 错误: --prebuilt-sha256 缺少校验和参数（12..64 位 hex）" >&2
+        exit 1
+      fi
+      PREBUILT_SHA256="$2"
       shift 2
       ;;
     --skip-build)
@@ -73,8 +91,9 @@ while [ "$#" -gt 0 ]; do
       shift
       ;;
     -h|--help)
-      echo "用法: bash scripts/install.sh [--prefix <bin_dir>] [--dm-root <dm_path>] [--skip-build] [--skip-tests] [--skip-dao-code] [--skip-dao-code-tests] [--skip-dao-video] [--skip-dao-video-tests] [--no-vars] [--no-doctor]"
+      echo "用法: bash scripts/install.sh [--prefix <bin_dir>] [--dm-root <dm_path>] [--prebuilt-bin <path> --prebuilt-sha256 <sha>] [--skip-build] [--skip-tests] [--skip-dao-code] [--skip-dao-code-tests] [--skip-dao-video] [--skip-dao-video-tests] [--no-vars] [--no-doctor]"
       echo "底座: 优先探测 --dm-root -> \$DM_ROOT -> ../DM -> ../dm -> ../DM_simple（优先 public/ext/CMakeLists.txt），缺省拉取 DM ${DM_GIT_TAG} (${DM_GIT_REPO})"
+      echo "复用: 传入 --prebuilt-bin 与 --prebuilt-sha256（12..64 位 hex）可校验 SHA-256 后跳过重复编译与单测直接原子装机"
       exit 0
       ;;
     *)
@@ -94,6 +113,63 @@ if [ ! -d "${CODE_FLOW_DIR}" ] || [ ! -f "${CODE_FLOW_DIR}/config.toml" ] || [ !
   exit 1
 fi
 echo "[dao install] 默认必装基准研发流就绪: ${CODE_FLOW_DIR}"
+
+compute_sha256_file() {
+  local fpath="$1"
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum "${fpath}" | awk '{print tolower($1)}'
+  elif command -v shasum >/dev/null 2>&1; then
+    shasum -a 256 "${fpath}" | awk '{print tolower($1)}'
+  elif command -v openssl >/dev/null 2>&1; then
+    openssl dgst -sha256 "${fpath}" | awk '{print tolower($NF)}'
+  else
+    echo "[dao install] 错误: 未检测到 sha256sum/shasum/openssl，无法校验 --prebuilt-sha256" >&2
+    return 1
+  fi
+}
+
+# 0b. 可选 Build-Once 预编译二进制 SHA-256 校验复用（同机零重复编译）
+if [ -n "${PREBUILT_SHA256}" ] && [ -z "${PREBUILT_BIN}" ]; then
+  echo "[dao install] 错误: --prebuilt-sha256 必须与 --prebuilt-bin 同时提供" >&2
+  exit 1
+fi
+if [ -n "${PREBUILT_BIN}" ]; then
+  if [ -z "${PREBUILT_SHA256}" ]; then
+    echo "[dao install] 错误: --prebuilt-bin 必须同时提供 --prebuilt-sha256（12..64 位 hex）" >&2
+    exit 1
+  fi
+  EXPECTED_SHA="$(printf '%s' "${PREBUILT_SHA256}" | tr '[:upper:]' '[:lower:]')"
+  EXPECTED_LEN="${#EXPECTED_SHA}"
+  if [ "${EXPECTED_LEN}" -lt 12 ] || [ "${EXPECTED_LEN}" -gt 64 ]; then
+    echo "[dao install] 错误: --prebuilt-sha256 长度非法 '${PREBUILT_SHA256}'（需 12..64 位 hex）" >&2
+    exit 1
+  fi
+  case "${EXPECTED_SHA}" in
+    *[!0-9a-f]*)
+      echo "[dao install] 错误: --prebuilt-sha256 包含非十六进制字符 '${PREBUILT_SHA256}'" >&2
+      exit 1
+      ;;
+  esac
+  if [ ! -f "${PREBUILT_BIN}" ]; then
+    echo "[dao install] 错误: 未找到预编译二进制文件 ${PREBUILT_BIN}" >&2
+    exit 1
+  fi
+  ACTUAL_SHA="$(compute_sha256_file "${PREBUILT_BIN}")"
+  if [ -z "${ACTUAL_SHA}" ]; then
+    echo "[dao install] 错误: 计算预编译二进制 SHA-256 失败: ${PREBUILT_BIN}" >&2
+    exit 1
+  fi
+  case "${ACTUAL_SHA}" in
+    "${EXPECTED_SHA}"*) ;;
+    *)
+      echo "[dao install] 错误: 预编译二进制 SHA-256 不匹配: ${PREBUILT_BIN} (expected prefix=${EXPECTED_SHA}, actual=${ACTUAL_SHA})" >&2
+      exit 1
+      ;;
+  esac
+  echo "[dao install] 复用已校验预编译 dao 二进制: ${PREBUILT_BIN} (sha256=${ACTUAL_SHA:0:12})"
+  SKIP_BUILD=1
+  SKIP_TESTS=1
+fi
 
 HAS_DAO_CODE=0
 if [ "${SKIP_DAO_CODE}" -eq 0 ] && [ -f "${DAO_CODE_SRC_DIR}/CMakeLists.txt" ]; then
@@ -211,10 +287,18 @@ if [ "${SKIP_BUILD}" -eq 0 ]; then
   fi
 fi
 
-BUILT_BIN="${BUILD_DIR}/dao"
-if [ ! -x "${BUILT_BIN}" ]; then
-  echo "[dao install] 错误: 未找到编译产物 ${BUILT_BIN}" >&2
-  exit 1
+if [ -n "${PREBUILT_BIN}" ]; then
+  BUILT_BIN="${PREBUILT_BIN}"
+  if [ ! -f "${BUILT_BIN}" ]; then
+    echo "[dao install] 错误: 未找到预编译产物 ${BUILT_BIN}" >&2
+    exit 1
+  fi
+else
+  BUILT_BIN="${BUILD_DIR}/dao"
+  if [ ! -x "${BUILT_BIN}" ]; then
+    echo "[dao install] 错误: 未找到编译产物 ${BUILT_BIN}" >&2
+    exit 1
+  fi
 fi
 
 BUILT_DAO_CODE=""
@@ -313,7 +397,7 @@ run_clean_dao_env() {
     unset ANTIGRAVITY_CONVERSATION_ID ANTIGRAVITY_TRAJECTORY_ID ANTIGRAVITY_APP_DATA_DIR \
       CODEX_THREAD_ID CODEX_SESSION_ID OPENCODE_SESSION_ID \
       DAO_TRANSCRIPT_PATH DAO_FLOW DAO_ROOT DAO_ORCHESTRATOR \
-      DAO_HUB_URL DAO_HUB_TOKEN DAO_HUB_TOKEN_FILE
+      DAO_HUB_URL DAO_HUB_TOKEN DAO_HUB_TOKEN_FILE DAO_HOME_OVERRIDE
     local v
     for v in "${!BOTFLOW_@}"; do
       unset "${v}"
@@ -322,17 +406,35 @@ run_clean_dao_env() {
   )
 }
 
-# 5. 运行 CTest 门禁（位于技能同步之后、替换已装二进制之前；隔离调用方宿主会话探测、流与 BotFlow 变量防污染单测）
+run_clean_dao_env_isolated_home() {
+  (
+    local clean_local_dir clean_home_dir
+    clean_local_dir="$(mktemp -d "${TMPDIR:-/tmp}/dao_clean_local.XXXXXX")"
+    clean_home_dir="$(mktemp -d "${TMPDIR:-/tmp}/dao_clean_home.XXXXXX")"
+    trap 'rm -rf "${clean_local_dir}" "${clean_home_dir}"' EXIT
+    unset ANTIGRAVITY_CONVERSATION_ID ANTIGRAVITY_TRAJECTORY_ID ANTIGRAVITY_APP_DATA_DIR \
+      CODEX_THREAD_ID CODEX_SESSION_ID OPENCODE_SESSION_ID \
+      DAO_TRANSCRIPT_PATH DAO_FLOW DAO_ROOT DAO_ORCHESTRATOR \
+      DAO_HUB_URL DAO_HUB_TOKEN DAO_HUB_TOKEN_FILE
+    local v
+    for v in "${!BOTFLOW_@}"; do
+      unset "${v}"
+    done
+    DAO_LOCAL_DIR="${clean_local_dir}" DAO_HOME_OVERRIDE="${clean_home_dir}" "$@"
+  )
+}
+
+# 5. 运行 CTest 门禁（位于技能同步之后、替换已装二进制之前；隔离调用方宿主会话探测、流、BotFlow 与家目录防污染单测）
 if [ "${SKIP_BUILD}" -eq 0 ] && [ "${SKIP_TESTS}" -eq 0 ]; then
   echo "[dao install] 运行 dao CTest 套件..."
-  run_clean_dao_env ctest --test-dir "${BUILD_DIR}" --output-on-failure
+  run_clean_dao_env_isolated_home ctest --test-dir "${BUILD_DIR}" --output-on-failure
   if [ "${HAS_DAO_CODE}" -eq 1 ] && [ "${SKIP_DAO_CODE_TESTS}" -eq 0 ]; then
     echo "[dao install] 运行 dao-code CTest 套件..."
-    run_clean_dao_env ctest --test-dir "${DAO_CODE_BUILD_DIR}" --output-on-failure
+    run_clean_dao_env_isolated_home ctest --test-dir "${DAO_CODE_BUILD_DIR}" --output-on-failure
   fi
   if [ "${HAS_DAO_VIDEO}" -eq 1 ] && [ "${SKIP_DAO_VIDEO_TESTS}" -eq 0 ]; then
     echo "[dao install] 运行 dao-video CTest 规则套件（test_vid_rules；test_vid_integ 待 dao-video 适配 0.2.1 ti/config.toml 沙箱）..."
-    run_clean_dao_env ctest --test-dir "${DAO_VIDEO_BUILD_DIR}" -R "^test_vid_rules$" --output-on-failure
+    run_clean_dao_env_isolated_home ctest --test-dir "${DAO_VIDEO_BUILD_DIR}" -R "^test_vid_rules$" --output-on-failure
   fi
 fi
 
@@ -420,9 +522,32 @@ if [ -e "${REPO_ROOT}/.git" ] && command -v git >/dev/null 2>&1; then
   echo "[dao install] 已配置 git core.hooksPath = .githooks"
 fi
 
-# 9. 全流卡库检查与环境体检
+# 9. 全流卡库检查、同机宿主规则同步/审计与环境体检
 echo ""
 run_clean_dao_env "${PREFIX}/dao" --root "${REPO_ROOT}" check --all-flows
+SYNC_JSON_OUT="$(run_clean_dao_env "${PREFIX}/dao" inject-agents --sync-hosts --json)" || {
+  rc=$?
+  echo "${SYNC_JSON_OUT}" >&2
+  echo "[dao install] 错误: dao inject-agents --sync-hosts 失败 (exit=${rc})" >&2
+  exit "${rc}"
+}
+SYNC_UPDATED="$(printf '%s' "${SYNC_JSON_OUT}" | sed -n 's/.*"updated"[[:space:]]*:[[:space:]]*\([0-9][0-9]*\).*/\1/p' | head -n 1)"
+SYNC_BLK_SHA="$(printf '%s' "${SYNC_JSON_OUT}" | sed -n 's/.*"block_sha12"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1)"
+SYNC_OUT_SHA="$(printf '%s' "${SYNC_JSON_OUT}" | sed -n 's/.*"outside_sha12"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1)"
+SYNC_DETAIL="$(printf '%s' "${SYNC_JSON_OUT}" | sed -n 's/.*"detail"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1)"
+[ -n "${SYNC_UPDATED}" ] || SYNC_UPDATED=0
+echo "OK  sync-hosts (${SYNC_DETAIL:-ok}, block_sha12=${SYNC_BLK_SHA}, outside_sha12=${SYNC_OUT_SHA})"
+if [ "${SYNC_UPDATED}" -gt 0 ] && [ -n "${SYNC_OUT_SHA}" ] && [ "${SYNC_OUT_SHA}" != "e3b0c44298fc" ]; then
+  echo "========================================================================"
+  echo "[ACTION_REQUIRED: AGENTS_RECONCILE]"
+  echo "Host AGENTS.md managed dao block updated (updated=${SYNC_UPDATED}, block_sha12=${SYNC_BLK_SHA}, outside_sha12=${SYNC_OUT_SHA})."
+  echo "User custom rules exist outside the dao block; never silently delete them,"
+  echo "and do not leave duplicate or conflicting instructions across the boundary."
+  echo "Next step: ask your AI agent to reconcile & merge outside-block user rules"
+  echo "with the updated dao block, and confirm any ambiguous conflicts with the user."
+  echo "========================================================================"
+fi
+run_clean_dao_env "${PREFIX}/dao" inject-agents --host-audit
 
 if [ "${NO_DOCTOR}" -eq 0 ]; then
   echo ""

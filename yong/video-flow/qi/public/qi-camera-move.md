@@ -14,8 +14,8 @@ preconditions:
   - 全屏图形的相机推已写在本期 lib<期>.jsx（camPush）
   - 有意的静止段已在编导脚本里写明
 lifecycle: 在用
-version: 3
-derived_from: qi-camera-move v2；v3（DAO-067）清除公卡私有审片/装配软件名，改为通用离线装配台表述
+version: 4
+derived_from: qi-camera-move v3；沉淀亚像素平滑运镜（chroma 抽样前浮点裁切）、外置频道 push_pct 配置与 RGB/遮罩同仿射矩阵契约
 ---
 # qi-camera-move 运镜
 
@@ -27,6 +27,7 @@ derived_from: qi-camera-move v2；v3（DAO-067）清除公卡私有审片/装配
 4. 成片跑 video_motion.py 查 >2 s 静止和运动突变
 5. 核对同段相邻镜头推镜方向、速度不打架
 6. 低清源慢推后看糊有没有被放大
+7. 脚本化平滑推摇优先走亚像素浮点裁切（`frame_motion.py`），读频道配置 `push_pct` 且对 RGB 与可选 `.gray` 遮罩套同一仿射矩阵 `M(f)`
 
 ## 做法
 
@@ -54,10 +55,15 @@ derived_from: qi-camera-move v2；v3（DAO-067）清除公卡私有审片/装配
 
 **检查**：`engine_root/tools/qa/video_motion.py 成片.mp4` 查连续静止超过 2 秒的段落和运动突变（例：“5:22–5:35 连续 12 秒几乎不动”）。有意的静止要在编导脚本里事先写明。
 
+**亚像素平滑推摇与外置频道配置（`${RUNTIME_ROOT}/tools/vtools_v1/frame_motion.py`）**
+- **亚像素浮点裁切防 2px 抖动**：脚本做平移/慢推时，须在 `4:2:0` 色度抽样**之前**用浮点窗口裁切（如 `cv2.getRectSubPix`）消除整数像素步进造成的 2px 抽搐锯齿。
+- **外置 `push_pct` 策略**：各素材类型的推进幅度从频道 JSON 配置读取（例：动画/字卡 `0`，实拍/口播按频道策略可配 `0.022–0.032` 或定住），取代在 `xmlgrade.py` 中硬编码常量。
+- **RGB 与遮罩同仿射对齐**：带人物抠像遮罩（`.gray`）的镜头须对 RGB 画面与遮罩施加**完全一致的逐帧仿射矩阵 `M(f)`**，确保前后景合成零错位漂移。
+
 **已知坑**
 - 慢推会把低清源的糊一起放大（720×576 一类片源尤其明显，见 [qi-upscale](qi-upscale.md)）。裁台标、裁字在取源时已烘进素材，推镜只在其上放大，不会露出裁掉的内容。
 - 达芬奇接口能否直接写缩放关键帧没核实过；现在走 XML 导入，导入后关键帧在。
-- 已知写死：推镜速度写在 `xmlgrade.py` 里（1.5%/s、0.5%/s、8 s 门槛），没有本机路径问题；改成从风格配置读在下一期试行时做（用户 2026-11-02 21:33 定）。
+- 旧 `xmlgrade.py` 仍有历史常量（1.5%/s、0.5%/s、8 s 门槛）；新脚本一律从频道 JSON 配置读 `push_pct`（机制与频道策略分离）。
 
 ## 做到什么算好
 
@@ -76,7 +82,7 @@ derived_from: qi-camera-move v2；v3（DAO-067）清除公卡私有审片/装配
 ## 来源与继承
 
 - 2.0 `qi/public/tool-cards/camera-move.md`（v2）与 hfz45 `xmlgrade.py`、006 `lib6.jsx` 的 `camPush`。
-- v3（`DAO-067`）：清理公卡私有软件名，统一为通用离线装配台表述。
+- v3（`DAO-067`）：清理公卡私有软件名，统一为通用离线装配台表述；v4：沉淀 `frame_motion.py` 亚像素浮点裁切、外置 `push_pct` 频道配置与 RGB/遮罩同仿射对齐契约。
 
 ## 原则
 

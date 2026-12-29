@@ -12,8 +12,8 @@ preconditions:
   - 当前目录为目标业务或底座仓库根目录，本机配置已指明工具路径
   - 测试运行目录与用户真实配置目录已物理隔离
 lifecycle: 在用
-version: 11
-derived_from: 跨栈门禁、内存护栏与复核正本；v10（DAO-100）；v11（DAO-105）对齐 trunk 祖先门禁与批次术语（保留 5 档行数与五防线唯一正本）
+version: 13
+derived_from: 跨栈门禁与复核正本；v11–v13（DAO-105/142/144）祖先门禁、4 项硬拦与 [SPRINT_AUTH=GRANTED] 确定性判定
 ---
 # qi-code-build-gates 跨栈静态门禁、泄密扫描与交付一键复核工具集
 
@@ -52,7 +52,7 @@ derived_from: 跨栈门禁、内存护栏与复核正本；v10（DAO-100）；v1
 | 前端单测实图 | `pnpm run fe:test`、`node tool/verify/verify_html.mjs` | Vitest 单测；真实 Chrome 点击截图 + 0 JS 报错 | 全绿 + 0 Error |
 | Flutter 强检 | `cd mobile && dart analyze --fatal-infos && flutter test` | Dart 静态强检（含 info）与移动端单测 | `No issues found!` + 全绿 |
 | 泄密与假数据 | `node tool/scan_release.mjs` | 密钥、凭证、个人配置、生产目录 fixture 与路径泄漏 | `PASS: 0 findings` |
-| 独立 QA 复核 | `dao-code verify --cwd . --require-ancestor origin/trunk --max-worktrees <K> --cmd "<命令>" --out <产物> --report-out <json>` | 防旧包回滚与工作区超额/僵尸、验 commit/净区、重跑门禁、算 SHA-256 | `exit 0` / `RESULT: PASS` |
+| 独立 QA 复核 | `dao-code verify --cwd . --require-ancestor origin/trunk --max-worktrees <5|7> --cmd "<命令>" --out <产物> --report-out <json>` | 防旧包回滚与工作区超额/僵尸、验 commit/净区、重跑门禁、算 SHA-256 | `exit 0` / `RESULT: PASS` |
 | `dao` 开源门禁 | `dao --root "$DAO_ROOT" oss-check` / `oss-export <dest>` | 三档边界、零硬编码路径与密钥扫描（见 `qi-ti-oss-gate`） | `findings=0` |
 | 架构打包门禁 | `python3 tools/check_arch.py --all` / `--check-packaging <os>` | 分层依赖、表读写隔离、敏感帧、零业务缓存、双阶段 SHA-256 打包与白名单 diff | `exit 0` |
 | 降熵死码闭环 | `check_arch.py --report-bloat` + 零引用/级联扫描 | 膨胀报表、动态导入/barrel/路由零生产引用死文件与级联探测 + 反寄养硬拦（详做法四.5） | `exit 0`（0 死码/0 寄养） |
@@ -89,6 +89,19 @@ derived_from: 跨栈门禁、内存护栏与复核正本；v10（DAO-100）；v1
 4. **横向压行拦截**：拦截单行多声明/多语句、结构体多成员挤一行或删空行凑行数的假瘦身，配合 `clang-format` 一致性检查与 `dao-code floor-guard` `crammed-line` 文件级棘轮阻断。
 5. **反寄养与降熵闭环拦截**：① diff 级由 `dao-code floor-guard` Cat 7 拦避线寄养注释（`foster-line-cap-comment`，`ERROR` 棘轮）与机械切片名（`mechanical-part-filename`，`WARN`/`--strict` `ERROR`）；② 仓级由 `tools/check_arch.py` 扫跨文件高耦合寄养函数，按域/复杂度拆；③ 降熵闭环（仅适用多轮迭代中大型工程定期联跑）：`--report-bloat` 膨胀报表 + 零生产引用死文件扫描（动态导入/barrel/路由+级联孤儿二次探测；删只测死码陈旧测试前必先迁唯一安全/生命周期断言至活测试，见 `fa-code-de-entropy-triage`）+ 反寄养硬拦；*豁免一次性原型与显式公共 SDK 导出入口*。
 
+### 五、研发流引擎 4 项机械硬拦与阴阳豁免（`DAO-142` 正本）
+
+仅 `yong/code-flow/config.toml` `[gate]` 启用（非研发流全关 `0/false`）：`max_active_carriages=5`（`max_active_carriages_sprint=9`）、`max_worktrees=5`（`max_worktrees_sprint=7`，`1+3/5+1 wt-qc`，禁按人放宽）、`max_integration_branches=1`、`rc_cut_train_limit=3`（`rc_cut_train_limit_sprint=5`）、`tracker_check_on_start=true`（`tracker_timeout_ms=1500`）、`s5a_merge_backlog_limit=2`、`verify_worktree_cleanup_on_finish=true`。
+
+| 门禁 | 机械判定 | 错误码（`DAO_ERR_GATE`）与告警 |
+| --- | --- | --- |
+| **G1 车厢/区/支** | `start-task` 施工态：车厢 `>5`（Boss `S-*` 升 `9`）；`worktree` `prunable>0` 或非裸 `>K`（`K=5|7`，1 车次 1 共享区、禁按人/单/返修/SHA）；未合 `proj/*`/`*-int` `>1` | `[GATE1_ACTIVE_CARRIAGE_CAP]` / `[GATE1_WORKTREE_QUOTA]` / `[GATE1_INTEGRATION_BRANCH_CAP]`；第 2 条 P0 `[GATE_P0_WIP_EXCEEDED]` |
+| **G2 3/5 车闸** | `start-task` 计发版后外部过 S5a 未出包 `episode` `>=3`（Boss `S-*` 升 `5`，满 5 仍拦）；同 `episode` 加车厢不拦 | `[GATE2_RC_CUT_WATERGATE]`（放行合流/发版/清理、`rework_of`、首条 P0） |
+| **G3 左移查单** | `start-task`（`1500ms`）+`commit-msg`（`1.5s`，详 `fa-code-branch-issue-merge`）：`404`/`ok:false`、S5a 返修无单或仍 `NEW` 拒 | `[GATE3_REWORK_MISSING_TRACKER_KEY]` / `[GATE3_TRACKER_ISSUE_NOT_FOUND]` / `[GATE3_TRACKER_STATUS_STILL_NEW]`；离线 `TRACKER_UNREACHABLE`（`DAO_STRICT_TRACKER=1` 报 `[GATE3_TRACKER_UNREACHABLE]`） |
+| **G4 积压与清区** | `start-task` 同 `episode` S5a 未合 `>=2` 拦；`finish` 合流/发版/清理验 `prunable==0` 且 `<=K`（`5|7`，submodule 用 `remove --force && prune`） | `[GATE4_S5A_MERGE_BACKLOG]` / `[GATE4_WORKTREE_CLEANUP_INCOMPLETE]`；普通编码仅 `WORKTREE_HYGIENE_WARN` |
+
+- **7 类阴阳豁免**：① 非 Git 跳 1b/1c/4b；② 只读/设计/测审（`S0..S3`/`U0`/`U1`/`U3`/`U4`/`U4b`/`S5a`/`QA`/`QC`/`role=质检`）免；③ 合流/发版/清理（`S5b`/`S6`/`S7`/`U5`）免 G1/G2/G4a、验 G4b；④ `rework_of` 免 G1/G2/G4a、检 G3；⑤ 首条 P0（`WIP<=1`）免 G1/G2/G4a、第 2 条报 `[GATE_P0_WIP_EXCEEDED]`；⑥ Boss `S-*` 经 AI 判带 `[SPRINT_AUTH=GRANTED]` 升 `5->9`/`3->5`/`5->7`（满拦、不免 G3/G4b；C11 禁猜词，模糊语义走提示词或 `BF-868`，详 `fa-ti-revise`）；⑦ 非 `code-flow` 关。
+
 ## 做到什么算好
 
 - 合入主干前涉及门禁全部 `exit 0`，独立 QA `verify_claims` 输出 `RESULT: PASS`。
@@ -106,4 +119,4 @@ derived_from: 跨栈门禁、内存护栏与复核正本；v10（DAO-100）；v1
 ## 来源与继承
 
 - 挂 `shu-code-dm-foundation` / `shu-code-worktree-merge` / `shu-code-protocol-contract` / `shu-code-ui-render-gate` / `shu-code-cli-multidevice-qa` / `shu-code-mobile-flutter-release` 下，引用 `qi-ti-oss-gate`。
-- v3–v10（`DAO-089`/`092`/`DAO-094`/`100`）补 5 档行数、倒挂对账、分层快验、白名单、五防线、`--report-bloat`/死码闭环与 `verify` 祖先/工作区定额门禁。
+- v3–v13（`DAO-089`/`092`/`DAO-094`/`100`/`142`/`144`）补 5 档行数、五防线、`verify`、4 项硬拦与 `[SPRINT_AUTH=GRANTED]`。

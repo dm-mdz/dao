@@ -4,7 +4,7 @@ layer: 法
 mode: 固定
 title: 宏观 QA 度量审计与总控定责双闭环反哺法
 parent: [dao-code-arch]
-uses: [fa-ti-judge, fa-ti-revise, shu-code-deep-module-simplify]
+uses: [fa-ti-judge, fa-ti-revise]
 gates: [G-macro-qa-budget]
 roles: [质检, 红队]
 use_when: 任何功能批次收口、阶段合流或架构瘦身前，需通过宏观工程指标（代码量预算、跨端重复度、测试比、1% 特例膨胀、门禁反钻空子）与 5 分钟人眼穿刺抽检拦截微观失控并定责反哺道时
@@ -15,8 +15,8 @@ preconditions:
   - 存在独立于编码实现的宏观统计脚本或黑盒 QA 审计视角
   - 总控（主智能体）可同时查阅设计文档（LLD/T5）与实际产物以居中定责
 lifecycle: 在用
-version: 5
-derived_from: 继承自 dao-code-arch；v4（DAO-092）Goodhart 五防线；v5（DAO-105）齐口执行方与批次术语并收五防线细则指向 qi-code-build-gates
+version: 8
+derived_from: 继承自 dao-code-arch；v4–v6（DAO-092/105/145）；v7（DAO-146 / G1228-224349-2 / S1228-062030）固化三阶质量漏斗与条件 1b 基线减法审计
 ---
 # fa-code-macro-qa-audit 宏观 QA 度量审计与总控定责双闭环反哺法
 
@@ -30,8 +30,12 @@ derived_from: 继承自 dao-code-arch；v4（DAO-092）Goodhart 五防线；v5�
    - **1% 特例膨胀**：为边角新建独立子系统/线程池/临时文件机制而非 3 行上限 + UI 提示 → 打回；
    - **门禁反钻空子（五防线）、旧门禁倒挂与 99% 主路径先锁**：命中 `qi-code-build-gates` Goodhart 五防线（入口外溢、`> 95%` 擦线机械劈裂、跨层裸读、横向压行 `crammed-line`、反寄养伪拆分 `foster-split`）或 `arch_line_whitelist.json` 审计失真、本地旧门禁与新规倒挂，或 1% 重模块挤占前批次把 99% 核心挤到末批 → 打回；**静态全绿后必补 5 分钟 Top-N 大文件与跨层边界人眼穿刺抽检**。
 3. **总控居中定责（禁扯皮）**：总控对照 LLD/T5 与代码在唯一责任方间定责——**设计方**（漏查底座、把 1% 写进必做、未规划共享层、未同步更新本地旧门禁或排批倒挂）vs **执行方**（私造轮子、粘贴、机械劈裂/横向压行/外溢凑绿、盲堆防卫或灌水单测）。
-4. **强制双闭环**：先眼前止血（瘦身/合并/重排/更新旧门禁重过宏观 QA），再 3 行根因反哺「道」（经 `fa-ti-judge` + `fa-ti-revise` 提提案或下沉自动脚本）。
+4. **强制双闭环与缺陷逃逸相含率（PCE）反哺**：先眼前止血（瘦身/合并/重排/更新旧门禁重过宏观 QA），再 3 行根因反哺「道」（经 `fa-ti-judge` + `fa-ti-revise` 提提案或下沉自动脚本）。分期收口时按 `shu-code-tc-tracker` 的 `injected_stage=S1|S2|S4|S5a|ENV` 聚合 S5b/上线后逃逸的 P0/P1 缺陷分布（纯枚举统计）；同一注入阶段连逃 `≥ 2` 次须定向加固对应前置关口（如 S2 设计核查或 S4 静态门禁），而非靠 S5b 人肉兜底。
 5. **双侧防翻偏**：禁为压行数压成难懂天书或删必要错误处理；算法密集模块按实报备。
+6. **三阶质量漏斗（`S1228-062030`，禁拿物理真机当第一道筛子）**：中大型 `S5b` 封箱与重构不另设平行大阶段，须按三阶递进：
+   - **第 1 阶（只读表格式走读 + 条件 1b 基线减法）**：测试前交机核走读表 `req_id | file:line | PRESENT/MISSING/DRIFT | 处置`（禁散文总结）；命中条件时补 **1b 基线减法**（对照上个已发布 Tag/Commit `git diff` 清退无必要改动、未要求动效与僵尸码并还原）；
+   - **第 2 阶（确定性动态回归）**：复用 `shu-code-prepack-funnel-soak` `T0/T1` 自动回归；**第 3 阶（物理真机 `L3-live`）**：第 1、2 阶全绿后再进 `fa-code-verify` 真机实操。
+   - **硬豁免**：三阶漏斗仅适用 `scale=medium|large` 的 `S5b`/重构，`small`/`[tiny-hotfix]`/`S5a`（`<=15m`）100% 豁免；1b 基线减法仅在 `scale=large` 重构或相对已发布基线 `>=20` 文件改动时触发，0→1 绿地项目 100% 豁免（`S1228-051220`）。
 
 ## 执行清单
 
@@ -62,6 +66,7 @@ derived_from: 继承自 dao-code-arch；v4（DAO-092）Goodhart 五防线；v5�
 - **责任方**：设计方 / 执行方（总控裁定）
 - **眼前止血**：删减/合并/重排/更新旧门禁了哪些模块，代码量从 X 行压至 Y 行
 - **反哺进道**：根因是什么 → 已提治理单更新卡 `<card_id>` 或新增自动审计脚本 `<script>`
+- **逃逸归因（PCE，有 S5b/线上 P0/P1 逃逸时填）**：`injected_stage=<S1|S2|S4|S5a|ENV>` → 已加固前置关口 `<gate/card>`
 
 ## 做到什么算好
 
@@ -77,4 +82,4 @@ derived_from: 继承自 dao-code-arch；v4（DAO-092）Goodhart 五防线；v5�
 
 ## 来源与继承
 
-- 挂 `dao-code-arch`，联动 `fa-ti-judge`、`fa-ti-revise`、`shu-code-deep-module-simplify`、`qi-code-build-gates`；v2 补门禁反钻空子、99% 先锁与 5 分钟人眼穿刺抽检；v3（`DAO-068`）补 Goodhart 第 4 防线横向压行与本地旧门禁倒挂定责；v4（`DAO-092`）升格 Goodhart 五防线，接入 `foster-split` 反寄养伪拆分与 `arch_line_whitelist.json` 审计核验。
+- 挂 `dao-code-arch`，联动 `fa-ti-judge`、`fa-ti-revise`、`qi-code-build-gates`；v2 补门禁反钻空子、99% 先锁与 5 分钟人眼穿刺抽检；v3（`DAO-068`）补 Goodhart 第 4 防线横向压行与本地旧门禁倒挂定责；v4（`DAO-092`）升格 Goodhart 五防线，接入 `foster-split` 反寄养伪拆分与 `arch_line_whitelist.json` 审计核验。

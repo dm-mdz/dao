@@ -336,11 +336,23 @@ static void dao__test_bucket_a_gates(dm_io dao_ctx_st *pstCtx, dm_in const char 
   eRc = dao__call_tool(pstCtx, &stQc, "dao_review", stArgs.pcData, &stOut, &stErr);
   CHECK(DAO_ERR_GATE == eRc, "A-10 blocks passing severe review");
 
+  /* DAO-144 A-5: free-text note with bottom_line word must NOT false-positive; explicit bottom_line_hit=true blocks */
   dao_sb_clear(&stArgs);
-  (void)dao_sb_appendf(&stArgs, "{\"task\":\"%s\",\"pass\":true,\"note\":\"存在版权风险但先放过\"}",
-                       acT1);
+  (void)dao_sb_appendf(
+      &stArgs,
+      "{\"task\":\"%s\",\"pass\":true,\"bottom_line_hit\":true,\"note\":\"hit copyright\"}",
+      acT1);
   eRc = dao__call_tool(pstCtx, &stQc, "dao_review", stArgs.pcData, &stOut, &stErr);
-  CHECK(DAO_ERR_GATE == eRc, "A-10 blocks passing bottom_line via pass alias");
+  CHECK(DAO_ERR_GATE == eRc, "A-10 blocks passing bottom_line_hit=true via pass alias");
+
+  dao_sb_clear(&stArgs);
+  (void)dao_sb_appendf(
+      &stArgs,
+      "{\"task\":\"%s\",\"pass\":true,\"note\":\"verified 0 \xe7\x89\x88\xe6\x9d\x83\xe9\xa3\x8e\xe9\x99\xa9\"}",
+      acT1);
+  eRc = dao__call_tool(pstCtx, &stQc, "dao_review", stArgs.pcData, &stOut, &stErr);
+  CHECK(DAO_ERR_OK == eRc,
+        "DAO-144 A-5 free-text review.note mentioning bottom_line word no longer false-positives");
 
   /* A-6: tamper output -> review detects fingerprint_changed:true */
   dao__write_str_file(stArtPath.pcData, "TAMPERED render bytes v2");
@@ -3240,28 +3252,28 @@ static void dao__test_dao088_review_and_select_chain(void)
     CHECK(DAO_ERR_GATE == dao__call_tool(pstCtx, &stQc, "dao_review", stArgs.pcData, &stOut, &stErr),
           "DAO-088 A-10 rejects PASS when problems[0].answers.bottom_line is non-empty");
 
-    /* A-10 neg 3: problems[1].phenomenon hits bottom_line keyword must block PASS */
+    /* A-10 neg 3 (DAO-144 A-5): problems[1].bottom_line_hit=true must block PASS */
     dao_sb_clear(&stArgs);
     (void)dao_sb_appendf(
         &stArgs,
         "{\"task\":\"%s\",\"verdict\":\"通过\",\"rating\":4,\"problems\":["
         "{\"phenomenon\":\"普通问题\",\"reason\":\"卡里没写\"},"
-        "{\"phenomenon\":\"发现密钥泄漏风险\",\"reason\":\"没照卡做\"}]}",
+        "{\"phenomenon\":\"发现密钥泄漏风险\",\"reason\":\"没照卡做\",\"bottom_line_hit\":true}]}",
         acT1);
     CHECK(DAO_ERR_GATE == dao__call_tool(pstCtx, &stQc, "dao_review", stArgs.pcData, &stOut, &stErr),
-          "DAO-088 A-10 rejects PASS when problems[1].phenomenon mentions bottom_line keyword");
+          "DAO-144 A-10 rejects PASS when problems[1].bottom_line_hit=true");
 
-    /* A-10 pos: benign problems[] allows PASS */
+    /* A-10 pos (DAO-144 A-5): free-text phenomenon mentioning bottom_line word passes cleanly */
     dao_sb_clear(&stArgs);
     (void)dao_sb_appendf(
         &stArgs,
         "{\"task\":\"%s\",\"verdict\":\"通过\",\"rating\":4,\"problems\":["
-        "{\"phenomenon\":\"排版微调\",\"reason\":\"卡里没写\",\"level\":\"小\","
+        "{\"phenomenon\":\"已确认无密钥泄漏风险\",\"reason\":\"卡里没写\",\"level\":\"小\","
         "\"answers\":{\"visible\":\"可复现\",\"scope\":\"局部\",\"bottom_line\":\"无\","
         "\"card_itself\":true}}]}",
         acT1);
     CHECK(DAO_ERR_OK == dao__call_tool(pstCtx, &stQc, "dao_review", stArgs.pcData, &stOut, &stErr),
-          "DAO-088 A-10 allows PASS for benign minor problems[]");
+          "DAO-144 A-10 allows PASS for free-text phenomenon without structured bottom_line");
 
     /* Repeat off-script in problems[1]: seed open off-script on shu-r88 via T2, then hit in T3 problems[1] */
     CHECK(DAO_ERR_OK ==
@@ -5247,6 +5259,286 @@ static void dao__test_dao134_delivery_brief(void)
   return;
 }
 
+static void dao__test_usage_explicit_closed_no_fallback(void)
+{
+  dao_sb_st stRoot;
+  dao_sb_st stP;
+  dao_sb_st stOut;
+  dao_sb_st stArgs;
+  dao_sb_st stArt;
+  dao_ctx_st *pstCtx = NULL;
+  dao_ctx_st *pstTiCtx = NULL;
+  dao_actor_st stPostA;
+  dao_actor_st stPostB;
+  dao_actor_st stPostEmpty;
+  dao_actor_st stDir;
+  dao_error_st stErr;
+  dao_err_code_et eRc = DAO_ERR_OK;
+  char acClosed[128];
+  char acAbandoned[128];
+  char acWait[128];
+  char acOpenA[128];
+  char acOpenB[128];
+  char acDirTi[128];
+
+  dao__make_tmp_path("dao_usage_nofallback", &stRoot);
+  dao_sb_init(&stP);
+  dao_sb_init(&stOut);
+  dao_sb_init(&stArgs);
+  dao_sb_init(&stArt);
+  (void)dao_sb_appendf(&stP, "%s/ti/config.toml", stRoot.pcData);
+  dao__write_str_file(stP.pcData,
+                      "[storage]\ngit_commit = false\n[gate]\nepisode_pattern = \"\"\n");
+  dao_sb_clear(&stP);
+  (void)dao_sb_appendf(&stP, "%s/ti/dao/public/dao-ti-a.md", stRoot.pcData);
+  dao__write_str_file(stP.pcData,
+                      "---\nid: dao-ti-a\nlayer: 道\ntitle: 测试体道卡\nparent: []\nuses: []\n"
+                      "use_when: 测试\nnot_when: 无\nproblem_types: [测试]\n"
+                      "preconditions: [前提一]\nlifecycle: 在用\nversion: 1\n---\n"
+                      "# 测试体道卡\n## 执行清单\n- [ ] 检查项一\n");
+  dao_sb_clear(&stP);
+  (void)dao_sb_appendf(&stP, "%s/yong/test-flow/dao/public/dao-a.md", stRoot.pcData);
+  dao__write_str_file(stP.pcData,
+                      "---\nid: dao-a\nlayer: 道\ntitle: 测试道卡\nparent: []\nuses: []\n"
+                      "use_when: 测试\nnot_when: 无\nproblem_types: [测试]\n"
+                      "preconditions: [前提一]\nlifecycle: 在用\nversion: 1\n---\n"
+                      "# 测试道卡\n## 执行清单\n- [ ] 检查项一\n");
+  (void)dao_sb_appendf(&stArt, "%s/out.txt", stRoot.pcData);
+  dao__write_str_file(stArt.pcData, "ok\n");
+
+  dao__make_actor(&stPostA, DAO_ROLE_POST, "编导·A", DM_FALSE);
+  dao__make_actor(&stPostB, DAO_ROLE_POST, "编导·B", DM_FALSE);
+  dao__make_actor(&stPostEmpty, DAO_ROLE_POST, "编导·空", DM_FALSE);
+  dao__make_actor(&stDir, DAO_ROLE_DIRECTOR, "总监", DM_FALSE);
+
+  eRc = dao_ctx_open(stRoot.pcData, "test-flow", &pstCtx, &stErr);
+  CHECK((DAO_ERR_OK == eRc) && (NULL != pstCtx), "DAO-138 usage ctx open succeeds");
+  if (NULL != pstCtx)
+  {
+    /* Setup 1: waiting sibling task T_wait (initial watermark 139688 / 139688 / 0) */
+    CHECK(DAO_ERR_OK ==
+              dao__call_tool(pstCtx, &stPostA, "dao_start_task",
+                             "{\"episode\":\"ep-u138\",\"subtask\":\"等待任务\",\"goal\":\"测等待任务不被覆盖\",\"kind\":\"固定\"}",
+                             &stOut, &stErr),
+          "DAO-138 start T_wait");
+    dao__extract_str_field(stOut.pcData, "task", acWait, sizeof(acWait));
+    dao_sb_clear(&stArgs);
+    (void)dao_sb_appendf(&stArgs,
+                         "{\"task\":\"%s\",\"current_context\":139688,\"peak_context\":139688,\"compact_count\":0,\"turns\":12}",
+                         acWait);
+    CHECK(DAO_ERR_OK == dao__call_tool(pstCtx, &stPostA, "dao_usage", stArgs.pcData, &stOut, &stErr),
+          "DAO-138 seed T_wait watermark");
+    dao_sb_clear(&stArgs);
+    (void)dao_sb_appendf(&stArgs, "{\"task\":\"%s\",\"upstream\":\"等待上游任务完成\"}", acWait);
+    CHECK(DAO_ERR_OK == dao__call_tool(pstCtx, &stPostA, "dao_wait", stArgs.pcData, &stOut, &stErr),
+          "DAO-138 put T_wait into waiting");
+
+    /* Setup 2: closed/finished task T_closed */
+    CHECK(DAO_ERR_OK ==
+              dao__call_tool(pstCtx, &stPostA, "dao_start_task",
+                             "{\"episode\":\"ep-u138\",\"subtask\":\"已结案任务\",\"goal\":\"测显式已结案拒写\",\"kind\":\"固定\"}",
+                             &stOut, &stErr),
+          "DAO-138 start T_closed");
+    dao__extract_str_field(stOut.pcData, "task", acClosed, sizeof(acClosed));
+    dao_sb_clear(&stArgs);
+    (void)dao_sb_appendf(&stArgs, "{\"id\":\"dao-a\",\"task\":\"%s\"}", acClosed);
+    (void)dao__call_tool(pstCtx, &stPostA, "dao_view", stArgs.pcData, &stOut, &stErr);
+    dao_sb_clear(&stArgs);
+    (void)dao_sb_appendf(&stArgs, "{\"task\":\"%s\",\"card\":\"dao-a\",\"reason\":\"选定\"}", acClosed);
+    (void)dao__call_tool(pstCtx, &stPostA, "dao_select", stArgs.pcData, &stOut, &stErr);
+    dao_sb_clear(&stArgs);
+    (void)dao_sb_appendf(&stArgs, "{\"task\":\"%s\",\"outputs\":[\"%s\"],\"exit_code\":0}",
+                         acClosed, stArt.pcData);
+    CHECK(DAO_ERR_OK == dao__call_tool(pstCtx, &stPostA, "dao_finish", stArgs.pcData, &stOut, &stErr),
+          "DAO-138 finish T_closed");
+
+    /* Setup 3: abandoned task T_abandoned */
+    CHECK(DAO_ERR_OK ==
+              dao__call_tool(pstCtx, &stPostA, "dao_start_task",
+                             "{\"episode\":\"ep-u138\",\"subtask\":\"废弃任务\",\"goal\":\"测显式废弃拒写\",\"kind\":\"固定\"}",
+                             &stOut, &stErr),
+          "DAO-138 start T_abandoned");
+    dao__extract_str_field(stOut.pcData, "task", acAbandoned, sizeof(acAbandoned));
+    dao_sb_clear(&stArgs);
+    (void)dao_sb_appendf(&stArgs, "{\"task\":\"%s\",\"reason\":\"撤销不再执行的任务\"}", acAbandoned);
+    CHECK(DAO_ERR_OK == dao__call_tool(pstCtx, &stPostA, "dao_abandon", stArgs.pcData, &stOut, &stErr),
+          "DAO-138 abandon T_abandoned");
+
+    /* Setup 4: active open sibling task T_openA (initial watermark 25000 / 25000 / 0) */
+    CHECK(DAO_ERR_OK ==
+              dao__call_tool(pstCtx, &stPostA, "dao_start_task",
+                             "{\"episode\":\"ep-u138\",\"subtask\":\"进行中任务A\",\"goal\":\"测进行中任务不被污染\",\"kind\":\"固定\"}",
+                             &stOut, &stErr),
+          "DAO-138 start T_openA");
+    dao__extract_str_field(stOut.pcData, "task", acOpenA, sizeof(acOpenA));
+    dao_sb_clear(&stArgs);
+    (void)dao_sb_appendf(&stArgs,
+                         "{\"task\":\"%s\",\"current_context\":25000,\"peak_context\":25000,\"compact_count\":0,\"turns\":3}",
+                         acOpenA);
+    CHECK(DAO_ERR_OK == dao__call_tool(pstCtx, &stPostA, "dao_usage", stArgs.pcData, &stOut, &stErr),
+          "DAO-138 seed T_openA watermark");
+
+    /* Setup 5: another actor's open task T_openB (initial watermark 11000 / 11000 / 0) */
+    CHECK(DAO_ERR_OK ==
+              dao__call_tool(pstCtx, &stPostB, "dao_start_task",
+                             "{\"episode\":\"ep-u138\",\"subtask\":\"进行中任务B\",\"goal\":\"测跨角色显式task拒写\",\"kind\":\"固定\"}",
+                             &stOut, &stErr),
+          "DAO-138 start T_openB");
+    dao__extract_str_field(stOut.pcData, "task", acOpenB, sizeof(acOpenB));
+    dao_sb_clear(&stArgs);
+    (void)dao_sb_appendf(&stArgs,
+                         "{\"task\":\"%s\",\"current_context\":11000,\"peak_context\":11000,\"compact_count\":0,\"turns\":1}",
+                         acOpenB);
+    CHECK(DAO_ERR_OK == dao__call_tool(pstCtx, &stPostB, "dao_usage", stArgs.pcData, &stOut, &stErr),
+          "DAO-138 seed T_openB watermark");
+
+    /* TC-138-U1: explicit closed task -> recorded=false EXPLICIT_TASK_CLOSED, 0 fallback */
+    dao_sb_clear(&stArgs);
+    (void)dao_sb_appendf(&stArgs,
+                         "{\"task\":\"%s\",\"current_context\":83625,\"peak_context\":243814,\"compact_count\":2,\"turns\":99}",
+                         acClosed);
+    eRc = dao__call_tool(pstCtx, &stPostA, "dao_usage", stArgs.pcData, &stOut, &stErr);
+    CHECK((DAO_ERR_OK == eRc) && (NULL != strstr(stOut.pcData, "\"recorded\":false")) &&
+              (NULL != strstr(stOut.pcData, "\"reason_code\":\"EXPLICIT_TASK_CLOSED\"")) &&
+              (NULL != strstr(stOut.pcData, acClosed)),
+          "TC-138-U1 explicit closed task returns recorded=false EXPLICIT_TASK_CLOSED");
+
+    /* TC-138-U2: explicit abandoned task -> recorded=false EXPLICIT_TASK_ABANDONED */
+    dao_sb_clear(&stArgs);
+    (void)dao_sb_appendf(&stArgs,
+                         "{\"task\":\"%s\",\"current_context\":77777,\"peak_context\":77777,\"compact_count\":1}",
+                         acAbandoned);
+    eRc = dao__call_tool(pstCtx, &stPostA, "dao_usage", stArgs.pcData, &stOut, &stErr);
+    CHECK((DAO_ERR_OK == eRc) && (NULL != strstr(stOut.pcData, "\"recorded\":false")) &&
+              (NULL != strstr(stOut.pcData, "\"reason_code\":\"EXPLICIT_TASK_ABANDONED\"")),
+          "TC-138-U2 explicit abandoned task returns recorded=false EXPLICIT_TASK_ABANDONED");
+
+    /* TC-138-U3: explicit non-existent task -> recorded=false EXPLICIT_TASK_NOT_FOUND */
+    eRc = dao__call_tool(pstCtx, &stPostA, "dao_usage",
+                         "{\"task\":\"T9999-999999-NOPE\",\"current_context\":66666,\"peak_context\":66666}",
+                         &stOut, &stErr);
+    CHECK((DAO_ERR_OK == eRc) && (NULL != strstr(stOut.pcData, "\"recorded\":false")) &&
+              (NULL != strstr(stOut.pcData, "\"reason_code\":\"EXPLICIT_TASK_NOT_FOUND\"")),
+          "TC-138-U3 explicit non-existent task returns recorded=false EXPLICIT_TASK_NOT_FOUND");
+
+    /* TC-138-U4: explicit open task owned by another actor -> recorded=false EXPLICIT_TASK_NOT_OWNED */
+    dao_sb_clear(&stArgs);
+    (void)dao_sb_appendf(&stArgs,
+                         "{\"task\":\"%s\",\"current_context\":55555,\"peak_context\":55555}",
+                         acOpenA);
+    eRc = dao__call_tool(pstCtx, &stPostB, "dao_usage", stArgs.pcData, &stOut, &stErr);
+    CHECK((DAO_ERR_OK == eRc) && (NULL != strstr(stOut.pcData, "\"recorded\":false")) &&
+              (NULL != strstr(stOut.pcData, "\"reason_code\":\"EXPLICIT_TASK_NOT_OWNED\"")),
+          "TC-138-U4 explicit task owned by another actor returns EXPLICIT_TASK_NOT_OWNED");
+
+    /* TC-138-U5: non-string & explicit JSON null task args rejected with DAO_ERR_ARGS (0 fallback) */
+    eRc = dao__call_tool(pstCtx, &stPostA, "dao_usage",
+                         "{\"task\":12345,\"current_context\":1000}", &stOut, &stErr);
+    CHECK(DAO_ERR_ARGS == eRc, "TC-138-U5a non-string task arg rejected with DAO_ERR_ARGS");
+
+    eRc = dao__call_tool(pstCtx, &stPostA, "dao_usage",
+                         "{\"task\":null,\"current_context\":99999,\"peak_context\":99999,\"compact_count\":3}",
+                         &stOut, &stErr);
+    CHECK(DAO_ERR_ARGS == eRc,
+          "TC-138-U5b explicit JSON null task rejected with DAO_ERR_ARGS (never falls back to sibling)");
+
+    /* Verify ZERO contamination of T_wait, T_openA, T_openB via dao_trace */
+    dao_sb_clear(&stArgs);
+    (void)dao_sb_appendf(&stArgs, "{\"task\":\"%s\"}", acWait);
+    CHECK(DAO_ERR_OK == dao__call_tool(pstCtx, &stPostA, "dao_trace", stArgs.pcData, &stOut, &stErr),
+          "TC-138 trace T_wait");
+    CHECK((NULL != strstr(stOut.pcData, "\"current_context\":139688")) &&
+              (NULL != strstr(stOut.pcData, "\"peak_context\":139688")) &&
+              (NULL != strstr(stOut.pcData, "\"compact_count\":0")),
+          "TC-138 T_wait watermark 100% uncontaminated");
+
+    dao_sb_clear(&stArgs);
+    (void)dao_sb_appendf(&stArgs, "{\"task\":\"%s\"}", acOpenA);
+    CHECK(DAO_ERR_OK == dao__call_tool(pstCtx, &stPostA, "dao_trace", stArgs.pcData, &stOut, &stErr),
+          "TC-138 trace T_openA");
+    CHECK((NULL != strstr(stOut.pcData, "\"current_context\":25000")) &&
+              (NULL != strstr(stOut.pcData, "\"peak_context\":25000")) &&
+              (NULL != strstr(stOut.pcData, "\"compact_count\":0")),
+          "TC-138 T_openA watermark 100% uncontaminated");
+
+    dao_sb_clear(&stArgs);
+    (void)dao_sb_appendf(&stArgs, "{\"task\":\"%s\"}", acOpenB);
+    CHECK(DAO_ERR_OK == dao__call_tool(pstCtx, &stPostB, "dao_trace", stArgs.pcData, &stOut, &stErr),
+          "TC-138 trace T_openB");
+    CHECK((NULL != strstr(stOut.pcData, "\"current_context\":11000")) &&
+              (NULL != strstr(stOut.pcData, "\"peak_context\":11000")),
+          "TC-138 T_openB watermark 100% uncontaminated");
+
+    /* TC-138-U6: omitted task preserves auto-selection (updates latest open task T_openA) */
+    eRc = dao__call_tool(pstCtx, &stPostA, "dao_usage",
+                         "{\"current_context\":31000,\"peak_context\":31000,\"turns\":5}",
+                         &stOut, &stErr);
+    CHECK((DAO_ERR_OK == eRc) && (NULL != strstr(stOut.pcData, "\"recorded\":true")) &&
+              (NULL != strstr(stOut.pcData, acOpenA)),
+          "TC-138-U6 omitted task preserves auto-selection to latest open task T_openA");
+
+    /* TC-138-U7: empty string task "" behaves like omitted (auto-selects T_openA) */
+    eRc = dao__call_tool(pstCtx, &stPostA, "dao_usage",
+                         "{\"task\":\"\",\"current_context\":32000,\"peak_context\":32000,\"turns\":6}",
+                         &stOut, &stErr);
+    CHECK((DAO_ERR_OK == eRc) && (NULL != strstr(stOut.pcData, "\"recorded\":true")) &&
+              (NULL != strstr(stOut.pcData, acOpenA)),
+          "TC-138-U7 empty task string preserves auto-selection parity");
+
+    /* TC-138-U8: omitted task with NO open tasks -> recorded=false NO_OPEN_TASK + legacy reason */
+    eRc = dao__call_tool(pstCtx, &stPostEmpty, "dao_usage",
+                         "{\"current_context\":1000,\"peak_context\":1000}", &stOut, &stErr);
+    CHECK((DAO_ERR_OK == eRc) && (NULL != strstr(stOut.pcData, "\"recorded\":false")) &&
+              (NULL != strstr(stOut.pcData, "\"reason_code\":\"NO_OPEN_TASK\"")) &&
+              (NULL != strstr(stOut.pcData, "no open task for current actor")),
+          "TC-138-U8 omitted task with no open task keeps legacy reason + NO_OPEN_TASK");
+
+    /* TC-138-U9: director explicit non-ti task -> recorded=false EXPLICIT_TASK_NOT_WRITABLE */
+    dao_sb_clear(&stArgs);
+    (void)dao_sb_appendf(&stArgs, "{\"task\":\"%s\",\"current_context\":44444,\"peak_context\":44444}",
+                         acOpenA);
+    eRc = dao__call_tool(pstCtx, &stDir, "dao_usage", stArgs.pcData, &stOut, &stErr);
+    CHECK((DAO_ERR_OK == eRc) && (NULL != strstr(stOut.pcData, "\"recorded\":false")) &&
+              (NULL != strstr(stOut.pcData, "\"reason_code\":\"EXPLICIT_TASK_NOT_WRITABLE\"")),
+          "TC-138-U9 director explicit non-ti task returns EXPLICIT_TASK_NOT_WRITABLE");
+
+    dao_ctx_free(pstCtx);
+  }
+
+  /* Verify director explicit open ti task still succeeds */
+  eRc = dao_ctx_open(stRoot.pcData, "ti", &pstTiCtx, &stErr);
+  CHECK((DAO_ERR_OK == eRc) && (NULL != pstTiCtx), "DAO-138 ti ctx open succeeds");
+  if (NULL != pstTiCtx)
+  {
+    CHECK(DAO_ERR_OK ==
+              dao__call_tool(pstTiCtx, &stDir, "dao_start_task",
+                             "{\"episode\":\"ep-ti138\",\"subtask\":\"体维护\",\"goal\":\"测总监体任务可写\",\"kind\":\"固定\"}",
+                             &stOut, &stErr),
+          "DAO-138 director start ti task");
+    dao__extract_str_field(stOut.pcData, "task", acDirTi, sizeof(acDirTi));
+    dao_sb_clear(&stArgs);
+    (void)dao_sb_appendf(&stArgs, "{\"task\":\"%s\",\"current_context\":18000,\"peak_context\":18000}",
+                         acDirTi);
+    eRc = dao__call_tool(pstTiCtx, &stDir, "dao_usage", stArgs.pcData, &stOut, &stErr);
+    CHECK((DAO_ERR_OK == eRc) && (NULL != strstr(stOut.pcData, "\"recorded\":true")) &&
+              (NULL != strstr(stOut.pcData, acDirTi)),
+          "TC-138-U10 director explicit open ti task records successfully");
+    dao_ctx_free(pstTiCtx);
+  }
+
+  (void)dm_fs_rm_rf(stRoot.pcData);
+  dao_sb_free(&stArt);
+  dao_sb_free(&stArgs);
+  dao_sb_free(&stOut);
+  dao_sb_free(&stP);
+  dao_sb_free(&stRoot);
+  dao_actor_free(&stDir);
+  dao_actor_free(&stPostEmpty);
+  dao_actor_free(&stPostB);
+  dao_actor_free(&stPostA);
+  return;
+}
+
 int main(void)
 {
   dao_sb_st stRoot;
@@ -5309,6 +5601,7 @@ int main(void)
   }
   dao__test_tc13_empty_pattern();
   dao__test_usage_notices_and_3k_brief();
+  dao__test_usage_explicit_closed_no_fallback();
   dao__test_six_principles();
   dao__test_v021_select_chain_and_quick();
   dao__test_dao041_select_chain_skip_gate();

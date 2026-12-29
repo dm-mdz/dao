@@ -2102,6 +2102,7 @@ dc_err_code_et dc_floor_guard_scan_diff(dm_in const char *pcDiff, dm_in size_t u
       dc__fg_check_cat5_gate_expected(pstFile, &stFindings);
       dc_fg_check_cat6_crammed(pstFile, &stFindings);
       dc_fg_check_cat7_foster(pstFile, &stFindings);
+      dc_fg_check_cat8_csec(pstFile, &stFindings);
     }
     eRc = dc__fg_build_outputs(&stFindings, (int64)stFiles.uLen, bStrict, pstRes, pstErr);
   }

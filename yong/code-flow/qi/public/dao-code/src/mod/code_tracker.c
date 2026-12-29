@@ -13,6 +13,10 @@
 
 #define DC__TRK_BRANCH_MAX 128u
 #define DC__TRK_BRANCH_DEFAULT "legacy"
+#define DC__TRK_SHORT_MAX 128u
+#define DC__TRK_ENV_MAX 512u
+#define DC__TRK_TEXT_MAX 2048u
+#define DC__TRK_AC_MAX 4096u
 
 typedef enum
 {
@@ -47,6 +51,16 @@ typedef struct
   char *pcLinkedDocId;
   char *pcBranch;
   char *pcParentIssueKey;
+  char *pcKind;
+  char *pcVersionRef;
+  char *pcReproFreq;
+  char *pcEnv;
+  char *pcActual;
+  char *pcExpected;
+  char *pcCapabilityScope;
+  char *pcCompatImpact;
+  char *pcAcceptanceCriteria;
+  char *pcInjectedStage;
   dc__issue_status_et eStatus;
   dc_sv_st stAttachments;
   dc_json_st *pstRecurrence;
@@ -150,6 +164,16 @@ static void dc__trk_state_free(dm_io dc__trk_state_st *pstS)
     dc_mem_free(pstI->pcLinkedDocId);
     dc_mem_free(pstI->pcBranch);
     dc_mem_free(pstI->pcParentIssueKey);
+    dc_mem_free(pstI->pcKind);
+    dc_mem_free(pstI->pcVersionRef);
+    dc_mem_free(pstI->pcReproFreq);
+    dc_mem_free(pstI->pcEnv);
+    dc_mem_free(pstI->pcActual);
+    dc_mem_free(pstI->pcExpected);
+    dc_mem_free(pstI->pcCapabilityScope);
+    dc_mem_free(pstI->pcCompatImpact);
+    dc_mem_free(pstI->pcAcceptanceCriteria);
+    dc_mem_free(pstI->pcInjectedStage);
     dc_sv_free(&pstI->stAttachments);
     dc_json_free(pstI->pstRecurrence);
     for (uT = 0u; uT < pstI->uTransLen; uT++)
@@ -167,6 +191,162 @@ static void dc__trk_state_free(dm_io dc__trk_state_st *pstS)
   dc_idx_free(&pstS->stIdx);
   memset(pstS, 0, sizeof(*pstS));
   return;
+}
+
+static bool_t dc__trk_kind_valid(dm_in const char *pcKind)
+{
+  if (NULL == pcKind)
+  {
+    return DM_FALSE;
+  }
+  return ((0 == strcmp(pcKind, "bug")) || (0 == strcmp(pcKind, "cr")) ||
+          (0 == strcmp(pcKind, "feature")) || (0 == strcmp(pcKind, "task")))
+             ? DM_TRUE
+             : DM_FALSE;
+}
+
+static bool_t dc__trk_injected_stage_valid(dm_in const char *pcStg)
+{
+  if (NULL == pcStg)
+  {
+    return DM_FALSE;
+  }
+  return ((0 == strcmp(pcStg, "S1")) || (0 == strcmp(pcStg, "S2")) ||
+          (0 == strcmp(pcStg, "S4")) || (0 == strcmp(pcStg, "S5a")) || (0 == strcmp(pcStg, "ENV")))
+             ? DM_TRUE
+             : DM_FALSE;
+}
+
+static dc_err_code_et dc__trk_check_opt_str(dm_in const dc_json_st *pstArgs,
+                                            dm_in const char *pcKey, dm_in size_t uMaxBytes,
+                                            dm_out const char **ppcValOut,
+                                            dm_out dc_error_st *pstErr)
+{
+  const dc_json_st *pstVal = dc_json_obj_get(pstArgs, pcKey);
+
+  if (NULL != ppcValOut)
+  {
+    *ppcValOut = NULL;
+  }
+  if ((NULL == pstVal) || (DC_JSON_NULL == pstVal->eType))
+  {
+    return DC_ERR_OK;
+  }
+  if (DC_JSON_STR != pstVal->eType)
+  {
+    return dc_err_set(pstErr, DC_ERR_ARGS, "%s must be a string", pcKey);
+  }
+  if (pstVal->u.stStr.uLen > uMaxBytes)
+  {
+    return dc_err_set(pstErr, DC_ERR_ARGS, "%s exceeds max length (%u bytes)", pcKey,
+                      (unsigned int)uMaxBytes);
+  }
+  if (NULL != ppcValOut)
+  {
+    *ppcValOut = pstVal->u.stStr.pcData;
+  }
+  return DC_ERR_OK;
+}
+
+static dc_err_code_et dc__trk_validate_ext_fields(dm_in const dc_json_st *pstArgs,
+                                                  dm_out dc_error_st *pstErr)
+{
+  static const struct
+  {
+    const char *pcKey;
+    size_t uMax;
+  } s_astExt[8] = {
+      {"version_ref", DC__TRK_SHORT_MAX},        {"repro_freq", DC__TRK_SHORT_MAX},
+      {"env", DC__TRK_ENV_MAX},                  {"actual", DC__TRK_TEXT_MAX},
+      {"expected", DC__TRK_TEXT_MAX},            {"capability_scope", DC__TRK_TEXT_MAX},
+      {"compat_impact", DC__TRK_TEXT_MAX},       {"acceptance_criteria", DC__TRK_AC_MAX},
+  };
+  const char *pcInj = NULL;
+  size_t uIdx = 0u;
+  dc_err_code_et eRc = DC_ERR_OK;
+
+  for (uIdx = 0u; uIdx < 8u; uIdx++)
+  {
+    eRc = dc__trk_check_opt_str(pstArgs, s_astExt[uIdx].pcKey, s_astExt[uIdx].uMax, NULL, pstErr);
+    if (DC_ERR_OK != eRc)
+    {
+      return eRc;
+    }
+  }
+  eRc = dc__trk_check_opt_str(pstArgs, "injected_stage", 32u, &pcInj, pstErr);
+  if (DC_ERR_OK != eRc)
+  {
+    return eRc;
+  }
+  if ((NULL != pcInj) && ('\0' != pcInj[0]) && (DM_FALSE == dc__trk_injected_stage_valid(pcInj)))
+  {
+    (void)dc_err_set(pstErr, DC_ERR_ARGS, "invalid injected_stage: %s", pcInj);
+    dc_err_hint(pstErr, "injected_stage must be one of: S1|S2|S4|S5a|ENV");
+    return DC_ERR_ARGS;
+  }
+  return DC_ERR_OK;
+}
+
+static dc_err_code_et dc__trk_validate_create_fields(dm_in const dc_json_st *pstArgs,
+                                                     dm_out const char **ppcKindOut,
+                                                     dm_out dc_error_st *pstErr)
+{
+  const dc_json_st *pstKindVal = dc_json_obj_get(pstArgs, "kind");
+  const char *pcKind = "bug";
+  dc_err_code_et eRc = DC_ERR_OK;
+
+  if ((NULL != pstKindVal) && (DC_JSON_NULL != pstKindVal->eType))
+  {
+    if ((DC_JSON_STR != pstKindVal->eType) ||
+        (DM_FALSE == dc__trk_kind_valid(pstKindVal->u.stStr.pcData)))
+    {
+      (void)dc_err_set(pstErr, DC_ERR_ARGS, "invalid kind (must be bug|cr|feature|task)");
+      dc_err_hint(pstErr, "kind must be one of: bug|cr|feature|task");
+      return DC_ERR_ARGS;
+    }
+    pcKind = pstKindVal->u.stStr.pcData;
+  }
+  eRc = dc__trk_validate_ext_fields(pstArgs, pstErr);
+  if (DC_ERR_OK != eRc)
+  {
+    return eRc;
+  }
+  if (0 == strcmp(pcKind, "cr"))
+  {
+    const char *pcCap = dc_jget_str(pstArgs, "capability_scope");
+    const char *pcCompat = dc_jget_str(pstArgs, "compat_impact");
+    if ((NULL == pcCap) || (0u == dc_utf8_trimmed_count(pcCap)))
+    {
+      (void)dc_err_set(pstErr, DC_ERR_ARGS, "kind=cr requires non-empty capability_scope");
+      dc_err_hint(pstErr, "provide capability_scope and compat_impact ('N/A' allowed)");
+      return DC_ERR_ARGS;
+    }
+    if ((NULL == pcCompat) || (0u == dc_utf8_trimmed_count(pcCompat)))
+    {
+      (void)dc_err_set(pstErr, DC_ERR_ARGS, "kind=cr requires non-empty compat_impact");
+      dc_err_hint(pstErr,
+                  "provide compat_impact (use 'N/A' for greenfield/unreleased projects)");
+      return DC_ERR_ARGS;
+    }
+  }
+  else if ((0 == strcmp(pcKind, "bug")) &&
+           (DM_TRUE == dc_jget_bool(pstArgs, "strict_bug_fields", DM_FALSE)))
+  {
+    static const char *const s_apcReq[6] = {"version_ref", "repro_freq", "env",
+                                            "description", "actual",     "expected"};
+    size_t uI = 0u;
+    for (uI = 0u; uI < 6u; uI++)
+    {
+      const char *pcV = dc_jget_str(pstArgs, s_apcReq[uI]);
+      if ((NULL == pcV) || (0u == dc_utf8_trimmed_count(pcV)))
+      {
+        return dc_err_set(pstErr, DC_ERR_ARGS,
+                          "strict_bug_fields=true requires non-empty '%s'", s_apcReq[uI]);
+      }
+    }
+  }
+  *ppcKindOut = pcKind;
+  return DC_ERR_OK;
 }
 
 static void dc__trk_replace_str(dm_io char **ppcField, dm_in const dc_json_st *pstD,
@@ -450,6 +630,8 @@ static void dc__trk_fold_event(dm_io dc__trk_state_st *pstS, dm_in const dc_even
       const dc_json_st *pstRec = dc_json_obj_get(pstD, "recurrence");
       const char *pcBranch = dc_jget_str(pstD, "branch");
       const char *pcParent = dc_jget_str(pstD, "parent_issue_key");
+      const char *pcKind = dc_jget_str(pstD, "kind");
+      const char *pcInj = dc_jget_str(pstD, "injected_stage");
       memset(pstI, 0, sizeof(*pstI));
       pstI->pcKey = dc_strdup(pcKey, DC_MEM_TAG_TRACKER);
       pstI->pcTitle = dc_strdup(dc_jget_str(pstD, "title"), DC_MEM_TAG_TRACKER);
@@ -464,6 +646,20 @@ static void dc__trk_fold_event(dm_io dc__trk_state_st *pstS, dm_in const dc_even
           ((NULL != pcBranch) && ('\0' != pcBranch[0])) ? pcBranch : DC__TRK_BRANCH_DEFAULT,
           DC_MEM_TAG_TRACKER);
       pstI->pcParentIssueKey = dc_strdup((NULL != pcParent) ? pcParent : "", DC_MEM_TAG_TRACKER);
+      pstI->pcKind =
+          dc_strdup((DM_TRUE == dc__trk_kind_valid(pcKind)) ? pcKind : "bug", DC_MEM_TAG_TRACKER);
+      pstI->pcVersionRef = dc_strdup(dc_jget_str(pstD, "version_ref"), DC_MEM_TAG_TRACKER);
+      pstI->pcReproFreq = dc_strdup(dc_jget_str(pstD, "repro_freq"), DC_MEM_TAG_TRACKER);
+      pstI->pcEnv = dc_strdup(dc_jget_str(pstD, "env"), DC_MEM_TAG_TRACKER);
+      pstI->pcActual = dc_strdup(dc_jget_str(pstD, "actual"), DC_MEM_TAG_TRACKER);
+      pstI->pcExpected = dc_strdup(dc_jget_str(pstD, "expected"), DC_MEM_TAG_TRACKER);
+      pstI->pcCapabilityScope =
+          dc_strdup(dc_jget_str(pstD, "capability_scope"), DC_MEM_TAG_TRACKER);
+      pstI->pcCompatImpact = dc_strdup(dc_jget_str(pstD, "compat_impact"), DC_MEM_TAG_TRACKER);
+      pstI->pcAcceptanceCriteria =
+          dc_strdup(dc_jget_str(pstD, "acceptance_criteria"), DC_MEM_TAG_TRACKER);
+      pstI->pcInjectedStage = dc_strdup(
+          (DM_TRUE == dc__trk_injected_stage_valid(pcInj)) ? pcInj : "", DC_MEM_TAG_TRACKER);
       pstI->eStatus = DC_IS_OPEN;
       dc_sv_init(&pstI->stAttachments);
       dc__trk_copy_attachments(&pstI->stAttachments, dc_json_obj_get(pstD, "attachments"));
@@ -490,6 +686,22 @@ static void dc__trk_fold_event(dm_io dc__trk_state_st *pstS, dm_in const dc_even
         pstI->pcBranch = dc_strdup(pcBranch, DC_MEM_TAG_TRACKER);
       }
       dc__trk_replace_str(&pstI->pcParentIssueKey, pstD, "parent_issue_key");
+      dc__trk_replace_str(&pstI->pcVersionRef, pstD, "version_ref");
+      dc__trk_replace_str(&pstI->pcReproFreq, pstD, "repro_freq");
+      dc__trk_replace_str(&pstI->pcEnv, pstD, "env");
+      dc__trk_replace_str(&pstI->pcActual, pstD, "actual");
+      dc__trk_replace_str(&pstI->pcExpected, pstD, "expected");
+      dc__trk_replace_str(&pstI->pcCapabilityScope, pstD, "capability_scope");
+      dc__trk_replace_str(&pstI->pcCompatImpact, pstD, "compat_impact");
+      dc__trk_replace_str(&pstI->pcAcceptanceCriteria, pstD, "acceptance_criteria");
+      {
+        const char *pcInj = dc_jget_str(pstD, "injected_stage");
+        if ((NULL != pcInj) && (('\0' == pcInj[0]) || (DM_TRUE == dc__trk_injected_stage_valid(pcInj))))
+        {
+          dc_mem_free(pstI->pcInjectedStage);
+          pstI->pcInjectedStage = dc_strdup(pcInj, DC_MEM_TAG_TRACKER);
+        }
+      }
       dc__trk_copy_attachments(&pstI->stAttachments, dc_json_obj_get(pstD, "attachments"));
     }
   }
@@ -500,7 +712,13 @@ static void dc__trk_fold_event(dm_io dc__trk_state_st *pstS, dm_in const dc_even
         (DM_TRUE == dc__issue_status_parse(dc_jget_str(pstD, "to_status"), &eTo)))
     {
       dc__issue_st *pstI = &pstS->pstIssues[u32Idx];
+      const char *pcInj = dc_jget_str(pstD, "injected_stage");
       pstI->eStatus = eTo;
+      if ((NULL != pcInj) && ('\0' != pcInj[0]) && (DM_TRUE == dc__trk_injected_stage_valid(pcInj)))
+      {
+        dc_mem_free(pstI->pcInjectedStage);
+        pstI->pcInjectedStage = dc_strdup(pcInj, DC_MEM_TAG_TRACKER);
+      }
       if (pstI->uTransLen >= pstI->uTransCap)
       {
         size_t uCap = (0u == pstI->uTransCap) ? 4u : (pstI->uTransCap * 2u);
@@ -607,6 +825,7 @@ static dc_json_st *dc__issue_to_json(dm_in const dc__issue_st *pstI, dm_in bool_
   dc_json_st *pstObj = dc_json_new_obj();
   const dc_jpack_field_st astF[] = {
       DC_JP_S("issue_key", pstI->pcKey),
+      DC_JP_S("kind", ((NULL != pstI->pcKind) && ('\0' != pstI->pcKind[0])) ? pstI->pcKind : "bug"),
       DC_JP_S("title", pstI->pcTitle),
       DC_JP_S("severity", pstI->pcSeverity),
       DC_JP_S("area", pstI->pcArea),
@@ -619,6 +838,15 @@ static dc_json_st *dc__issue_to_json(dm_in const dc__issue_st *pstI, dm_in bool_
                             ? pstI->pcBranch
                             : DC__TRK_BRANCH_DEFAULT),
       DC_JP_S("parent_issue_key", (NULL != pstI->pcParentIssueKey) ? pstI->pcParentIssueKey : ""),
+      DC_JP_OS("version_ref", pstI->pcVersionRef),
+      DC_JP_OS("repro_freq", pstI->pcReproFreq),
+      DC_JP_OS("env", pstI->pcEnv),
+      DC_JP_OS("actual", pstI->pcActual),
+      DC_JP_OS("expected", pstI->pcExpected),
+      DC_JP_OS("capability_scope", pstI->pcCapabilityScope),
+      DC_JP_OS("compat_impact", pstI->pcCompatImpact),
+      DC_JP_OS("acceptance_criteria", pstI->pcAcceptanceCriteria),
+      DC_JP_OS("injected_stage", pstI->pcInjectedStage),
       DC_JP_S("status", dc__issue_status_str(pstI->eStatus)),
       DC_JP_J("recurrence", dc_json_clone(pstI->pstRecurrence)),
   };
@@ -691,6 +919,7 @@ dc_err_code_et dc_tracker_auto_file_locked(dm_in const dc_exec_ctx_st *pstExec,
     dc_json_st *pstData = dc_json_new_obj();
     const dc_jpack_field_st astD[] = {
         DC_JP_S("issue_key", stKey.pcData),
+        DC_JP_S("kind", "bug"),
         DC_JP_S("title", pstReq->pcTitle),
         DC_JP_S("severity", (NULL != pstReq->pcSeverity) ? pstReq->pcSeverity : "P1"),
         DC_JP_S("area", (NULL != pstReq->pcArea) ? pstReq->pcArea : "regression"),
@@ -894,6 +1123,7 @@ typedef struct
   const dc__rec_input_st *pstRec;
   const char *pcBranch;
   const char *pcParentIssueKey;
+  const char *pcKind;
   bool_t bBranchDefaulted;
 } dc__trk_create_req_st;
 
@@ -945,6 +1175,7 @@ static dc_json_st *dc__trk_build_issue_data(dm_in const dc__trk_create_req_st *p
   {
     const dc_jpack_field_st astD[] = {
         DC_JP_S("issue_key", pcKey),
+        DC_JP_S("kind", (NULL != pstR->pcKind) ? pstR->pcKind : "bug"),
         DC_JP_S("title", dc_jget_str(pstArgs, "title")),
         DC_JP_S("severity", ((NULL != pcSev) && ('\0' != pcSev[0])) ? pcSev : "P1"),
         DC_JP_S("area", ((NULL != pcArea) && ('\0' != pcArea[0])) ? pcArea : "general"),
@@ -955,6 +1186,15 @@ static dc_json_st *dc__trk_build_issue_data(dm_in const dc__trk_create_req_st *p
         DC_JP_S("linked_doc_id", (NULL != pcDocId) ? pcDocId : ""),
         DC_JP_S("branch", (NULL != pstR->pcBranch) ? pstR->pcBranch : DC__TRK_BRANCH_DEFAULT),
         DC_JP_S("parent_issue_key", (NULL != pstR->pcParentIssueKey) ? pstR->pcParentIssueKey : ""),
+        DC_JP_OS("version_ref", dc_jget_str(pstArgs, "version_ref")),
+        DC_JP_OS("repro_freq", dc_jget_str(pstArgs, "repro_freq")),
+        DC_JP_OS("env", dc_jget_str(pstArgs, "env")),
+        DC_JP_OS("actual", dc_jget_str(pstArgs, "actual")),
+        DC_JP_OS("expected", dc_jget_str(pstArgs, "expected")),
+        DC_JP_OS("capability_scope", dc_jget_str(pstArgs, "capability_scope")),
+        DC_JP_OS("compat_impact", dc_jget_str(pstArgs, "compat_impact")),
+        DC_JP_OS("acceptance_criteria", dc_jget_str(pstArgs, "acceptance_criteria")),
+        DC_JP_OS("injected_stage", dc_jget_str(pstArgs, "injected_stage")),
         DC_JP_J("attachments", pstAttOut),
         DC_JP_J("recurrence", pstRecJson),
     };
@@ -1083,6 +1323,7 @@ static dc_err_code_et dc__trk_create(dm_in const dc_exec_ctx_st *pstExec,
                                      dm_out dc_json_st **ppstOut, dm_out dc_error_st *pstErr)
 {
   const char *pcTitle = NULL;
+  const char *pcKind = "bug";
   const char *pcKeyOpt = dc_jget_str(pstArgs, "issue_key");
   const dc_json_st *pstAtt = NULL;
   const dc_jfield_spec_st astSp[] = {{"title", DC_JF_STR, &pcTitle, 1u}};
@@ -1093,6 +1334,11 @@ static dc_err_code_et dc__trk_create(dm_in const dc_exec_ctx_st *pstExec,
   bool_t bBranchDefaulted = DM_FALSE;
   dc_err_code_et eRc = dc_jextract(pstArgs, astSp, sizeof(astSp) / sizeof(astSp[0]), pstErr);
 
+  if (DC_ERR_OK != eRc)
+  {
+    return eRc;
+  }
+  eRc = dc__trk_validate_create_fields(pstArgs, &pcKind, pstErr);
   if (DC_ERR_OK != eRc)
   {
     return eRc;
@@ -1127,6 +1373,7 @@ static dc_err_code_et dc__trk_create(dm_in const dc_exec_ctx_st *pstExec,
     stReq.pstRec = &stRec;
     stReq.pcBranch = (NULL != stBranch.pcData) ? stBranch.pcData : DC__TRK_BRANCH_DEFAULT;
     stReq.pcParentIssueKey = (NULL != stParent.pcData) ? stParent.pcData : "";
+    stReq.pcKind = pcKind;
     stReq.bBranchDefaulted = bBranchDefaulted;
     eRc = dc__trk_create_commit(&stReq, ppstOut, pstErr);
   }
@@ -1160,6 +1407,11 @@ static dc_err_code_et dc__trk_patch(dm_in const dc_exec_ctx_st *pstExec,
     return dc_err_set(pstErr, DC_ERR_ARGS, "missing issue_key");
   }
   eRc = dc__trk_validate_attachments(pstArgs, &pstAtt, pstErr);
+  if (DC_ERR_OK != eRc)
+  {
+    return eRc;
+  }
+  eRc = dc__trk_validate_ext_fields(pstArgs, pstErr);
   if (DC_ERR_OK != eRc)
   {
     return eRc;
@@ -1202,35 +1454,68 @@ static dc_err_code_et dc__trk_patch(dm_in const dc_exec_ctx_st *pstExec,
       }
       else
       {
-        dc_ev_meta_st stMeta = {pstExec->pstCtx->acDevice, pstExec->pcActor, pcProj, pcSid,
-                                "issue_patched"};
-        dc_json_st *pstData = dc_json_new_obj();
-        const dc_jpack_field_st astD[] = {
-            DC_JP_S("issue_key", pcKey),
-            DC_JP_OS("assignee_id", dc_jget_str(pstArgs, "assignee_id")),
-            DC_JP_OS("severity", dc_jget_str(pstArgs, "severity")),
-            DC_JP_OS("linked_tc_key", dc_jget_str(pstArgs, "linked_tc_key")),
-            DC_JP_OS("linked_doc_id", dc_jget_str(pstArgs, "linked_doc_id")),
-            DC_JP_J("attachments", (NULL != pstAtt) ? dc_json_clone(pstAtt) : NULL),
-        };
-        (void)dc_jpack(pstData, astD, sizeof(astD) / sizeof(astD[0]));
-        if (DM_TRUE == bHasBranch)
+        const dc__issue_st *pstCur = &stS.pstIssues[u32Idx];
+        const dc_json_st *pstCapJ = dc_json_obj_get(pstArgs, "capability_scope");
+        const dc_json_st *pstCmpJ = dc_json_obj_get(pstArgs, "compat_impact");
+        bool_t bCrBlank = DM_FALSE;
+        if ((NULL != pstCur->pcKind) && (0 == strcmp(pstCur->pcKind, "cr")))
         {
-          dc_jset_str(pstData, "branch", stBranch.pcData);
+          if ((NULL != pstCapJ) && (DC_JSON_NULL != pstCapJ->eType) &&
+              (0u == dc_utf8_trimmed_count(pstCapJ->u.stStr.pcData)))
+          {
+            eRc = dc_err_set(pstErr, DC_ERR_ARGS,
+                             "cannot clear capability_scope on kind=cr issue: %s", pcKey);
+            bCrBlank = DM_TRUE;
+          }
+          else if ((NULL != pstCmpJ) && (DC_JSON_NULL != pstCmpJ->eType) &&
+                   (0u == dc_utf8_trimmed_count(pstCmpJ->u.stStr.pcData)))
+          {
+            eRc = dc_err_set(pstErr, DC_ERR_ARGS,
+                             "cannot clear compat_impact on kind=cr issue: %s", pcKey);
+            bCrBlank = DM_TRUE;
+          }
         }
-        if (DM_TRUE == bHasParent)
+        if (DM_FALSE == bCrBlank)
         {
-          dc_jset_str(pstData, "parent_issue_key",
-                      (NULL != stParent.pcData) ? stParent.pcData : "");
-        }
-        eRc = dc_store_append(stLogPath.pcData, &stMeta, pstData, &stS.u64LastSeq, pstErr);
-        if (DC_ERR_OK == eRc)
-        {
-          *ppstOut = pstData;
-        }
-        else
-        {
-          dc_json_free(pstData);
+          dc_ev_meta_st stMeta = {pstExec->pstCtx->acDevice, pstExec->pcActor, pcProj, pcSid,
+                                  "issue_patched"};
+          dc_json_st *pstData = dc_json_new_obj();
+          const dc_jpack_field_st astD[] = {
+              DC_JP_S("issue_key", pcKey),
+              DC_JP_OS("assignee_id", dc_jget_str(pstArgs, "assignee_id")),
+              DC_JP_OS("severity", dc_jget_str(pstArgs, "severity")),
+              DC_JP_OS("linked_tc_key", dc_jget_str(pstArgs, "linked_tc_key")),
+              DC_JP_OS("linked_doc_id", dc_jget_str(pstArgs, "linked_doc_id")),
+              DC_JP_OS("version_ref", dc_jget_str(pstArgs, "version_ref")),
+              DC_JP_OS("repro_freq", dc_jget_str(pstArgs, "repro_freq")),
+              DC_JP_OS("env", dc_jget_str(pstArgs, "env")),
+              DC_JP_OS("actual", dc_jget_str(pstArgs, "actual")),
+              DC_JP_OS("expected", dc_jget_str(pstArgs, "expected")),
+              DC_JP_OS("capability_scope", dc_jget_str(pstArgs, "capability_scope")),
+              DC_JP_OS("compat_impact", dc_jget_str(pstArgs, "compat_impact")),
+              DC_JP_OS("acceptance_criteria", dc_jget_str(pstArgs, "acceptance_criteria")),
+              DC_JP_OS("injected_stage", dc_jget_str(pstArgs, "injected_stage")),
+              DC_JP_J("attachments", (NULL != pstAtt) ? dc_json_clone(pstAtt) : NULL),
+          };
+          (void)dc_jpack(pstData, astD, sizeof(astD) / sizeof(astD[0]));
+          if (DM_TRUE == bHasBranch)
+          {
+            dc_jset_str(pstData, "branch", stBranch.pcData);
+          }
+          if (DM_TRUE == bHasParent)
+          {
+            dc_jset_str(pstData, "parent_issue_key",
+                        (NULL != stParent.pcData) ? stParent.pcData : "");
+          }
+          eRc = dc_store_append(stLogPath.pcData, &stMeta, pstData, &stS.u64LastSeq, pstErr);
+          if (DC_ERR_OK == eRc)
+          {
+            *ppstOut = pstData;
+          }
+          else
+          {
+            dc_json_free(pstData);
+          }
         }
       }
       dc__trk_state_free(&stS);
@@ -1319,11 +1604,13 @@ static dc_err_code_et dc__trk_transition(dm_in const dc_exec_ctx_st *pstExec,
   const char *pcAct = NULL;
   const char *pcCommit = NULL;
   const char *pcNote = NULL;
+  const char *pcInjStage = NULL;
   const dc_jfield_spec_st astSp[] = {
       {"issue_key", DC_JF_STR, &pcKey, 1u},
       {"action", DC_JF_STR, &pcAct, 1u},
       {"commit", DC_JF_OPT_STR, &pcCommit, 0u},
       {"note", DC_JF_OPT_STR, &pcNote, 0u},
+      {"injected_stage", DC_JF_OPT_STR, &pcInjStage, 0u},
   };
   dc_sb_st stLockPath;
   dc_sb_st stLogPath;
@@ -1335,6 +1622,13 @@ static dc_err_code_et dc__trk_transition(dm_in const dc_exec_ctx_st *pstExec,
   if (DC_ERR_OK != eRc)
   {
     return eRc;
+  }
+  if ((NULL != pcInjStage) && ('\0' != pcInjStage[0]) &&
+      (DM_FALSE == dc__trk_injected_stage_valid(pcInjStage)))
+  {
+    (void)dc_err_set(pstErr, DC_ERR_ARGS, "invalid injected_stage: %s", pcInjStage);
+    dc_err_hint(pstErr, "injected_stage must be one of: S1|S2|S4|S5a|ENV");
+    return DC_ERR_ARGS;
   }
   dc_sb_init(&stLockPath);
   dc_sb_init(&stLogPath);
@@ -1384,6 +1678,7 @@ static dc_err_code_et dc__trk_transition(dm_in const dc_exec_ctx_st *pstExec,
           DC_JP_S("to_status", dc__issue_status_str(eNext)),
           DC_JP_S("commit", (NULL != pcCommit) ? pcCommit : ""),
           DC_JP_S("note", (NULL != pcNote) ? pcNote : ""),
+          DC_JP_OS("injected_stage", pcInjStage),
       };
       (void)dc_jpack(pstData, astD, sizeof(astD) / sizeof(astD[0]));
       eRc = dc_store_append(stLogPath.pcData, &stMeta, pstData, &stS.u64LastSeq, pstErr);
@@ -1414,6 +1709,8 @@ static bool_t dc__trk_match_filter(dm_in const dc__issue_st *pstI, dm_in const d
   const char *pcArea = dc_jget_str(pstArgs, "area");
   const char *pcBranch = dc_jget_str(pstArgs, "branch");
   const char *pcParent = dc_jget_str(pstArgs, "parent_issue_key");
+  const char *pcKind = dc_jget_str(pstArgs, "kind");
+  const char *pcInj = dc_jget_str(pstArgs, "injected_stage");
 
   if ((NULL == pcAssign) || ('\0' == pcAssign[0]))
   {
@@ -1458,11 +1755,96 @@ static bool_t dc__trk_match_filter(dm_in const dc__issue_st *pstI, dm_in const d
   {
     return DM_FALSE;
   }
+  if ((NULL != pcKind) && ('\0' != pcKind[0]))
+  {
+    const char *pcCurKind = ((NULL != pstI->pcKind) && ('\0' != pstI->pcKind[0])) ? pstI->pcKind
+                                                                                  : "bug";
+    if (0 != strcmp(pcCurKind, pcKind))
+    {
+      return DM_FALSE;
+    }
+  }
+  if ((NULL != pcInj) && ('\0' != pcInj[0]) &&
+      ((NULL == pstI->pcInjectedStage) || (0 != strcmp(pstI->pcInjectedStage, pcInj))))
+  {
+    return DM_FALSE;
+  }
   return DM_TRUE;
 }
 
+typedef struct
+{
+  int64 i64ClosedP0P1;
+  int64 i64S1;
+  int64 i64S2;
+  int64 i64S4;
+  int64 i64S5a;
+  int64 i64Env;
+  int64 i64Unattr;
+} dc__trk_pce_acc_st;
+
+static void dc__trk_pce_count(dm_io dc__trk_pce_acc_st *pstAcc, dm_in const dc__issue_st *pstI)
+{
+  const char *pcKind = ((NULL != pstI->pcKind) && ('\0' != pstI->pcKind[0])) ? pstI->pcKind : "bug";
+  const char *pcSev = (NULL != pstI->pcSeverity) ? pstI->pcSeverity : "";
+  const char *pcInj = (NULL != pstI->pcInjectedStage) ? pstI->pcInjectedStage : "";
+
+  if ((DC_IS_CLOSED != pstI->eStatus) || (0 != strcmp(pcKind, "bug")))
+  {
+    return;
+  }
+  if ((0 != strcmp(pcSev, "P0")) && (0 != strcmp(pcSev, "P1")))
+  {
+    return;
+  }
+  pstAcc->i64ClosedP0P1++;
+  if (0 == strcmp(pcInj, "S1"))
+  {
+    pstAcc->i64S1++;
+  }
+  else if (0 == strcmp(pcInj, "S2"))
+  {
+    pstAcc->i64S2++;
+  }
+  else if (0 == strcmp(pcInj, "S4"))
+  {
+    pstAcc->i64S4++;
+  }
+  else if (0 == strcmp(pcInj, "S5a"))
+  {
+    pstAcc->i64S5a++;
+  }
+  else if (0 == strcmp(pcInj, "ENV"))
+  {
+    pstAcc->i64Env++;
+  }
+  else
+  {
+    pstAcc->i64Unattr++;
+  }
+  return;
+}
+
+static dc_json_st *dc__trk_pce_to_json(dm_in const dc__trk_pce_acc_st *pstAcc)
+{
+  dc_json_st *pstObj = dc_json_new_obj();
+  const dc_jpack_field_st astF[] = {
+      DC_JP_I("closed_p0_p1_bugs", pstAcc->i64ClosedP0P1),
+      DC_JP_I("S1", pstAcc->i64S1),
+      DC_JP_I("S2", pstAcc->i64S2),
+      DC_JP_I("S4", pstAcc->i64S4),
+      DC_JP_I("S5a", pstAcc->i64S5a),
+      DC_JP_I("ENV", pstAcc->i64Env),
+      DC_JP_I("unattributed", pstAcc->i64Unattr),
+  };
+
+  (void)dc_jpack(pstObj, astF, sizeof(astF) / sizeof(astF[0]));
+  return pstObj;
+}
+
 static void dc__trk_append_stage_issues(dm_in const char *pcStageDir, dm_in const char *pcStageId,
-                                        dm_in const dc_json_st *pstArgs, dm_io dc_json_st *pstArr)
+                                        dm_in const dc_json_st *pstArgs, dm_io dc_json_st *pstArr,
+                                        dm_io dc__trk_pce_acc_st *pstPce)
 {
   dc__trk_state_st stS;
   dc_error_st stIgn;
@@ -1480,6 +1862,10 @@ static void dc__trk_append_stage_issues(dm_in const char *pcStageDir, dm_in cons
       dc_json_st *pstRow = dc__issue_to_json(&stS.pstIssues[uIdx], DM_FALSE);
       dc_jset_str(pstRow, "stage_id", pcStageId);
       (void)dc_json_arr_push(pstArr, pstRow);
+      if (NULL != pstPce)
+      {
+        dc__trk_pce_count(pstPce, &stS.pstIssues[uIdx]);
+      }
     }
   }
   dc__trk_state_free(&stS);
@@ -1495,6 +1881,7 @@ static dc_err_code_et dc__trk_list_cross_stage(dm_in const dc_exec_ctx_st *pstEx
   dc_sv_st stStageIds;
   dc_json_st *pstOut = NULL;
   dc_json_st *pstArr = NULL;
+  dc__trk_pce_acc_st stPce;
   size_t uIdx = 0u;
   dc_err_code_et eRc = dc_scope_list_project_stages(pstExec->pstCtx, pcProj, &stStageIds, pstErr);
 
@@ -1502,6 +1889,7 @@ static dc_err_code_et dc__trk_list_cross_stage(dm_in const dc_exec_ctx_st *pstEx
   {
     return eRc;
   }
+  memset(&stPce, 0, sizeof(stPce));
   pstOut = dc_json_new_obj();
   pstArr = dc_json_new_arr();
   for (uIdx = 0u; uIdx < stStageIds.uLen; uIdx++)
@@ -1509,11 +1897,12 @@ static dc_err_code_et dc__trk_list_cross_stage(dm_in const dc_exec_ctx_st *pstEx
     dc_sb_st stDir;
     dc_sb_init(&stDir);
     (void)dc_path_stage_dir(pstExec->pstCtx->pcDataDir, pcProj, stStageIds.ppcItems[uIdx], &stDir);
-    dc__trk_append_stage_issues(stDir.pcData, stStageIds.ppcItems[uIdx], pstArgs, pstArr);
+    dc__trk_append_stage_issues(stDir.pcData, stStageIds.ppcItems[uIdx], pstArgs, pstArr, &stPce);
     dc_sb_free(&stDir);
   }
   dc_sv_free(&stStageIds);
   (void)dc_json_obj_set(pstOut, "issues", pstArr);
+  (void)dc_json_obj_set(pstOut, "pce_summary", dc__trk_pce_to_json(&stPce));
   *ppstOut = pstOut;
   return DC_ERR_OK;
 }
@@ -1535,6 +1924,8 @@ static dc_err_code_et dc__trk_query(dm_in const char *pcAction, dm_in const dc_j
     const char *pcSid = dc_jget_str(pstArgs, "stage_id");
     dc_json_st *pstOut = dc_json_new_obj();
     dc_json_st *pstArr = dc_json_new_arr();
+    dc__trk_pce_acc_st stPce;
+    memset(&stPce, 0, sizeof(stPce));
     for (uIdx = 0u; uIdx < stS.uLen; uIdx++)
     {
       if (DM_FALSE == dc__trk_match_filter(&stS.pstIssues[uIdx], pstArgs))
@@ -1548,9 +1939,11 @@ static dc_err_code_et dc__trk_query(dm_in const char *pcAction, dm_in const dc_j
           dc_jset_str(pstRow, "stage_id", pcSid);
         }
         (void)dc_json_arr_push(pstArr, pstRow);
+        dc__trk_pce_count(&stPce, &stS.pstIssues[uIdx]);
       }
     }
     (void)dc_json_obj_set(pstOut, "issues", pstArr);
+    (void)dc_json_obj_set(pstOut, "pce_summary", dc__trk_pce_to_json(&stPce));
     *ppstOut = pstOut;
   }
   else if (0 == strcmp(pcAction, "tracker.get"))

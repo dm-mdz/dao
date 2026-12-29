@@ -3262,6 +3262,1530 @@ static void test_tc127_10_action_derived_recovery_all_3_entries(void)
   return;
 }
 
+/* ==========================================================================
+ * DAO-136 Helpers & Tests: QA Root-Cause Attestation for P0 Rework Breaker
+ * ========================================================================== */
+static void rw__seed_repo_dao136(dm_in const char *pcRoot)
+{
+  rw__seed_repo(pcRoot, 3u, 0.50);
+  rw__write_file(pcRoot, "ti/config.toml",
+                 "[gate]\n"
+                 "max_rework_rounds = 3\n"
+                 "p0_max_rework_rounds = 2\n"
+                 "p0_hard_ceiling_rounds = 4\n"
+                 "director_max_unlocks = 1\n"
+                 "director_max_p0_new_root_unlocks = 2\n"
+                 "require_structured_problem_on_fail = true\n"
+                 "block_p2_only_fail = true\n"
+                 "rework_overlap_threshold = 0.50\n");
+  return;
+}
+
+static void rw__start_finish_fail_p0_key(dm_io dao_ctx_st *pstCtx,
+                                         dm_in const dao_actor_st *pstActor,
+                                         dm_in const dao_actor_st *pstQc,
+                                         dm_in const char *pcStartJson,
+                                         dm_in const char *pcOutputsJson,
+                                         dm_in const char *pcRootCauseKey,
+                                         dm_in bool_t bPriorClosed, dm_out char *pcTaskIdOut,
+                                         dm_in size_t uIdCap, dm_out dao_json_st **ppstRevOut)
+{
+  dao_json_st *pstOut = NULL;
+  dao_error_st stErr;
+  dao_sb_st stArgs;
+  dao_err_code_et eRc = DAO_ERR_OK;
+  bool_t bHasRework = (NULL != strstr(pcStartJson, "\"rework_of\"")) ? DM_TRUE : DM_FALSE;
+
+  eRc = rw__call(pstCtx, pstActor, "dao_start_task", pcStartJson, &pstOut, &stErr);
+  RW_CHECK(DAO_ERR_OK == eRc, "dao136 helper start_task ok");
+  (void)snprintf(pcTaskIdOut, uIdCap, "%s", rw__jstr(pstOut, "task"));
+  dao_json_free(pstOut);
+  if (DM_FALSE == bHasRework)
+  {
+    rw__select_chain(pstCtx, pstActor, pcTaskIdOut);
+  }
+  dao_sb_init(&stArgs);
+  (void)dao_sb_appendf(&stArgs, "{\"task\":\"%s\",\"outputs\":%s,\"quick\":true}", pcTaskIdOut,
+                       pcOutputsJson);
+  eRc = rw__call(pstCtx, pstActor, "dao_finish", stArgs.pcData, &pstOut, &stErr);
+  RW_CHECK(DAO_ERR_OK == eRc, "dao136 helper finish ok");
+  dao_json_free(pstOut);
+
+  dao_sb_clear(&stArgs);
+  (void)dao_sb_appendf(
+      &stArgs,
+      "{\"task\":\"%s\",\"verdict\":\"\xe9\x80\x80\xe5\x9b\x9e\",\"rating\":1,\"note\":\"p0\","
+      "%s\"problem\":{\"phenomenon\":\"p0 item\",\"reason\":\"\xe6\xb2\xa1\xe7\x85\xa7\xe5\x8d\xa1\xe5\x81\x9a\","
+      "\"level\":\"P0\",\"card\":\"shu-demo-1\"%s%s%s}}",
+      pcTaskIdOut, (DM_TRUE == bPriorClosed) ? "\"prior_p0_closed\":true," : "",
+      (NULL != pcRootCauseKey) ? ",\"root_cause_key\":\"" : "",
+      (NULL != pcRootCauseKey) ? pcRootCauseKey : "", (NULL != pcRootCauseKey) ? "\"" : "");
+  eRc = rw__call(pstCtx, pstQc, "dao_review", stArgs.pcData, &pstOut, &stErr);
+  RW_CHECK(DAO_ERR_OK == eRc, "dao136 helper p0 review fail ok");
+  if (NULL != ppstRevOut)
+  {
+    *ppstRevOut = pstOut;
+  }
+  else
+  {
+    dao_json_free(pstOut);
+  }
+  dao_sb_free(&stArgs);
+  return;
+}
+
+static bool_t rw__json_arr_has_str(dm_in const dao_json_st *pstArr, dm_in const char *pcVal)
+{
+  size_t uI = 0u;
+
+  if ((NULL == pstArr) || (DAO_JSON_ARR != pstArr->eType) || (NULL == pcVal))
+  {
+    return DM_FALSE;
+  }
+  for (uI = 0u; uI < pstArr->u.stArr.uLen; uI++)
+  {
+    const dao_json_st *pstIt = pstArr->u.stArr.ppstItems[uI];
+    if ((NULL != pstIt) && (DAO_JSON_STR == pstIt->eType) && (0 == strcmp(pstIt->u.pcStr, pcVal)))
+    {
+      return DM_TRUE;
+    }
+  }
+  return DM_FALSE;
+}
+
+/* TC-136-01: Distinct-root P0 happy path R1->R2->R3->R4 hard ceiling */
+static void test_tc136_01_distinct_root_p0_director_unlock_and_hard_ceiling(void)
+{
+  dao_sb_st stRoot;
+  dao_sb_st stArgs;
+  dao_ctx_st *pstCtx = NULL;
+  dao_error_st stErr;
+  dao_actor_st stDev = rw__actor(DAO_ROLE_POST, "dev-136-1");
+  dao_actor_st stQc = rw__actor(DAO_ROLE_QC, "qc-136-1");
+  dao_actor_st stDir = rw__actor(DAO_ROLE_DIRECTOR, "dir-136-1");
+  char acT1[64], acT2[64], acT3[64], acT4[64];
+  char acSDir1[64], acSDir2[64], acSDir3[64], acSBoss[64];
+  dao_json_st *pstRev = NULL;
+  dao_json_st *pstOut = NULL;
+  dao_err_code_et eRc = DAO_ERR_OK;
+
+  dao_sb_init(&stRoot);
+  dao_sb_init(&stArgs);
+  rw__make_tmp_dir("tc136_01", &stRoot);
+  rw__seed_repo_dao136(stRoot.pcData);
+  rw__write_file(stRoot.pcData, "docs/p0_1.md", "v1\n");
+  (void)dao_ctx_open(stRoot.pcData, "demo", &pstCtx, &stErr);
+
+  /* R1: P0(clock-fake) -> allow R2 */
+  rw__start_finish_fail_p0_key(
+      pstCtx, &stDev, &stQc,
+      "{\"episode\":\"ep-136-1\",\"subtask\":\"s1\",\"goal\":\"round r1\",\"kind\":\"\xe5\x9b\xba\xe5\xae\x9a\",\"stage\":\"S2\"}",
+      "[\"docs/p0_1.md\"]", "clock-fake", DM_FALSE, acT1, sizeof(acT1), &pstRev);
+  RW_CHECK(NULL == dao_json_obj_get(pstRev, "rework_circuit_breaker"),
+           "TC-136-01 R1 P0 does not trip breaker");
+  dao_json_free(pstRev);
+
+  /* R2: QC attests prior_p0_closed=true + distinct P0(sim-timeout-pass) -> DIRECTOR_TRIAGE_REQUIRED (repair-only) */
+  dao_sb_clear(&stArgs);
+  (void)dao_sb_appendf(
+      &stArgs,
+      "{\"episode\":\"ep-136-1\",\"subtask\":\"s1\",\"goal\":\"round r2\",\"kind\":\"\xe5\x9b\xba\xe5\xae\x9a\",\"stage\":\"S2\",\"rework_of\":\"%s\"}",
+      acT1);
+  rw__start_finish_fail_p0_key(pstCtx, &stDev, &stQc, stArgs.pcData, "[\"docs/p0_1.md\"]",
+                               "sim-timeout-pass", DM_TRUE, acT2, sizeof(acT2), &pstRev);
+  {
+    const dao_json_st *pstBrk = dao_json_obj_get(pstRev, "rework_circuit_breaker");
+    const dao_json_st *pstAllow =
+        (NULL != pstBrk) ? dao_json_obj_get(pstBrk, "allowed_actions") : NULL;
+    RW_CHECK((NULL != pstBrk) &&
+                 (0 == strcmp(rw__jstr(pstBrk, "action_required"), "DIRECTOR_TRIAGE_REQUIRED")) &&
+                 (0 == strcmp(rw__jstr(pstBrk, "triage_reason"), "P0_DISTINCT_ROOT_CAUSE")) &&
+                 (DM_TRUE == rw__json_arr_has_str(pstAllow, "director_p0_new_root_unlock")) &&
+                 (DM_FALSE == rw__json_arr_has_str(pstAllow, "tolerate_and_proceed")) &&
+                 (DM_FALSE == rw__json_arr_has_str(pstAllow, "director_r3_unlock")),
+             "TC-136-01 R2 distinct P0 routes to repair-only DIRECTOR_TRIAGE_REQUIRED");
+  }
+  dao_json_free(pstRev);
+
+  /* Bare R3 start without escalation_ref must block with DIRECTOR_TRIAGE_REQUIRED + P0_TOLERANCE_FORBIDDEN */
+  dao_sb_clear(&stArgs);
+  (void)dao_sb_appendf(
+      &stArgs,
+      "{\"episode\":\"ep-136-1\",\"subtask\":\"s1\",\"goal\":\"r3 bare\",\"kind\":\"\xe5\x9b\xba\xe5\xae\x9a\",\"stage\":\"S2\",\"rework_of\":\"%s\"}",
+      acT2);
+  eRc = rw__call(pstCtx, &stDev, "dao_start_task", stArgs.pcData, &pstOut, &stErr);
+  RW_CHECK((DAO_ERR_GATE == eRc) &&
+               (NULL != strstr(stErr.acMessage, "DIRECTOR_TRIAGE_REQUIRED")) &&
+               (NULL != strstr(stErr.acMessage, "P0_DISTINCT_ROOT_CAUSE")) &&
+               (NULL != strstr(stErr.acHint, "[director_p0_new_root_unlock]")) &&
+               (NULL == strstr(stErr.acHint, "[tolerate_and_proceed]")),
+           "TC-136-01 bare R3 start blocked with repair-only P0 distinct-root hint");
+  dao_json_free(pstOut);
+
+  /* Director 1st [director_p0_new_root_unlock] -> R3 succeeds and fails with 3rd distinct key */
+  eRc = rw__call(pstCtx, &stDir, "dao_settled",
+                 "{\"action\":\"\xe8\xae\xb0\xe5\xbd\x95\",\"scope\":\"\xe6\x9c\xac\xe6\x9c\x9f\",\"scope_value\":\"ep-136-1\","
+                 "\"content\":\"[director_p0_new_root_unlock] fix sim-timeout-pass\",\"quote\":\"\xe6\x80\xbb\xe7\x9b\x91\xe8\xa7\xa3\xe9\x94\x81\xe6\x96\xb0\xe6\xa0\xb9\xe5\x9b\xa0\"}",
+                 &pstOut, &stErr);
+  (void)snprintf(acSDir1, sizeof(acSDir1), "%s", rw__jstr(pstOut, "settled"));
+  dao_json_free(pstOut);
+
+  dao_sb_clear(&stArgs);
+  (void)dao_sb_appendf(
+      &stArgs,
+      "{\"episode\":\"ep-136-1\",\"subtask\":\"s1\",\"goal\":\"round r3\",\"kind\":\"\xe5\x9b\xba\xe5\xae\x9a\",\"stage\":\"S2\",\"rework_of\":\"%s\",\"escalation_ref\":\"%s\"}",
+      acT2, acSDir1);
+  rw__start_finish_fail_p0_key(pstCtx, &stDev, &stQc, stArgs.pcData, "[\"docs/p0_1.md\"]",
+                               "portrait-approval-id", DM_TRUE, acT3, sizeof(acT3), &pstRev);
+  {
+    const dao_json_st *pstBrk = dao_json_obj_get(pstRev, "rework_circuit_breaker");
+    RW_CHECK((NULL != pstBrk) &&
+                 (0 == strcmp(rw__jstr(pstBrk, "action_required"), "DIRECTOR_TRIAGE_REQUIRED")) &&
+                 (0 == strcmp(rw__jstr(pstBrk, "triage_reason"), "P0_DISTINCT_ROOT_CAUSE")),
+             "TC-136-01 R3 distinct P0 allows 2nd director unlock before ceiling 4");
+  }
+  dao_json_free(pstRev);
+
+  /* Director 2nd [director_p0_new_root_unlock] -> R4 starts and fails with 4th distinct key -> HARD CEILING 4! */
+  eRc = rw__call(pstCtx, &stDir, "dao_settled",
+                 "{\"action\":\"\xe8\xae\xb0\xe5\xbd\x95\",\"scope\":\"\xe6\x9c\xac\xe6\x9c\x9f\",\"scope_value\":\"ep-136-1\","
+                 "\"content\":\"[director_p0_new_root_unlock] fix portrait-approval-id\",\"quote\":\"\xe6\x80\xbb\xe7\x9b\x91\xe4\xba\x8c\xe6\xac\xa1\xe8\xa7\xa3\xe9\x94\x81\"}",
+                 &pstOut, &stErr);
+  (void)snprintf(acSDir2, sizeof(acSDir2), "%s", rw__jstr(pstOut, "settled"));
+  dao_json_free(pstOut);
+
+  dao_sb_clear(&stArgs);
+  (void)dao_sb_appendf(
+      &stArgs,
+      "{\"episode\":\"ep-136-1\",\"subtask\":\"s1\",\"goal\":\"round r4\",\"kind\":\"\xe5\x9b\xba\xe5\xae\x9a\",\"stage\":\"S2\",\"rework_of\":\"%s\",\"escalation_ref\":\"%s\"}",
+      acT3, acSDir2);
+  rw__start_finish_fail_p0_key(pstCtx, &stDev, &stQc, stArgs.pcData, "[\"docs/p0_1.md\"]",
+                               "fourth-distinct-key", DM_TRUE, acT4, sizeof(acT4), &pstRev);
+  {
+    const dao_json_st *pstBrk = dao_json_obj_get(pstRev, "rework_circuit_breaker");
+    RW_CHECK((NULL != pstBrk) &&
+                 (0 == strcmp(rw__jstr(pstBrk, "action_required"), "BOSS_ESCALATION_REQUIRED")) &&
+                 (0 == strcmp(rw__jstr(pstBrk, "breaker_reason"), "P0_HARD_CEILING_REACHED")),
+             "TC-136-01 R4 hits hard ceiling 4 -> BOSS_ESCALATION_REQUIRED");
+  }
+  dao_json_free(pstRev);
+
+  /* 3rd director unlock at R4 MUST be rejected; Boss approval unlocks R5 */
+  eRc = rw__call(pstCtx, &stDir, "dao_settled",
+                 "{\"action\":\"\xe8\xae\xb0\xe5\xbd\x95\",\"scope\":\"\xe6\x9c\xac\xe6\x9c\x9f\",\"scope_value\":\"ep-136-1\","
+                 "\"content\":\"[director_p0_new_root_unlock] try r5\",\"quote\":\"\xe6\x80\xbb\xe7\x9b\x91\xe8\xb6\x85\xe9\xa1\xb6\"}",
+                 &pstOut, &stErr);
+  (void)snprintf(acSDir3, sizeof(acSDir3), "%s", rw__jstr(pstOut, "settled"));
+  dao_json_free(pstOut);
+
+  dao_sb_clear(&stArgs);
+  (void)dao_sb_appendf(
+      &stArgs,
+      "{\"episode\":\"ep-136-1\",\"subtask\":\"s1\",\"goal\":\"r5 dir\",\"kind\":\"\xe5\x9b\xba\xe5\xae\x9a\",\"stage\":\"S2\",\"rework_of\":\"%s\",\"escalation_ref\":\"%s\"}",
+      acT4, acSDir3);
+  eRc = rw__call(pstCtx, &stDev, "dao_start_task", stArgs.pcData, &pstOut, &stErr);
+  RW_CHECK((DAO_ERR_GATE == eRc) && (NULL != strstr(stErr.acMessage, "ESCALATION_REF_FORBIDDEN")),
+           "TC-136-01 R4 ceiling rejects director P0 unlock");
+  dao_json_free(pstOut);
+
+  eRc = rw__call(pstCtx, &stDir, "dao_settled",
+                 "{\"action\":\"\xe8\xae\xb0\xe5\xbd\x95\",\"scope\":\"\xe6\x9c\xac\xe6\x9c\x9f\",\"scope_value\":\"ep-136-1\","
+                 "\"content\":\"[boss_escalation_approved] boss approves r5\",\"quote\":\"\xe8\x80\x81\xe6\x9d\xbf\xe6\x89\xb9\xe5\x87\x86\xe7\xbb\xa7\xe7\xbb\xad\xe4\xbf\xae\"}",
+                 &pstOut, &stErr);
+  (void)snprintf(acSBoss, sizeof(acSBoss), "%s", rw__jstr(pstOut, "settled"));
+  dao_json_free(pstOut);
+
+  dao_sb_clear(&stArgs);
+  (void)dao_sb_appendf(
+      &stArgs,
+      "{\"episode\":\"ep-136-1\",\"subtask\":\"s1\",\"goal\":\"r5 boss\",\"kind\":\"\xe5\x9b\xba\xe5\xae\x9a\",\"stage\":\"S2\",\"rework_of\":\"%s\",\"escalation_ref\":\"%s\"}",
+      acT4, acSBoss);
+  eRc = rw__call(pstCtx, &stDev, "dao_start_task", stArgs.pcData, &pstOut, &stErr);
+  RW_CHECK(DAO_ERR_OK == eRc, "TC-136-01 R5 with [boss_escalation_approved] succeeds");
+  dao_json_free(pstOut);
+
+  dao_ctx_free(pstCtx);
+  dao_sb_free(&stArgs);
+  (void)dm_fs_rm_rf(stRoot.pcData);
+  dao_sb_free(&stRoot);
+  return;
+}
+
+/* TC-136-02: Same root cause (case-insensitive) & R3 regression to R1 key fail closed to Boss */
+static void test_tc136_02_same_root_and_regression_fail_closed(void)
+{
+  dao_sb_st stRoot;
+  dao_sb_st stArgs;
+  dao_ctx_st *pstCtx = NULL;
+  dao_error_st stErr;
+  dao_actor_st stDev = rw__actor(DAO_ROLE_POST, "dev-136-2");
+  dao_actor_st stQc = rw__actor(DAO_ROLE_QC, "qc-136-2");
+  dao_actor_st stDir = rw__actor(DAO_ROLE_DIRECTOR, "dir-136-2");
+  char acT1[64], acT2[64], acT3[64], acSDir[64];
+  dao_json_st *pstRev = NULL;
+  dao_json_st *pstOut = NULL;
+  dao_err_code_et eRc = DAO_ERR_OK;
+
+  dao_sb_init(&stRoot);
+  dao_sb_init(&stArgs);
+  rw__make_tmp_dir("tc136_02", &stRoot);
+  rw__seed_repo_dao136(stRoot.pcData);
+  rw__write_file(stRoot.pcData, "docs/p0_2a.md", "v1\n");
+  rw__write_file(stRoot.pcData, "docs/p0_2b.md", "v1\n");
+  (void)dao_ctx_open(stRoot.pcData, "demo", &pstCtx, &stErr);
+
+  /* (a) Same key with uppercase/ASCII/U+3000/U+00A0 spaces -> immediate BOSS_ESCALATION_REQUIRED */
+  rw__write_file(stRoot.pcData, "docs/p0_2c.md", "v1\n");
+  rw__write_file(stRoot.pcData, "docs/p0_2d.md", "v1\n");
+  rw__start_finish_fail_p0_key(
+      pstCtx, &stDev, &stQc,
+      "{\"episode\":\"ep-136-2a\",\"subtask\":\"s1\",\"goal\":\"round r1\",\"kind\":\"\xe5\x9b\xba\xe5\xae\x9a\",\"stage\":\"S2\"}",
+      "[\"docs/p0_2a.md\"]", "clock-fake", DM_FALSE, acT1, sizeof(acT1), NULL);
+  dao_sb_clear(&stArgs);
+  (void)dao_sb_appendf(
+      &stArgs,
+      "{\"episode\":\"ep-136-2a\",\"subtask\":\"s1\",\"goal\":\"round r2\",\"kind\":\"\xe5\x9b\xba\xe5\xae\x9a\",\"stage\":\"S2\",\"rework_of\":\"%s\"}",
+      acT1);
+  rw__start_finish_fail_p0_key(pstCtx, &stDev, &stQc, stArgs.pcData, "[\"docs/p0_2a.md\"]",
+                               "  Clock-Fake  ", DM_TRUE, acT2, sizeof(acT2), &pstRev);
+  {
+    const dao_json_st *pstBrk = dao_json_obj_get(pstRev, "rework_circuit_breaker");
+    RW_CHECK((NULL != pstBrk) &&
+                 (0 == strcmp(rw__jstr(pstBrk, "action_required"), "BOSS_ESCALATION_REQUIRED")) &&
+                 (0 == strcmp(rw__jstr(pstBrk, "breaker_reason"), "P0_SAME_OR_UNATTESTED_ROOT_CAUSE")),
+             "TC-136-02a case/space duplicate root_cause_key fails closed to Boss");
+  }
+  dao_json_free(pstRev);
+
+  /* (a2) U+3000 ideographic full-width space padded repeat -> normalized identical -> Boss */
+  rw__start_finish_fail_p0_key(
+      pstCtx, &stDev, &stQc,
+      "{\"episode\":\"ep-136-2c\",\"subtask\":\"s1\",\"goal\":\"round r1\",\"kind\":\"\xe5\x9b\xba\xe5\xae\x9a\",\"stage\":\"S2\"}",
+      "[\"docs/p0_2c.md\"]", "clock-fake", DM_FALSE, acT1, sizeof(acT1), NULL);
+  dao_sb_clear(&stArgs);
+  (void)dao_sb_appendf(
+      &stArgs,
+      "{\"episode\":\"ep-136-2c\",\"subtask\":\"s1\",\"goal\":\"round r2\",\"kind\":\"\xe5\x9b\xba\xe5\xae\x9a\",\"stage\":\"S2\",\"rework_of\":\"%s\"}",
+      acT1);
+  rw__start_finish_fail_p0_key(pstCtx, &stDev, &stQc, stArgs.pcData, "[\"docs/p0_2c.md\"]",
+                               "\xe3\x80\x80" "Clock-Fake" "\xe3\x80\x80", DM_TRUE, acT2,
+                               sizeof(acT2), &pstRev);
+  RW_CHECK(0 == strcmp(rw__jstr(dao_json_obj_get(pstRev, "rework_circuit_breaker"), "action_required"),
+                       "BOSS_ESCALATION_REQUIRED"),
+           "TC-136-02a2 U+3000 full-width space padded repeat fails closed to Boss");
+  dao_json_free(pstRev);
+
+  /* (a3) U+00A0 NBSP padded repeat -> normalized identical -> Boss */
+  rw__start_finish_fail_p0_key(
+      pstCtx, &stDev, &stQc,
+      "{\"episode\":\"ep-136-2d\",\"subtask\":\"s1\",\"goal\":\"round r1\",\"kind\":\"\xe5\x9b\xba\xe5\xae\x9a\",\"stage\":\"S2\"}",
+      "[\"docs/p0_2d.md\"]", "clock-fake", DM_FALSE, acT1, sizeof(acT1), NULL);
+  dao_sb_clear(&stArgs);
+  (void)dao_sb_appendf(
+      &stArgs,
+      "{\"episode\":\"ep-136-2d\",\"subtask\":\"s1\",\"goal\":\"round r2\",\"kind\":\"\xe5\x9b\xba\xe5\xae\x9a\",\"stage\":\"S2\",\"rework_of\":\"%s\"}",
+      acT1);
+  rw__start_finish_fail_p0_key(pstCtx, &stDev, &stQc, stArgs.pcData, "[\"docs/p0_2d.md\"]",
+                               "\xc2\xa0" "clock-fake" "\xc2\xa0", DM_TRUE, acT2, sizeof(acT2),
+                               &pstRev);
+  RW_CHECK(0 == strcmp(rw__jstr(dao_json_obj_get(pstRev, "rework_circuit_breaker"), "action_required"),
+                       "BOSS_ESCALATION_REQUIRED"),
+           "TC-136-02a3 U+00A0 NBSP padded repeat fails closed to Boss");
+  dao_json_free(pstRev);
+
+  /* (b) R1(key-alpha) -> R2(key-beta) -> unlock -> R3(key-alpha) regression -> immediate BOSS_ESCALATION_REQUIRED */
+  rw__start_finish_fail_p0_key(
+      pstCtx, &stDev, &stQc,
+      "{\"episode\":\"ep-136-2b\",\"subtask\":\"s1\",\"goal\":\"round r1\",\"kind\":\"\xe5\x9b\xba\xe5\xae\x9a\",\"stage\":\"S2\"}",
+      "[\"docs/p0_2b.md\"]", "key-alpha", DM_FALSE, acT1, sizeof(acT1), NULL);
+  dao_sb_clear(&stArgs);
+  (void)dao_sb_appendf(
+      &stArgs,
+      "{\"episode\":\"ep-136-2b\",\"subtask\":\"s1\",\"goal\":\"round r2\",\"kind\":\"\xe5\x9b\xba\xe5\xae\x9a\",\"stage\":\"S2\",\"rework_of\":\"%s\"}",
+      acT1);
+  rw__start_finish_fail_p0_key(pstCtx, &stDev, &stQc, stArgs.pcData, "[\"docs/p0_2b.md\"]",
+                               "key-beta", DM_TRUE, acT2, sizeof(acT2), NULL);
+  eRc = rw__call(pstCtx, &stDir, "dao_settled",
+                 "{\"action\":\"\xe8\xae\xb0\xe5\xbd\x95\",\"scope\":\"\xe6\x9c\xac\xe6\x9c\x9f\",\"scope_value\":\"ep-136-2b\","
+                 "\"content\":\"[director_p0_new_root_unlock] fix key-beta\",\"quote\":\"\xe6\x80\xbb\xe7\x9b\x91\xe8\xa7\xa3\xe9\x94\x81\"}",
+                 &pstOut, &stErr);
+  RW_CHECK(DAO_ERR_OK == eRc, "TC-136-02b settled ok");
+  (void)snprintf(acSDir, sizeof(acSDir), "%s", rw__jstr(pstOut, "settled"));
+  dao_json_free(pstOut);
+
+  dao_sb_clear(&stArgs);
+  (void)dao_sb_appendf(
+      &stArgs,
+      "{\"episode\":\"ep-136-2b\",\"subtask\":\"s1\",\"goal\":\"round r3\",\"kind\":\"\xe5\x9b\xba\xe5\xae\x9a\",\"stage\":\"S2\",\"rework_of\":\"%s\",\"escalation_ref\":\"%s\"}",
+      acT2, acSDir);
+  rw__start_finish_fail_p0_key(pstCtx, &stDev, &stQc, stArgs.pcData, "[\"docs/p0_2b.md\"]",
+                               "key-alpha", DM_TRUE, acT3, sizeof(acT3), &pstRev);
+  {
+    const dao_json_st *pstBrk = dao_json_obj_get(pstRev, "rework_circuit_breaker");
+    RW_CHECK((NULL != pstBrk) &&
+                 (0 == strcmp(rw__jstr(pstBrk, "action_required"), "BOSS_ESCALATION_REQUIRED")),
+             "TC-136-02b R3 regressing to R1 key-alpha fails closed to Boss");
+  }
+  dao_json_free(pstRev);
+
+  dao_ctx_free(pstCtx);
+  dao_sb_free(&stArgs);
+  (void)dm_fs_rm_rf(stRoot.pcData);
+  dao_sb_free(&stRoot);
+  return;
+}
+
+/* TC-136-03: Attestation anti-gaming (non-QC, pass=true, omitted, placeholder, unkeyed item, unkeyed legacy R1) */
+static void test_tc136_03_attestation_antigaming_fail_closed(void)
+{
+  dao_sb_st stRoot;
+  dao_sb_st stArgs;
+  dao_ctx_st *pstCtx = NULL;
+  dao_error_st stErr;
+  dao_actor_st stDev = rw__actor(DAO_ROLE_POST, "dev-136-3");
+  dao_actor_st stQc = rw__actor(DAO_ROLE_QC, "qc-136-3");
+  dao_actor_st stDir = rw__actor(DAO_ROLE_DIRECTOR, "dir-136-3");
+  char acT1[64], acT2[64];
+  dao_json_st *pstRev = NULL;
+  dao_json_st *pstOut = NULL;
+  dao_err_code_et eRc = DAO_ERR_OK;
+
+  dao_sb_init(&stRoot);
+  dao_sb_init(&stArgs);
+  rw__make_tmp_dir("tc136_03", &stRoot);
+  rw__seed_repo_dao136(stRoot.pcData);
+  rw__write_file(stRoot.pcData, "docs/p0_3a.md", "v1\n");
+  rw__write_file(stRoot.pcData, "docs/p0_3b.md", "v1\n");
+  rw__write_file(stRoot.pcData, "docs/p0_3c.md", "v1\n");
+  rw__write_file(stRoot.pcData, "docs/p0_3d.md", "v1\n");
+  (void)dao_ctx_open(stRoot.pcData, "demo", &pstCtx, &stErr);
+
+  /* (a) Non-QC (Director) passing prior_p0_closed=true -> PRIOR_P0_CLOSED_QC_ONLY; QC passing on pass=true -> ERR_ARGS */
+  rw__start_finish_fail_p0_key(
+      pstCtx, &stDev, &stQc,
+      "{\"episode\":\"ep-136-3a\",\"subtask\":\"s1\",\"goal\":\"round r1\",\"kind\":\"\xe5\x9b\xba\xe5\xae\x9a\",\"stage\":\"S2\"}",
+      "[\"docs/p0_3a.md\"]", "key-one", DM_FALSE, acT1, sizeof(acT1), NULL);
+  dao_sb_clear(&stArgs);
+  (void)dao_sb_appendf(
+      &stArgs,
+      "{\"task\":\"%s\",\"verdict\":\"\xe9\x80\x80\xe5\x9b\x9e\",\"prior_p0_closed\":true,"
+      "\"problem\":{\"phenomenon\":\"x\",\"reason\":\"\xe6\xb2\xa1\xe7\x85\xa7\xe5\x8d\xa1\xe5\x81\x9a\",\"level\":\"P0\",\"root_cause_key\":\"key-two\"}}",
+      acT1);
+  eRc = rw__call(pstCtx, &stDir, "dao_review", stArgs.pcData, &pstOut, &stErr);
+  RW_CHECK((DAO_ERR_PERMISSION == eRc) && (NULL != strstr(stErr.acMessage, "PRIOR_P0_CLOSED_QC_ONLY")),
+           "TC-136-03a Director cannot attest prior_p0_closed=true");
+  dao_json_free(pstOut);
+
+  dao_sb_clear(&stArgs);
+  (void)dao_sb_appendf(&stArgs, "{\"task\":\"%s\",\"verdict\":\"\xe9\x80\x9a\xe8\xbf\x87\",\"prior_p0_closed\":true}",
+                       acT1);
+  eRc = rw__call(pstCtx, &stQc, "dao_review", stArgs.pcData, &pstOut, &stErr);
+  RW_CHECK(DAO_ERR_ARGS == eRc, "TC-136-03a QC cannot pass prior_p0_closed=true on verdict=通过");
+  dao_json_free(pstOut);
+
+  /* Missing prior_p0_closed on R2 -> fail closed to Boss */
+  dao_sb_clear(&stArgs);
+  (void)dao_sb_appendf(
+      &stArgs,
+      "{\"episode\":\"ep-136-3a\",\"subtask\":\"s1\",\"goal\":\"round r2\",\"kind\":\"\xe5\x9b\xba\xe5\xae\x9a\",\"stage\":\"S2\",\"rework_of\":\"%s\"}",
+      acT1);
+  rw__start_finish_fail_p0_key(pstCtx, &stDev, &stQc, stArgs.pcData, "[\"docs/p0_3a.md\"]",
+                               "key-two", DM_FALSE, acT2, sizeof(acT2), &pstRev);
+  RW_CHECK(0 == strcmp(rw__jstr(dao_json_obj_get(pstRev, "rework_circuit_breaker"), "action_required"),
+                       "BOSS_ESCALATION_REQUIRED"),
+           "TC-136-03a omitted prior_p0_closed fails closed to Boss");
+  dao_json_free(pstRev);
+
+  /* (b) Placeholder root_cause_key ("new", U+3000-padded "new", U+00A0-padded "ab") -> fail closed to Boss */
+  rw__write_file(stRoot.pcData, "docs/p0_3b2.md", "v1\n");
+  rw__write_file(stRoot.pcData, "docs/p0_3b3.md", "v1\n");
+  rw__start_finish_fail_p0_key(
+      pstCtx, &stDev, &stQc,
+      "{\"episode\":\"ep-136-3b\",\"subtask\":\"s1\",\"goal\":\"round r1\",\"kind\":\"\xe5\x9b\xba\xe5\xae\x9a\",\"stage\":\"S2\"}",
+      "[\"docs/p0_3b.md\"]", "real-key-1", DM_FALSE, acT1, sizeof(acT1), NULL);
+  dao_sb_clear(&stArgs);
+  (void)dao_sb_appendf(
+      &stArgs,
+      "{\"episode\":\"ep-136-3b\",\"subtask\":\"s1\",\"goal\":\"round r2\",\"kind\":\"\xe5\x9b\xba\xe5\xae\x9a\",\"stage\":\"S2\",\"rework_of\":\"%s\"}",
+      acT1);
+  rw__start_finish_fail_p0_key(pstCtx, &stDev, &stQc, stArgs.pcData, "[\"docs/p0_3b.md\"]",
+                               "new", DM_TRUE, acT2, sizeof(acT2), &pstRev);
+  RW_CHECK(0 == strcmp(rw__jstr(dao_json_obj_get(pstRev, "rework_circuit_breaker"), "action_required"),
+                       "BOSS_ESCALATION_REQUIRED"),
+           "TC-136-03b placeholder root_cause_key 'new' fails closed to Boss");
+  dao_json_free(pstRev);
+
+  rw__start_finish_fail_p0_key(
+      pstCtx, &stDev, &stQc,
+      "{\"episode\":\"ep-136-3b2\",\"subtask\":\"s1\",\"goal\":\"round r1\",\"kind\":\"\xe5\x9b\xba\xe5\xae\x9a\",\"stage\":\"S2\"}",
+      "[\"docs/p0_3b2.md\"]", "real-key-1", DM_FALSE, acT1, sizeof(acT1), NULL);
+  dao_sb_clear(&stArgs);
+  (void)dao_sb_appendf(
+      &stArgs,
+      "{\"episode\":\"ep-136-3b2\",\"subtask\":\"s1\",\"goal\":\"round r2\",\"kind\":\"\xe5\x9b\xba\xe5\xae\x9a\",\"stage\":\"S2\",\"rework_of\":\"%s\"}",
+      acT1);
+  rw__start_finish_fail_p0_key(pstCtx, &stDev, &stQc, stArgs.pcData, "[\"docs/p0_3b2.md\"]",
+                               "\xe3\x80\x80new\xe3\x80\x80", DM_TRUE, acT2, sizeof(acT2), &pstRev);
+  RW_CHECK(0 == strcmp(rw__jstr(dao_json_obj_get(pstRev, "rework_circuit_breaker"), "action_required"),
+                       "BOSS_ESCALATION_REQUIRED"),
+           "TC-136-03b2 U+3000-padded placeholder 'new' fails closed to Boss");
+  dao_json_free(pstRev);
+
+  rw__start_finish_fail_p0_key(
+      pstCtx, &stDev, &stQc,
+      "{\"episode\":\"ep-136-3b3\",\"subtask\":\"s1\",\"goal\":\"round r1\",\"kind\":\"\xe5\x9b\xba\xe5\xae\x9a\",\"stage\":\"S2\"}",
+      "[\"docs/p0_3b3.md\"]", "real-key-1", DM_FALSE, acT1, sizeof(acT1), NULL);
+  dao_sb_clear(&stArgs);
+  (void)dao_sb_appendf(
+      &stArgs,
+      "{\"episode\":\"ep-136-3b3\",\"subtask\":\"s1\",\"goal\":\"round r2\",\"kind\":\"\xe5\x9b\xba\xe5\xae\x9a\",\"stage\":\"S2\",\"rework_of\":\"%s\"}",
+      acT1);
+  rw__start_finish_fail_p0_key(pstCtx, &stDev, &stQc, stArgs.pcData, "[\"docs/p0_3b3.md\"]",
+                               "\xc2\xa0" "ab" "\xc2\xa0", DM_TRUE, acT2, sizeof(acT2), &pstRev);
+  RW_CHECK(0 == strcmp(rw__jstr(dao_json_obj_get(pstRev, "rework_circuit_breaker"), "action_required"),
+                       "BOSS_ESCALATION_REQUIRED"),
+           "TC-136-03b3 U+00A0-padded short key 'ab' fails closed to Boss");
+  dao_json_free(pstRev);
+
+  /* (c) Legacy unkeyed R1 + keyed R2 -> fail closed to Boss */
+  rw__start_finish_fail_p0_key(
+      pstCtx, &stDev, &stQc,
+      "{\"episode\":\"ep-136-3c\",\"subtask\":\"s1\",\"goal\":\"round r1\",\"kind\":\"\xe5\x9b\xba\xe5\xae\x9a\",\"stage\":\"S2\"}",
+      "[\"docs/p0_3c.md\"]", NULL, DM_FALSE, acT1, sizeof(acT1), NULL);
+  dao_sb_clear(&stArgs);
+  (void)dao_sb_appendf(
+      &stArgs,
+      "{\"episode\":\"ep-136-3c\",\"subtask\":\"s1\",\"goal\":\"round r2\",\"kind\":\"\xe5\x9b\xba\xe5\xae\x9a\",\"stage\":\"S2\",\"rework_of\":\"%s\"}",
+      acT1);
+  rw__start_finish_fail_p0_key(pstCtx, &stDev, &stQc, stArgs.pcData, "[\"docs/p0_3c.md\"]",
+                               "brand-new-key", DM_TRUE, acT2, sizeof(acT2), &pstRev);
+  RW_CHECK(0 == strcmp(rw__jstr(dao_json_obj_get(pstRev, "rework_circuit_breaker"), "action_required"),
+                       "BOSS_ESCALATION_REQUIRED"),
+           "TC-136-03c unkeyed legacy R1 + keyed R2 fails closed to Boss");
+  dao_json_free(pstRev);
+
+  /* (d) Multi-problem R2 where 2nd P0 item lacks root_cause_key -> fail closed to Boss */
+  rw__start_finish_fail_p0_key(
+      pstCtx, &stDev, &stQc,
+      "{\"episode\":\"ep-136-3d\",\"subtask\":\"s1\",\"goal\":\"round r1\",\"kind\":\"\xe5\x9b\xba\xe5\xae\x9a\",\"stage\":\"S2\"}",
+      "[\"docs/p0_3d.md\"]", "real-key-d1", DM_FALSE, acT1, sizeof(acT1), NULL);
+  dao_sb_clear(&stArgs);
+  (void)dao_sb_appendf(
+      &stArgs,
+      "{\"episode\":\"ep-136-3d\",\"subtask\":\"s1\",\"goal\":\"round r2\",\"kind\":\"\xe5\x9b\xba\xe5\xae\x9a\",\"stage\":\"S2\",\"rework_of\":\"%s\"}",
+      acT1);
+  eRc = rw__call(pstCtx, &stDev, "dao_start_task", stArgs.pcData, &pstOut, &stErr);
+  (void)snprintf(acT2, sizeof(acT2), "%s", rw__jstr(pstOut, "task"));
+  dao_json_free(pstOut);
+  dao_sb_clear(&stArgs);
+  (void)dao_sb_appendf(&stArgs, "{\"task\":\"%s\",\"outputs\":[\"docs/p0_3d.md\"],\"quick\":true}", acT2);
+  eRc = rw__call(pstCtx, &stDev, "dao_finish", stArgs.pcData, &pstOut, &stErr);
+  dao_json_free(pstOut);
+  dao_sb_clear(&stArgs);
+  (void)dao_sb_appendf(
+      &stArgs,
+      "{\"task\":\"%s\",\"verdict\":\"\xe9\x80\x80\xe5\x9b\x9e\",\"prior_p0_closed\":true,"
+      "\"problems\":[{\"phenomenon\":\"p0a\",\"reason\":\"\xe6\xb2\xa1\xe7\x85\xa7\xe5\x8d\xa1\xe5\x81\x9a\",\"level\":\"P0\",\"root_cause_key\":\"real-key-d2\"},"
+      "{\"phenomenon\":\"p0b\",\"reason\":\"\xe6\xb2\xa1\xe7\x85\xa7\xe5\x8d\xa1\xe5\x81\x9a\",\"level\":\"P0\"}]}",
+      acT2);
+  eRc = rw__call(pstCtx, &stQc, "dao_review", stArgs.pcData, &pstRev, &stErr);
+  RW_CHECK((DAO_ERR_OK == eRc) &&
+               (0 == strcmp(rw__jstr(dao_json_obj_get(pstRev, "rework_circuit_breaker"), "action_required"),
+                            "BOSS_ESCALATION_REQUIRED")),
+           "TC-136-03d partial unkeyed P0 in problems[] fails closed to Boss");
+  dao_json_free(pstRev);
+
+  dao_ctx_free(pstCtx);
+  dao_sb_free(&stArgs);
+  (void)dm_fs_rm_rf(stRoot.pcData);
+  dao_sb_free(&stRoot);
+  return;
+}
+
+/* TC-136-04: Strict tag isolation + P0_TOLERANCE_FORBIDDEN stays absolute */
+static void test_tc136_04_tag_isolation_and_zero_p0_tolerance(void)
+{
+  dao_sb_st stRoot;
+  dao_sb_st stArgs;
+  dao_ctx_st *pstCtx = NULL;
+  dao_error_st stErr;
+  dao_actor_st stDev = rw__actor(DAO_ROLE_POST, "dev-136-4");
+  dao_actor_st stQc = rw__actor(DAO_ROLE_QC, "qc-136-4");
+  dao_actor_st stDir = rw__actor(DAO_ROLE_DIRECTOR, "dir-136-4");
+  char acT1[64], acT2[64], acT3[64];
+  char acSR3[64], acSP0[64], acSBoth[64], acSTol[64];
+  dao_json_st *pstOut = NULL;
+  dao_err_code_et eRc = DAO_ERR_OK;
+
+  dao_sb_init(&stRoot);
+  dao_sb_init(&stArgs);
+  rw__make_tmp_dir("tc136_04", &stRoot);
+  rw__seed_repo_dao136(stRoot.pcData);
+  rw__write_file(stRoot.pcData, "docs/p0_4a.md", "v1\n");
+  rw__write_file(stRoot.pcData, "docs/p0_4b.md", "v1\n");
+  (void)dao_ctx_open(stRoot.pcData, "demo", &pstCtx, &stErr);
+
+  /* (a) P0 distinct-root rejects [director_r3_unlock], tag-conflict, and [tolerate_and_proceed] */
+  rw__start_finish_fail_p0_key(
+      pstCtx, &stDev, &stQc,
+      "{\"episode\":\"ep-136-4a\",\"subtask\":\"s1\",\"goal\":\"round r1\",\"kind\":\"\xe5\x9b\xba\xe5\xae\x9a\",\"stage\":\"S2\"}",
+      "[\"docs/p0_4a.md\"]", "key-4a-1", DM_FALSE, acT1, sizeof(acT1), NULL);
+  dao_sb_clear(&stArgs);
+  (void)dao_sb_appendf(
+      &stArgs,
+      "{\"episode\":\"ep-136-4a\",\"subtask\":\"s1\",\"goal\":\"round r2\",\"kind\":\"\xe5\x9b\xba\xe5\xae\x9a\",\"stage\":\"S2\",\"rework_of\":\"%s\"}",
+      acT1);
+  rw__start_finish_fail_p0_key(pstCtx, &stDev, &stQc, stArgs.pcData, "[\"docs/p0_4a.md\"]",
+                               "key-4a-2", DM_TRUE, acT2, sizeof(acT2), NULL);
+
+  eRc = rw__call(pstCtx, &stDir, "dao_settled",
+                 "{\"action\":\"\xe8\xae\xb0\xe5\xbd\x95\",\"scope\":\"\xe6\x9c\xac\xe6\x9c\x9f\",\"scope_value\":\"ep-136-4a\","
+                 "\"content\":\"[director_r3_unlock] wrong tag\",\"quote\":\"\xe6\x80\xbb\xe7\x9b\x91\"}",
+                 &pstOut, &stErr);
+  (void)snprintf(acSR3, sizeof(acSR3), "%s", rw__jstr(pstOut, "settled"));
+  dao_json_free(pstOut);
+
+  eRc = rw__call(pstCtx, &stDir, "dao_settled",
+                 "{\"action\":\"\xe8\xae\xb0\xe5\xbd\x95\",\"scope\":\"\xe6\x9c\xac\xe6\x9c\x9f\",\"scope_value\":\"ep-136-4a\","
+                 "\"content\":\"[director_r3_unlock] [director_p0_new_root_unlock] conflict\",\"quote\":\"\xe6\x80\xbb\xe7\x9b\x91\"}",
+                 &pstOut, &stErr);
+  (void)snprintf(acSBoth, sizeof(acSBoth), "%s", rw__jstr(pstOut, "settled"));
+  dao_json_free(pstOut);
+
+  dao_sb_clear(&stArgs);
+  (void)dao_sb_appendf(
+      &stArgs,
+      "{\"action\":\"\xe8\xae\xb0\xe5\xbd\x95\",\"scope\":\"\xe6\x9c\xac\xe6\x9c\x9f\",\"scope_value\":\"ep-136-4a\","
+      "\"content\":\"[tolerate_and_proceed] task=%s try skip p0\",\"quote\":\"\xe6\x80\xbb\xe7\x9b\x91\"}",
+      acT2);
+  eRc = rw__call(pstCtx, &stDir, "dao_settled", stArgs.pcData, &pstOut, &stErr);
+  (void)snprintf(acSTol, sizeof(acSTol), "%s", rw__jstr(pstOut, "settled"));
+  dao_json_free(pstOut);
+
+  dao_sb_clear(&stArgs);
+  (void)dao_sb_appendf(
+      &stArgs,
+      "{\"episode\":\"ep-136-4a\",\"subtask\":\"s1\",\"goal\":\"r3 wrong\",\"kind\":\"\xe5\x9b\xba\xe5\xae\x9a\",\"stage\":\"S2\",\"rework_of\":\"%s\",\"escalation_ref\":\"%s\"}",
+      acT2, acSR3);
+  eRc = rw__call(pstCtx, &stDev, "dao_start_task", stArgs.pcData, &pstOut, &stErr);
+  RW_CHECK((DAO_ERR_GATE == eRc) && (NULL != strstr(stErr.acMessage, "ESCALATION_REF_INVALID")),
+           "TC-136-04a P0 distinct-root rejects [director_r3_unlock]");
+  dao_json_free(pstOut);
+
+  dao_sb_clear(&stArgs);
+  (void)dao_sb_appendf(
+      &stArgs,
+      "{\"episode\":\"ep-136-4a\",\"subtask\":\"s1\",\"goal\":\"r3 both\",\"kind\":\"\xe5\x9b\xba\xe5\xae\x9a\",\"stage\":\"S2\",\"rework_of\":\"%s\",\"escalation_ref\":\"%s\"}",
+      acT2, acSBoth);
+  eRc = rw__call(pstCtx, &stDev, "dao_start_task", stArgs.pcData, &pstOut, &stErr);
+  RW_CHECK((DAO_ERR_GATE == eRc) && (NULL != strstr(stErr.acMessage, "SETTLED_TAG_CONFLICT")),
+           "TC-136-04a dual-tag settled rejected with SETTLED_TAG_CONFLICT");
+  dao_json_free(pstOut);
+
+  dao_sb_clear(&stArgs);
+  (void)dao_sb_appendf(
+      &stArgs,
+      "{\"task\":\"%s\",\"verdict\":\"\xe9\x80\x9a\xe8\xbf\x87\",\"tolerance_ref\":\"%s\"}",
+      acT2, acSTol);
+  eRc = rw__call(pstCtx, &stDir, "dao_review", stArgs.pcData, &pstOut, &stErr);
+  RW_CHECK((DAO_ERR_GATE == eRc) && (NULL != strstr(stErr.acMessage, "P0_TOLERANCE_FORBIDDEN")),
+           "TC-136-04a P0 distinct-root STILL enforces P0_TOLERANCE_FORBIDDEN");
+  dao_json_free(pstOut);
+
+  /* (b) P1 R3 rejects [director_p0_new_root_unlock] (prevents P0 budget laundering onto P1!) */
+  rw__start_finish_fail_lv(
+      pstCtx, &stDev, &stQc,
+      "{\"episode\":\"ep-136-4b\",\"subtask\":\"s1\",\"goal\":\"round r1\",\"kind\":\"\xe5\x9b\xba\xe5\xae\x9a\",\"stage\":\"S2\"}",
+      "[\"docs/p0_4b.md\"]", "P1", acT1, sizeof(acT1), NULL);
+  dao_sb_clear(&stArgs);
+  (void)dao_sb_appendf(
+      &stArgs,
+      "{\"episode\":\"ep-136-4b\",\"subtask\":\"s1\",\"goal\":\"round r2\",\"kind\":\"\xe5\x9b\xba\xe5\xae\x9a\",\"stage\":\"S2\",\"rework_of\":\"%s\"}",
+      acT1);
+  rw__start_finish_fail_lv(pstCtx, &stDev, &stQc, stArgs.pcData, "[\"docs/p0_4b.md\"]", "P1", acT2,
+                           sizeof(acT2), NULL);
+  dao_sb_clear(&stArgs);
+  (void)dao_sb_appendf(
+      &stArgs,
+      "{\"episode\":\"ep-136-4b\",\"subtask\":\"s1\",\"goal\":\"round r3\",\"kind\":\"\xe5\x9b\xba\xe5\xae\x9a\",\"stage\":\"S2\",\"rework_of\":\"%s\"}",
+      acT2);
+  rw__start_finish_fail_lv(pstCtx, &stDev, &stQc, stArgs.pcData, "[\"docs/p0_4b.md\"]", "P1", acT3,
+                           sizeof(acT3), NULL);
+
+  eRc = rw__call(pstCtx, &stDir, "dao_settled",
+                 "{\"action\":\"\xe8\xae\xb0\xe5\xbd\x95\",\"scope\":\"\xe6\x9c\xac\xe6\x9c\x9f\",\"scope_value\":\"ep-136-4b\","
+                 "\"content\":\"[director_p0_new_root_unlock] abuse on p1\",\"quote\":\"\xe6\x80\xbb\xe7\x9b\x91\"}",
+                 &pstOut, &stErr);
+  (void)snprintf(acSP0, sizeof(acSP0), "%s", rw__jstr(pstOut, "settled"));
+  dao_json_free(pstOut);
+
+  dao_sb_clear(&stArgs);
+  (void)dao_sb_appendf(
+      &stArgs,
+      "{\"episode\":\"ep-136-4b\",\"subtask\":\"s1\",\"goal\":\"r4 p1\",\"kind\":\"\xe5\x9b\xba\xe5\xae\x9a\",\"stage\":\"S2\",\"rework_of\":\"%s\",\"escalation_ref\":\"%s\"}",
+      acT3, acSP0);
+  eRc = rw__call(pstCtx, &stDev, "dao_start_task", stArgs.pcData, &pstOut, &stErr);
+  RW_CHECK((DAO_ERR_GATE == eRc) && (NULL != strstr(stErr.acMessage, "ESCALATION_REF_INVALID")),
+           "TC-136-04b P1 R3 rejects [director_p0_new_root_unlock]");
+  dao_json_free(pstOut);
+
+  dao_ctx_free(pstCtx);
+  dao_sb_free(&stArgs);
+  (void)dm_fs_rm_rf(stRoot.pcData);
+  dao_sb_free(&stRoot);
+  return;
+}
+
+/* TC-136-05: Implicit overlap (start & finish) + multi-review R2 + mixed chains + raw JSONL spoofing */
+static void test_tc136_05_implicit_multireview_mixed_and_jsonl_spoof(void)
+{
+  dao_sb_st stRoot;
+  dao_sb_st stArgs;
+  dao_ctx_st *pstCtx = NULL;
+  dao_error_st stErr;
+  dao_actor_st stDev = rw__actor(DAO_ROLE_POST, "dev-136-5");
+  dao_actor_st stQc = rw__actor(DAO_ROLE_QC, "qc-136-5");
+  dao_actor_st stDir = rw__actor(DAO_ROLE_DIRECTOR, "dir-136-5");
+  char acT1[64], acT2[64], acT3[64], acSDir[64];
+  dao_json_st *pstRev = NULL;
+  dao_json_st *pstOut = NULL;
+  dao_err_code_et eRc = DAO_ERR_OK;
+
+  dao_sb_init(&stRoot);
+  dao_sb_init(&stArgs);
+  rw__make_tmp_dir("tc136_05", &stRoot);
+  rw__seed_repo_dao136(stRoot.pcData);
+  rw__write_file(stRoot.pcData, "docs/p0_5a.md", "v1\n");
+  rw__write_file(stRoot.pcData, "docs/p0_5b.md", "v1\n");
+  rw__write_file(stRoot.pcData, "docs/p0_5c.md", "v1\n");
+  (void)dao_ctx_open(stRoot.pcData, "demo", &pstCtx, &stErr);
+
+  /* (a) Implicit overlap (no rework_of) on BOTH design_artifacts start & finish uses [director_p0_new_root_unlock] */
+  rw__write_file(stRoot.pcData, "docs/p0_5a_art.md", "v1\n");
+  rw__start_finish_fail_p0_key(
+      pstCtx, &stDev, &stQc,
+      "{\"episode\":\"ep-136-5a-art\",\"subtask\":\"s1\",\"goal\":\"round r1\",\"kind\":\"\xe5\x9b\xba\xe5\xae\x9a\",\"stage\":\"S2\",\"design_artifacts\":[\"docs/p0_5a_art.md\"]}",
+      "[\"docs/p0_5a_art.md\"]", "imp-art-1", DM_FALSE, acT1, sizeof(acT1), NULL);
+  rw__start_finish_fail_p0_key(
+      pstCtx, &stDev, &stQc,
+      "{\"episode\":\"ep-136-5a-art\",\"subtask\":\"s1\",\"goal\":\"round r2\",\"kind\":\"\xe5\x9b\xba\xe5\xae\x9a\",\"stage\":\"S2\",\"design_artifacts\":[\"docs/p0_5a_art.md\"]}",
+      "[\"docs/p0_5a_art.md\"]", "imp-art-2", DM_TRUE, acT2, sizeof(acT2), NULL);
+  eRc = rw__call(
+      pstCtx, &stDev, "dao_start_task",
+      "{\"episode\":\"ep-136-5a-art\",\"subtask\":\"s1\",\"goal\":\"r3 bare art\",\"kind\":\"\xe5\x9b\xba\xe5\xae\x9a\",\"stage\":\"S2\",\"design_artifacts\":[\"docs/p0_5a_art.md\"]}",
+      &pstOut, &stErr);
+  RW_CHECK((DAO_ERR_GATE == eRc) && (NULL != strstr(stErr.acMessage, "REWORK_LIMIT_BYPASS")) &&
+               (NULL != strstr(stErr.acMessage, "DIRECTOR_TRIAGE_REQUIRED")) &&
+               (NULL != strstr(stErr.acMessage, "P0_DISTINCT_ROOT_CAUSE")),
+           "TC-136-05a0 bare implicit design_artifacts start trips P0 distinct-root triage");
+  dao_json_free(pstOut);
+  {
+    char acSWrong[64], acSGood[64];
+    eRc = rw__call(pstCtx, &stDir, "dao_settled",
+                   "{\"action\":\"\xe8\xae\xb0\xe5\xbd\x95\",\"scope\":\"\xe6\x9c\xac\xe6\x9c\x9f\",\"scope_value\":\"ep-136-5a-art\","
+                   "\"content\":\"[director_r3_unlock] wrong art tag\",\"quote\":\"\xe6\x80\xbb\xe7\x9b\x91\"}",
+                   &pstOut, &stErr);
+    (void)snprintf(acSWrong, sizeof(acSWrong), "%s", rw__jstr(pstOut, "settled"));
+    dao_json_free(pstOut);
+    dao_sb_clear(&stArgs);
+    (void)dao_sb_appendf(
+        &stArgs,
+        "{\"episode\":\"ep-136-5a-art\",\"subtask\":\"s1\",\"goal\":\"r3 wrong art\",\"kind\":\"\xe5\x9b\xba\xe5\xae\x9a\",\"stage\":\"S2\",\"design_artifacts\":[\"docs/p0_5a_art.md\"],\"escalation_ref\":\"%s\"}",
+        acSWrong);
+    eRc = rw__call(pstCtx, &stDev, "dao_start_task", stArgs.pcData, &pstOut, &stErr);
+    RW_CHECK((DAO_ERR_GATE == eRc) && (NULL != strstr(stErr.acMessage, "ESCALATION_REF_INVALID")),
+             "TC-136-05a0 implicit design_artifacts start rejects mismatched [director_r3_unlock]");
+    dao_json_free(pstOut);
+    eRc = rw__call(pstCtx, &stDir, "dao_settled",
+                   "{\"action\":\"\xe8\xae\xb0\xe5\xbd\x95\",\"scope\":\"\xe6\x9c\xac\xe6\x9c\x9f\",\"scope_value\":\"ep-136-5a-art\","
+                   "\"content\":\"[director_p0_new_root_unlock] ok art tag\",\"quote\":\"\xe6\x80\xbb\xe7\x9b\x91\"}",
+                   &pstOut, &stErr);
+    (void)snprintf(acSGood, sizeof(acSGood), "%s", rw__jstr(pstOut, "settled"));
+    dao_json_free(pstOut);
+    dao_sb_clear(&stArgs);
+    (void)dao_sb_appendf(
+        &stArgs,
+        "{\"episode\":\"ep-136-5a-art\",\"subtask\":\"s1\",\"goal\":\"r3 good art\",\"kind\":\"\xe5\x9b\xba\xe5\xae\x9a\",\"stage\":\"S2\",\"design_artifacts\":[\"docs/p0_5a_art.md\"],\"escalation_ref\":\"%s\"}",
+        acSGood);
+    eRc = rw__call(pstCtx, &stDev, "dao_start_task", stArgs.pcData, &pstOut, &stErr);
+    RW_CHECK(DAO_ERR_OK == eRc,
+             "TC-136-05a0 implicit design_artifacts start with [director_p0_new_root_unlock] succeeds");
+    dao_json_free(pstOut);
+  }
+
+  rw__start_finish_fail_p0_key(
+      pstCtx, &stDev, &stQc,
+      "{\"episode\":\"ep-136-5a\",\"subtask\":\"s1\",\"goal\":\"round r1\",\"kind\":\"\xe5\x9b\xba\xe5\xae\x9a\",\"stage\":\"S2\"}",
+      "[\"docs/p0_5a.md\"]", "imp-key-1", DM_FALSE, acT1, sizeof(acT1), NULL);
+  rw__start_finish_fail_p0_key(
+      pstCtx, &stDev, &stQc,
+      "{\"episode\":\"ep-136-5a\",\"subtask\":\"s1\",\"goal\":\"round r2\",\"kind\":\"\xe5\x9b\xba\xe5\xae\x9a\",\"stage\":\"S2\"}",
+      "[\"docs/p0_5a.md\"]", "imp-key-2", DM_TRUE, acT2, sizeof(acT2), NULL);
+
+  eRc = rw__call(pstCtx, &stDev, "dao_start_task",
+                 "{\"episode\":\"ep-136-5a\",\"subtask\":\"s1\",\"goal\":\"r3 imp\",\"kind\":\"\xe5\x9b\xba\xe5\xae\x9a\",\"stage\":\"S2\"}",
+                 &pstOut, &stErr);
+  (void)snprintf(acT3, sizeof(acT3), "%s", rw__jstr(pstOut, "task"));
+  dao_json_free(pstOut);
+  rw__select_chain(pstCtx, &stDev, acT3);
+  dao_sb_clear(&stArgs);
+  (void)dao_sb_appendf(&stArgs, "{\"task\":\"%s\",\"outputs\":[\"docs/p0_5a.md\"],\"quick\":true}", acT3);
+  eRc = rw__call(pstCtx, &stDev, "dao_finish", stArgs.pcData, &pstOut, &stErr);
+  RW_CHECK((DAO_ERR_GATE == eRc) &&
+               (NULL != strstr(stErr.acMessage, "DIRECTOR_TRIAGE_REQUIRED")) &&
+               (NULL != strstr(stErr.acMessage, "P0_DISTINCT_ROOT_CAUSE")),
+           "TC-136-05a implicit finish overlap trips P0 distinct-root triage");
+  dao_json_free(pstOut);
+
+  eRc = rw__call(pstCtx, &stDir, "dao_settled",
+                 "{\"action\":\"\xe8\xae\xb0\xe5\xbd\x95\",\"scope\":\"\xe6\x9c\xac\xe6\x9c\x9f\",\"scope_value\":\"ep-136-5a\","
+                 "\"content\":\"[director_p0_new_root_unlock] imp finish\",\"quote\":\"\xe6\x80\xbb\xe7\x9b\x91\"}",
+                 &pstOut, &stErr);
+  (void)snprintf(acSDir, sizeof(acSDir), "%s", rw__jstr(pstOut, "settled"));
+  dao_json_free(pstOut);
+  dao_sb_clear(&stArgs);
+  (void)dao_sb_appendf(
+      &stArgs,
+      "{\"task\":\"%s\",\"outputs\":[\"docs/p0_5a.md\"],\"quick\":true,\"escalation_ref\":\"%s\"}",
+      acT3, acSDir);
+  eRc = rw__call(pstCtx, &stDev, "dao_finish", stArgs.pcData, &pstOut, &stErr);
+  RW_CHECK(DAO_ERR_OK == eRc, "TC-136-05a implicit finish with [director_p0_new_root_unlock] succeeds");
+  dao_json_free(pstOut);
+
+  /* (b) Multi-review on same R2 task: R2a has repeated key -> R2b adds new key + prior_p0_closed -> STILL Boss! */
+  rw__start_finish_fail_p0_key(
+      pstCtx, &stDev, &stQc,
+      "{\"episode\":\"ep-136-5b\",\"subtask\":\"s1\",\"goal\":\"round r1\",\"kind\":\"\xe5\x9b\xba\xe5\xae\x9a\",\"stage\":\"S2\"}",
+      "[\"docs/p0_5b.md\"]", "multi-key-1", DM_FALSE, acT1, sizeof(acT1), NULL);
+  dao_sb_clear(&stArgs);
+  (void)dao_sb_appendf(
+      &stArgs,
+      "{\"episode\":\"ep-136-5b\",\"subtask\":\"s1\",\"goal\":\"round r2\",\"kind\":\"\xe5\x9b\xba\xe5\xae\x9a\",\"stage\":\"S2\",\"rework_of\":\"%s\"}",
+      acT1);
+  rw__start_finish_fail_p0_key(pstCtx, &stDev, &stQc, stArgs.pcData, "[\"docs/p0_5b.md\"]",
+                               "multi-key-1", DM_FALSE, acT2, sizeof(acT2), NULL);
+  dao_sb_clear(&stArgs);
+  (void)dao_sb_appendf(
+      &stArgs,
+      "{\"task\":\"%s\",\"verdict\":\"\xe9\x80\x80\xe5\x9b\x9e\",\"prior_p0_closed\":true,"
+      "\"problem\":{\"phenomenon\":\"r2b\",\"reason\":\"\xe6\xb2\xa1\xe7\x85\xa7\xe5\x8d\xa1\xe5\x81\x9a\",\"level\":\"P0\",\"root_cause_key\":\"multi-key-2\"}}",
+      acT2);
+  eRc = rw__call(pstCtx, &stQc, "dao_review", stArgs.pcData, &pstRev, &stErr);
+  RW_CHECK((DAO_ERR_OK == eRc) &&
+               (0 == strcmp(rw__jstr(dao_json_obj_get(pstRev, "rework_circuit_breaker"), "action_required"),
+                            "BOSS_ESCALATION_REQUIRED")),
+           "TC-136-05b second review on R2 cannot launder earlier same-key R2a review");
+  dao_json_free(pstRev);
+
+  /* (c) Mixed R1=P1 -> R2=P0(k1) -> R3=P0(k2, distinct): allows 1 unlock to R4, R4 hits ceiling 4 */
+  rw__start_finish_fail_lv(
+      pstCtx, &stDev, &stQc,
+      "{\"episode\":\"ep-136-5c\",\"subtask\":\"s1\",\"goal\":\"r1 p1\",\"kind\":\"\xe5\x9b\xba\xe5\xae\x9a\",\"stage\":\"S2\"}",
+      "[\"docs/p0_5c.md\"]", "P1", acT1, sizeof(acT1), NULL);
+  dao_sb_clear(&stArgs);
+  (void)dao_sb_appendf(
+      &stArgs,
+      "{\"episode\":\"ep-136-5c\",\"subtask\":\"s1\",\"goal\":\"r2 p0\",\"kind\":\"\xe5\x9b\xba\xe5\xae\x9a\",\"stage\":\"S2\",\"rework_of\":\"%s\"}",
+      acT1);
+  rw__start_finish_fail_p0_key(pstCtx, &stDev, &stQc, stArgs.pcData, "[\"docs/p0_5c.md\"]",
+                               "mix-key-1", DM_FALSE, acT2, sizeof(acT2), NULL);
+  dao_sb_clear(&stArgs);
+  (void)dao_sb_appendf(
+      &stArgs,
+      "{\"episode\":\"ep-136-5c\",\"subtask\":\"s1\",\"goal\":\"r3 p0\",\"kind\":\"\xe5\x9b\xba\xe5\xae\x9a\",\"stage\":\"S2\",\"rework_of\":\"%s\"}",
+      acT2);
+  rw__start_finish_fail_p0_key(pstCtx, &stDev, &stQc, stArgs.pcData, "[\"docs/p0_5c.md\"]",
+                               "mix-key-2", DM_TRUE, acT3, sizeof(acT3), &pstRev);
+  RW_CHECK(0 == strcmp(rw__jstr(dao_json_obj_get(pstRev, "rework_circuit_breaker"), "action_required"),
+                       "DIRECTOR_TRIAGE_REQUIRED"),
+           "TC-136-05c mixed R1=P1->R2=P0(k1)->R3=P0(k2,distinct) routes to DIRECTOR_TRIAGE_REQUIRED");
+  dao_json_free(pstRev);
+
+  /* (d) Mixed R1=P0(k1)->R2=P0(k2,distinct)->[unlock]->R3=P1(prior_p0_closed=true): repair-only unlock OK, tolerance STILL blocked! */
+  rw__write_file(stRoot.pcData, "docs/p0_5d.md", "v1\n");
+  rw__start_finish_fail_p0_key(
+      pstCtx, &stDev, &stQc,
+      "{\"episode\":\"ep-136-5d\",\"subtask\":\"s1\",\"goal\":\"r1 p0\",\"kind\":\"\xe5\x9b\xba\xe5\xae\x9a\",\"stage\":\"S2\"}",
+      "[\"docs/p0_5d.md\"]", "mixd-key-1", DM_FALSE, acT1, sizeof(acT1), NULL);
+  dao_sb_clear(&stArgs);
+  (void)dao_sb_appendf(
+      &stArgs,
+      "{\"episode\":\"ep-136-5d\",\"subtask\":\"s1\",\"goal\":\"r2 p0\",\"kind\":\"\xe5\x9b\xba\xe5\xae\x9a\",\"stage\":\"S2\",\"rework_of\":\"%s\"}",
+      acT1);
+  rw__start_finish_fail_p0_key(pstCtx, &stDev, &stQc, stArgs.pcData, "[\"docs/p0_5d.md\"]",
+                               "mixd-key-2", DM_TRUE, acT2, sizeof(acT2), NULL);
+  eRc = rw__call(pstCtx, &stDir, "dao_settled",
+                 "{\"action\":\"\xe8\xae\xb0\xe5\xbd\x95\",\"scope\":\"\xe6\x9c\xac\xe6\x9c\x9f\",\"scope_value\":\"ep-136-5d\","
+                 "\"content\":\"[director_p0_new_root_unlock] fix mixd-key-2\",\"quote\":\"\xe6\x80\xbb\xe7\x9b\x91\"}",
+                 &pstOut, &stErr);
+  (void)snprintf(acSDir, sizeof(acSDir), "%s", rw__jstr(pstOut, "settled"));
+  dao_json_free(pstOut);
+  dao_sb_clear(&stArgs);
+  (void)dao_sb_appendf(
+      &stArgs,
+      "{\"episode\":\"ep-136-5d\",\"subtask\":\"s1\",\"goal\":\"r3 p1\",\"kind\":\"\xe5\x9b\xba\xe5\xae\x9a\",\"stage\":\"S2\",\"rework_of\":\"%s\",\"escalation_ref\":\"%s\"}",
+      acT2, acSDir);
+  eRc = rw__call(pstCtx, &stDev, "dao_start_task", stArgs.pcData, &pstOut, &stErr);
+  RW_CHECK(DAO_ERR_OK == eRc, "TC-136-05d R3 start ok");
+  (void)snprintf(acT3, sizeof(acT3), "%s", rw__jstr(pstOut, "task"));
+  dao_json_free(pstOut);
+  dao_sb_clear(&stArgs);
+  (void)dao_sb_appendf(&stArgs, "{\"task\":\"%s\",\"outputs\":[\"docs/p0_5d.md\"],\"quick\":true}", acT3);
+  eRc = rw__call(pstCtx, &stDev, "dao_finish", stArgs.pcData, &pstOut, &stErr);
+  dao_json_free(pstOut);
+  dao_sb_clear(&stArgs);
+  (void)dao_sb_appendf(
+      &stArgs,
+      "{\"task\":\"%s\",\"verdict\":\"\xe9\x80\x80\xe5\x9b\x9e\",\"prior_p0_closed\":true,"
+      "\"problem\":{\"phenomenon\":\"minor p1\",\"reason\":\"\xe6\xb2\xa1\xe7\x85\xa7\xe5\x8d\xa1\xe5\x81\x9a\",\"level\":\"P1\"}}",
+      acT3);
+  eRc = rw__call(pstCtx, &stQc, "dao_review", stArgs.pcData, &pstRev, &stErr);
+  RW_CHECK((DAO_ERR_OK == eRc) &&
+               (0 == strcmp(rw__jstr(dao_json_obj_get(pstRev, "rework_circuit_breaker"), "action_required"),
+                            "DIRECTOR_TRIAGE_REQUIRED")) &&
+               (0 == strcmp(rw__jstr(dao_json_obj_get(pstRev, "rework_circuit_breaker"), "triage_reason"),
+                            "P0_DISTINCT_ROOT_CAUSE")),
+           "TC-136-05d R1=P0->R2=P0->R3=P1(prior_p0_closed=true) allows repair-only P0 unlock");
+  dao_json_free(pstRev);
+  /* Verify tolerance_ref STILL rejected with P0_TOLERANCE_FORBIDDEN on R3 */
+  {
+    char acSTol[64];
+    dao_sb_clear(&stArgs);
+    (void)dao_sb_appendf(
+        &stArgs,
+        "{\"action\":\"\xe8\xae\xb0\xe5\xbd\x95\",\"scope\":\"\xe6\x9c\xac\xe6\x9c\x9f\",\"scope_value\":\"ep-136-5d\","
+        "\"content\":\"[tolerate_and_proceed] task=%s try bypass p0\",\"quote\":\"\xe6\x80\xbb\xe7\x9b\x91\"}",
+        acT3);
+    eRc = rw__call(pstCtx, &stDir, "dao_settled", stArgs.pcData, &pstOut, &stErr);
+    (void)snprintf(acSTol, sizeof(acSTol), "%s", rw__jstr(pstOut, "settled"));
+    dao_json_free(pstOut);
+    dao_sb_clear(&stArgs);
+    (void)dao_sb_appendf(
+        &stArgs,
+        "{\"task\":\"%s\",\"verdict\":\"\xe9\x80\x9a\xe8\xbf\x87\",\"tolerance_ref\":\"%s\"}",
+        acT3, acSTol);
+    eRc = rw__call(pstCtx, &stDir, "dao_review", stArgs.pcData, &pstOut, &stErr);
+    RW_CHECK((DAO_ERR_GATE == eRc) && (NULL != strstr(stErr.acMessage, "P0_TOLERANCE_FORBIDDEN")),
+             "TC-136-05d R3=P1 after unreset P0 STILL enforces P0_TOLERANCE_FORBIDDEN");
+    dao_json_free(pstOut);
+  }
+  /* Negative twin of 05d: R1=P0(k1)->R2=P0(k2,distinct)->[unlock]->R3=P1 WITHOUT prior_p0_closed -> Boss! */
+  rw__write_file(stRoot.pcData, "docs/p0_5d2.md", "v1\n");
+  rw__start_finish_fail_p0_key(
+      pstCtx, &stDev, &stQc,
+      "{\"episode\":\"ep-136-5d2\",\"subtask\":\"s1\",\"goal\":\"r1 p0\",\"kind\":\"\xe5\x9b\xba\xe5\xae\x9a\",\"stage\":\"S2\"}",
+      "[\"docs/p0_5d2.md\"]", "mixd2-key-1", DM_FALSE, acT1, sizeof(acT1), NULL);
+  dao_sb_clear(&stArgs);
+  (void)dao_sb_appendf(
+      &stArgs,
+      "{\"episode\":\"ep-136-5d2\",\"subtask\":\"s1\",\"goal\":\"r2 p0\",\"kind\":\"\xe5\x9b\xba\xe5\xae\x9a\",\"stage\":\"S2\",\"rework_of\":\"%s\"}",
+      acT1);
+  rw__start_finish_fail_p0_key(pstCtx, &stDev, &stQc, stArgs.pcData, "[\"docs/p0_5d2.md\"]",
+                               "mixd2-key-2", DM_TRUE, acT2, sizeof(acT2), NULL);
+  eRc = rw__call(pstCtx, &stDir, "dao_settled",
+                 "{\"action\":\"\xe8\xae\xb0\xe5\xbd\x95\",\"scope\":\"\xe6\x9c\xac\xe6\x9c\x9f\",\"scope_value\":\"ep-136-5d2\","
+                 "\"content\":\"[director_p0_new_root_unlock] fix mixd2-key-2\",\"quote\":\"\xe6\x80\xbb\xe7\x9b\x91\"}",
+                 &pstOut, &stErr);
+  (void)snprintf(acSDir, sizeof(acSDir), "%s", rw__jstr(pstOut, "settled"));
+  dao_json_free(pstOut);
+  dao_sb_clear(&stArgs);
+  (void)dao_sb_appendf(
+      &stArgs,
+      "{\"episode\":\"ep-136-5d2\",\"subtask\":\"s1\",\"goal\":\"r3 p1\",\"kind\":\"\xe5\x9b\xba\xe5\xae\x9a\",\"stage\":\"S2\",\"rework_of\":\"%s\",\"escalation_ref\":\"%s\"}",
+      acT2, acSDir);
+  eRc = rw__call(pstCtx, &stDev, "dao_start_task", stArgs.pcData, &pstOut, &stErr);
+  (void)snprintf(acT3, sizeof(acT3), "%s", rw__jstr(pstOut, "task"));
+  dao_json_free(pstOut);
+  dao_sb_clear(&stArgs);
+  (void)dao_sb_appendf(&stArgs, "{\"task\":\"%s\",\"outputs\":[\"docs/p0_5d2.md\"],\"quick\":true}", acT3);
+  eRc = rw__call(pstCtx, &stDev, "dao_finish", stArgs.pcData, &pstOut, &stErr);
+  dao_json_free(pstOut);
+  dao_sb_clear(&stArgs);
+  (void)dao_sb_appendf(
+      &stArgs,
+      "{\"task\":\"%s\",\"verdict\":\"\xe9\x80\x80\xe5\x9b\x9e\","
+      "\"problem\":{\"phenomenon\":\"p1 no attest\",\"reason\":\"\xe6\xb2\xa1\xe7\x85\xa7\xe5\x8d\xa1\xe5\x81\x9a\",\"level\":\"P1\"}}",
+      acT3);
+  eRc = rw__call(pstCtx, &stQc, "dao_review", stArgs.pcData, &pstRev, &stErr);
+  RW_CHECK((DAO_ERR_OK == eRc) &&
+               (0 == strcmp(rw__jstr(dao_json_obj_get(pstRev, "rework_circuit_breaker"), "action_required"),
+                            "BOSS_ESCALATION_REQUIRED")),
+           "TC-136-05d2 R3=P1 without prior_p0_closed fails closed to Boss");
+  dao_json_free(pstRev);
+  /* Mixed P0->P1->P1 advertised action omits tolerate_and_proceed when unreset P0 exists */
+  rw__write_file(stRoot.pcData, "docs/p0_5e.md", "v1\n");
+  rw__start_finish_fail_p0_key(
+      pstCtx, &stDev, &stQc,
+      "{\"episode\":\"ep-136-5e\",\"subtask\":\"s1\",\"goal\":\"r1 p0\",\"kind\":\"\xe5\x9b\xba\xe5\xae\x9a\",\"stage\":\"S2\"}",
+      "[\"docs/p0_5e.md\"]", "mixe-key-1", DM_FALSE, acT1, sizeof(acT1), NULL);
+  dao_sb_clear(&stArgs);
+  (void)dao_sb_appendf(
+      &stArgs,
+      "{\"episode\":\"ep-136-5e\",\"subtask\":\"s1\",\"goal\":\"r2 p1\",\"kind\":\"\xe5\x9b\xba\xe5\xae\x9a\",\"stage\":\"S2\",\"rework_of\":\"%s\"}",
+      acT1);
+  rw__start_finish_fail_lv(pstCtx, &stDev, &stQc, stArgs.pcData, "[\"docs/p0_5e.md\"]", "P1", acT2,
+                           sizeof(acT2), NULL);
+  dao_sb_clear(&stArgs);
+  (void)dao_sb_appendf(
+      &stArgs,
+      "{\"episode\":\"ep-136-5e\",\"subtask\":\"s1\",\"goal\":\"r3 p1\",\"kind\":\"\xe5\x9b\xba\xe5\xae\x9a\",\"stage\":\"S2\",\"rework_of\":\"%s\"}",
+      acT2);
+  rw__start_finish_fail_lv(pstCtx, &stDev, &stQc, stArgs.pcData, "[\"docs/p0_5e.md\"]", "P1", acT3,
+                           sizeof(acT3), &pstRev);
+  {
+    const dao_json_st *pstBrk = dao_json_obj_get(pstRev, "rework_circuit_breaker");
+    const dao_json_st *pstAllow = (NULL != pstBrk) ? dao_json_obj_get(pstBrk, "allowed_actions") : NULL;
+    RW_CHECK((NULL != pstBrk) &&
+                 (0 == strcmp(rw__jstr(pstBrk, "action_required"), "DIRECTOR_TRIAGE_REQUIRED")) &&
+                 (DM_TRUE == rw__json_arr_has_str(pstAllow, "director_r3_unlock")) &&
+                 (DM_FALSE == rw__json_arr_has_str(pstAllow, "tolerate_and_proceed")),
+             "TC-136-05e mixed P0->P1->P1 omits tolerate_and_proceed due to unreset P0");
+  }
+  dao_json_free(pstRev);
+
+  dao_ctx_free(pstCtx);
+  dao_sb_free(&stArgs);
+  (void)dm_fs_rm_rf(stRoot.pcData);
+  dao_sb_free(&stRoot);
+  return;
+}
+
+/* TC-136-06: Raw JSONL spoofed non-QC prior_p0_closed=true fails closed on reload */
+static void test_tc136_06_raw_jsonl_spoof_non_qc_fails_closed(void)
+{
+  dao_sb_st stRoot;
+  dao_sb_st stArgs;
+  dao_ctx_st *pstCtx = NULL;
+  dao_error_st stErr;
+  dao_actor_st stDev = rw__actor(DAO_ROLE_POST, "dev-136-6");
+  dao_actor_st stQc = rw__actor(DAO_ROLE_QC, "qc-136-6");
+  dao_actor_st stDir = rw__actor(DAO_ROLE_DIRECTOR, "dir-136-6");
+  char acT1[64], acT2[64], acSDir[64];
+  dao_json_st *pstOut = NULL;
+  dao_err_code_et eRc = DAO_ERR_OK;
+
+  dao_sb_init(&stRoot);
+  dao_sb_init(&stArgs);
+  rw__make_tmp_dir("tc136_06", &stRoot);
+  rw__seed_repo_dao136(stRoot.pcData);
+  rw__write_file(stRoot.pcData, "docs/p0_6.md", "v1\n");
+  (void)dao_ctx_open(stRoot.pcData, "demo", &pstCtx, &stErr);
+
+  rw__start_finish_fail_p0_key(
+      pstCtx, &stDev, &stQc,
+      "{\"episode\":\"ep-136-6\",\"subtask\":\"s1\",\"goal\":\"round r1\",\"kind\":\"\xe5\x9b\xba\xe5\xae\x9a\",\"stage\":\"S2\"}",
+      "[\"docs/p0_6.md\"]", "spoof-key-1", DM_FALSE, acT1, sizeof(acT1), NULL);
+
+  dao_sb_clear(&stArgs);
+  (void)dao_sb_appendf(
+      &stArgs,
+      "{\"episode\":\"ep-136-6\",\"subtask\":\"s1\",\"goal\":\"round r2\",\"kind\":\"\xe5\x9b\xba\xe5\xae\x9a\",\"stage\":\"S2\",\"rework_of\":\"%s\"}",
+      acT1);
+  eRc = rw__call(pstCtx, &stDev, "dao_start_task", stArgs.pcData, &pstOut, &stErr);
+  (void)snprintf(acT2, sizeof(acT2), "%s", rw__jstr(pstOut, "task"));
+  dao_json_free(pstOut);
+  dao_sb_clear(&stArgs);
+  (void)dao_sb_appendf(&stArgs, "{\"task\":\"%s\",\"outputs\":[\"docs/p0_6.md\"],\"quick\":true}", acT2);
+  eRc = rw__call(pstCtx, &stDev, "dao_finish", stArgs.pcData, &pstOut, &stErr);
+  dao_json_free(pstOut);
+  dao_ctx_free(pstCtx);
+  pstCtx = NULL;
+
+  /* Write raw spoofed JSONL reviewed event with src="down" + actor role="总监" + prior_p0_closed=true */
+  {
+    dao_sb_st stLine;
+    int64 i64AfterT2 = dao_plat_now_ms();
+    int64 i64SpoofTs = i64AfterT2;
+    while (i64SpoofTs <= i64AfterT2)
+    {
+      i64SpoofTs = dao_plat_now_ms();
+    }
+    dao_sb_init(&stLine);
+    (void)dao_sb_appendf(
+        &stLine,
+        "{\"id\":\"spoof-ev-1\",\"ts\":%lld,\"device\":\"spoof\",\"kind\":\"reviewed\","
+        "\"task\":\"%s\",\"actor\":{\"role\":\"\xe6\x80\xbb\xe7\x9b\x91\",\"name\":\"dir-136-6\",\"platform\":\"cli\"},"
+        "\"data\":{\"id\":\"R-spoof-1\",\"src\":\"down\",\"task\":\"%s\",\"pass\":false,"
+        "\"severe\":false,\"prior_p0_closed\":true,\"note\":\"spoof\","
+        "\"problem\":{\"phenomenon\":\"p0\",\"reason\":\"\xe6\xb2\xa1\xe7\x85\xa7\xe5\x8d\xa1\xe5\x81\x9a\",\"level\":\"\xe4\xb8\xa5\xe9\x87\x8d\",\"root_cause_key\":\"spoof-key-2\"}}}\n",
+        (long long)i64SpoofTs, acT2, acT2);
+    rw__write_file(stRoot.pcData, "yong/demo/data/records/spoof_dev.jsonl", stLine.pcData);
+    dao_sb_free(&stLine);
+    while (dao_plat_now_ms() <= i64SpoofTs)
+    {
+    }
+  }
+
+  (void)dao_ctx_open(stRoot.pcData, "demo", &pstCtx, &stErr);
+  eRc = rw__call(pstCtx, &stDir, "dao_settled",
+                 "{\"action\":\"\xe8\xae\xb0\xe5\xbd\x95\",\"scope\":\"\xe6\x9c\xac\xe6\x9c\x9f\",\"scope_value\":\"ep-136-6\","
+                 "\"content\":\"[director_p0_new_root_unlock] try spoof\",\"quote\":\"\xe6\x80\xbb\xe7\x9b\x91\"}",
+                 &pstOut, &stErr);
+  (void)snprintf(acSDir, sizeof(acSDir), "%s", rw__jstr(pstOut, "settled"));
+  dao_json_free(pstOut);
+
+  dao_sb_clear(&stArgs);
+  (void)dao_sb_appendf(
+      &stArgs,
+      "{\"episode\":\"ep-136-6\",\"subtask\":\"s1\",\"goal\":\"r3 spoof\",\"kind\":\"\xe5\x9b\xba\xe5\xae\x9a\",\"stage\":\"S2\",\"rework_of\":\"%s\",\"escalation_ref\":\"%s\"}",
+      acT2, acSDir);
+  eRc = rw__call(pstCtx, &stDev, "dao_start_task", stArgs.pcData, &pstOut, &stErr);
+  RW_CHECK((DAO_ERR_GATE == eRc) && (NULL != strstr(stErr.acMessage, "ESCALATION_REF_FORBIDDEN")),
+           "TC-136-06 spoofed non-QC JSONL prior_p0_closed=true fails closed to Boss");
+  dao_json_free(pstOut);
+
+  dao_ctx_free(pstCtx);
+  dao_sb_free(&stArgs);
+  (void)dm_fs_rm_rf(stRoot.pcData);
+  dao_sb_free(&stRoot);
+  return;
+}
+
+/* TC-136-07: Deterministic OOM fail-closed across key insert, prior merge, and fails realloc */
+static void test_tc136_07_oom_fail_closed_all_3_paths(void)
+{
+  static const dao_rw_oom_point_et s_aePts[3] = {
+      DAO_RW_OOM_KEY_INSERT,
+      DAO_RW_OOM_PRIOR_MERGE,
+      DAO_RW_OOM_FAILS_REALLOC,
+  };
+  size_t uI = 0u;
+
+  for (uI = 0u; uI < 3u; uI++)
+  {
+    dao_sb_st stRoot;
+    dao_sb_st stArgs;
+    dao_ctx_st *pstCtx = NULL;
+    dao_error_st stErr;
+    dao_actor_st stDev = rw__actor(DAO_ROLE_POST, "dev-136-7");
+    dao_actor_st stQc = rw__actor(DAO_ROLE_QC, "qc-136-7");
+    dao_actor_st stDir = rw__actor(DAO_ROLE_DIRECTOR, "dir-136-7");
+    char acT1[64], acT2[64], acSDir[64];
+    dao_json_st *pstRev = NULL;
+    dao_json_st *pstOut = NULL;
+    dao_err_code_et eRc = DAO_ERR_OK;
+
+    dao_sb_init(&stRoot);
+    dao_sb_init(&stArgs);
+    rw__make_tmp_dir("tc136_07", &stRoot);
+    rw__seed_repo_dao136(stRoot.pcData);
+    rw__write_file(stRoot.pcData, "docs/p0_7.md", "v1\n");
+    (void)dao_ctx_open(stRoot.pcData, "demo", &pstCtx, &stErr);
+
+    rw__start_finish_fail_p0_key(
+        pstCtx, &stDev, &stQc,
+        "{\"episode\":\"ep-136-7\",\"subtask\":\"s1\",\"goal\":\"round r1\",\"kind\":\"\xe5\x9b\xba\xe5\xae\x9a\",\"stage\":\"S2\"}",
+        "[\"docs/p0_7.md\"]", "oom-key-1", DM_FALSE, acT1, sizeof(acT1), NULL);
+    dao_sb_clear(&stArgs);
+    (void)dao_sb_appendf(
+        &stArgs,
+        "{\"episode\":\"ep-136-7\",\"subtask\":\"s1\",\"goal\":\"round r2\",\"kind\":\"\xe5\x9b\xba\xe5\xae\x9a\",\"stage\":\"S2\",\"rework_of\":\"%s\"}",
+        acT1);
+    eRc = rw__call(pstCtx, &stDev, "dao_start_task", stArgs.pcData, &pstOut, &stErr);
+    (void)snprintf(acT2, sizeof(acT2), "%s", rw__jstr(pstOut, "task"));
+    dao_json_free(pstOut);
+    dao_sb_clear(&stArgs);
+    (void)dao_sb_appendf(&stArgs, "{\"task\":\"%s\",\"outputs\":[\"docs/p0_7.md\"],\"quick\":true}", acT2);
+    eRc = rw__call(pstCtx, &stDev, "dao_finish", stArgs.pcData, &pstOut, &stErr);
+    dao_json_free(pstOut);
+
+    /* Inject OOM during live dao_review -> must fail closed to BOSS_ESCALATION_REQUIRED */
+    dao_rework_test_set_oom_point(s_aePts[uI]);
+    dao_sb_clear(&stArgs);
+    (void)dao_sb_appendf(
+        &stArgs,
+        "{\"task\":\"%s\",\"verdict\":\"\xe9\x80\x80\xe5\x9b\x9e\",\"prior_p0_closed\":true,"
+        "\"problem\":{\"phenomenon\":\"p0\",\"reason\":\"\xe6\xb2\xa1\xe7\x85\xa7\xe5\x8d\xa1\xe5\x81\x9a\",\"level\":\"P0\",\"root_cause_key\":\"oom-key-2\"}}",
+        acT2);
+    eRc = rw__call(pstCtx, &stQc, "dao_review", stArgs.pcData, &pstRev, &stErr);
+    dao_rework_test_set_oom_point(DAO_RW_OOM_NONE);
+    {
+      const dao_json_st *pstBrk = dao_json_obj_get(pstRev, "rework_circuit_breaker");
+      RW_CHECK((DAO_ERR_OK == eRc) && (NULL != pstBrk) &&
+                   (0 == strcmp(rw__jstr(pstBrk, "action_required"), "BOSS_ESCALATION_REQUIRED")) &&
+                   (0 == strcmp(rw__jstr(pstBrk, "breaker_reason"), "OOM_FAIL_CLOSED")),
+               "TC-136-07 live review OOM fails closed to BOSS_ESCALATION_REQUIRED");
+    }
+    dao_json_free(pstRev);
+
+    /* Record [director_p0_new_root_unlock] and inject OOM on replay dao_start_task -> must fail closed! */
+    eRc = rw__call(pstCtx, &stDir, "dao_settled",
+                   "{\"action\":\"\xe8\xae\xb0\xe5\xbd\x95\",\"scope\":\"\xe6\x9c\xac\xe6\x9c\x9f\",\"scope_value\":\"ep-136-7\","
+                   "\"content\":\"[director_p0_new_root_unlock] oom replay\",\"quote\":\"\xe6\x80\xbb\xe7\x9b\x91\"}",
+                   &pstOut, &stErr);
+    (void)snprintf(acSDir, sizeof(acSDir), "%s", rw__jstr(pstOut, "settled"));
+    dao_json_free(pstOut);
+
+    dao_rework_test_set_oom_point(s_aePts[uI]);
+    dao_sb_clear(&stArgs);
+    (void)dao_sb_appendf(
+        &stArgs,
+        "{\"episode\":\"ep-136-7\",\"subtask\":\"s1\",\"goal\":\"r3 oom\",\"kind\":\"\xe5\x9b\xba\xe5\xae\x9a\",\"stage\":\"S2\",\"rework_of\":\"%s\",\"escalation_ref\":\"%s\"}",
+        acT2, acSDir);
+    eRc = rw__call(pstCtx, &stDev, "dao_start_task", stArgs.pcData, &pstOut, &stErr);
+    dao_rework_test_set_oom_point(DAO_RW_OOM_NONE);
+    RW_CHECK((DAO_ERR_GATE == eRc) && (NULL != strstr(stErr.acMessage, "ESCALATION_REF_FORBIDDEN")),
+             "TC-136-07 replay start_task OOM fails closed rejecting director P0 unlock");
+    dao_json_free(pstOut);
+
+    dao_ctx_free(pstCtx);
+    dao_sb_free(&stArgs);
+    (void)dm_fs_rm_rf(stRoot.pcData);
+    dao_sb_free(&stRoot);
+  }
+
+  /* (d) Multi-P0 fold extra-problems OOM (R1 [alpha,beta] vs R2 [beta]): dropping R1's beta must
+   * fail closed rather than falsely qualifying R2 [beta] as distinct; also verify review-grow OOM,
+   * sole-path overlap collection OOM (start design_artifacts + finish outputs), and pre-emit
+   * review problem-array build OOM. */
+  {
+    dao_sb_st stRoot;
+    dao_sb_st stArgs;
+    dao_ctx_st *pstCtx = NULL;
+    dao_error_st stErr;
+    dao_actor_st stDev = rw__actor(DAO_ROLE_POST, "dev-136-7d");
+    dao_actor_st stQc = rw__actor(DAO_ROLE_QC, "qc-136-7d");
+    dao_actor_st stDir = rw__actor(DAO_ROLE_DIRECTOR, "dir-136-7d");
+    char acT1[64], acT2[64], acT3[64], acSDir[64];
+    dao_json_st *pstOut = NULL;
+    dao_err_code_et eRc = DAO_ERR_OK;
+
+    dao_sb_init(&stRoot);
+    dao_sb_init(&stArgs);
+    rw__make_tmp_dir("tc136_07d", &stRoot);
+    rw__seed_repo_dao136(stRoot.pcData);
+    rw__write_file(stRoot.pcData, "docs/p0_7d.md", "v1\n");
+    (void)dao_ctx_open(stRoot.pcData, "demo", &pstCtx, &stErr);
+
+    /* R1: two P0 problems [alpha-root, beta-root] */
+    eRc = rw__call(
+        pstCtx, &stDev, "dao_start_task",
+        "{\"episode\":\"ep-136-7d\",\"subtask\":\"s1\",\"goal\":\"r1 multi p0\",\"kind\":\"\xe5\x9b\xba\xe5\xae\x9a\",\"stage\":\"S2\"}",
+        &pstOut, &stErr);
+    (void)snprintf(acT1, sizeof(acT1), "%s", rw__jstr(pstOut, "task"));
+    dao_json_free(pstOut);
+    rw__select_chain(pstCtx, &stDev, acT1);
+    dao_sb_clear(&stArgs);
+    (void)dao_sb_appendf(&stArgs, "{\"task\":\"%s\",\"outputs\":[\"docs/p0_7d.md\"],\"quick\":true}", acT1);
+    eRc = rw__call(pstCtx, &stDev, "dao_finish", stArgs.pcData, &pstOut, &stErr);
+    dao_json_free(pstOut);
+
+    /* Pre-emit review build OOM must return DAO_ERR_IO without emitting a partial review */
+    dao_rework_test_set_oom_point(DAO_RW_OOM_REVIEW_BUILD);
+    dao_sb_clear(&stArgs);
+    (void)dao_sb_appendf(
+        &stArgs,
+        "{\"task\":\"%s\",\"verdict\":\"\xe9\x80\x80\xe5\x9b\x9e\",\"rating\":1,\"note\":\"p0\","
+        "\"problems\":[{\"phenomenon\":\"p0a\",\"reason\":\"\xe6\xb2\xa1\xe7\x85\xa7\xe5\x8d\xa1\xe5\x81\x9a\",\"level\":\"P0\",\"card\":\"shu-demo-1\",\"root_cause_key\":\"alpha-root\"},"
+        "{\"phenomenon\":\"p0b\",\"reason\":\"\xe6\xb2\xa1\xe7\x85\xa7\xe5\x8d\xa1\xe5\x81\x9a\",\"level\":\"P0\",\"card\":\"shu-demo-1\",\"root_cause_key\":\"beta-root\"}]}",
+        acT1);
+    eRc = rw__call(pstCtx, &stQc, "dao_review", stArgs.pcData, &pstOut, &stErr);
+    dao_rework_test_set_oom_point(DAO_RW_OOM_NONE);
+    RW_CHECK(DAO_ERR_IO == eRc,
+             "TC-136-07d0 pre-emit review problems build OOM returns DAO_ERR_IO without emitting");
+    dao_json_free(pstOut);
+    {
+      dao_sb_st stTraceArgs;
+      dao_json_st *pstTr = NULL;
+      dao_sb_init(&stTraceArgs);
+      (void)dao_sb_appendf(&stTraceArgs, "{\"task\":\"%s\"}", acT1);
+      eRc = rw__call(pstCtx, &stQc, "dao_trace", stTraceArgs.pcData, &pstTr, &stErr);
+      {
+        const dao_json_st *pstRevs = dao_json_obj_get(pstTr, "reviews");
+        RW_CHECK((DAO_ERR_OK == eRc) && (NULL != pstRevs) && (DAO_JSON_ARR == pstRevs->eType) &&
+                     (0u == pstRevs->u.stArr.uLen),
+                 "TC-136-07d0 failed pre-emit review leaves 0 reviews on task");
+      }
+      dao_json_free(pstTr);
+      dao_sb_free(&stTraceArgs);
+    }
+
+    /* Pre-emit final problems[] array clone OOM must return DAO_ERR_IO without emitting */
+    dao_rework_test_set_oom_point(DAO_RW_OOM_REVIEW_CLONE);
+    eRc = rw__call(pstCtx, &stQc, "dao_review", stArgs.pcData, &pstOut, &stErr);
+    dao_rework_test_set_oom_point(DAO_RW_OOM_NONE);
+    RW_CHECK(DAO_ERR_IO == eRc,
+             "TC-136-07d0b pre-emit final problems[] array clone OOM returns DAO_ERR_IO");
+    dao_json_free(pstOut);
+    {
+      dao_sb_st stTraceArgs;
+      dao_json_st *pstTr = NULL;
+      dao_sb_init(&stTraceArgs);
+      (void)dao_sb_appendf(&stTraceArgs, "{\"task\":\"%s\"}", acT1);
+      eRc = rw__call(pstCtx, &stQc, "dao_trace", stTraceArgs.pcData, &pstTr, &stErr);
+      {
+        const dao_json_st *pstRevs = dao_json_obj_get(pstTr, "reviews");
+        RW_CHECK((DAO_ERR_OK == eRc) && (NULL != pstRevs) && (DAO_JSON_ARR == pstRevs->eType) &&
+                     (0u == pstRevs->u.stArr.uLen),
+                 "TC-136-07d0b failed final array clone review leaves 0 reviews on task");
+      }
+      dao_json_free(pstTr);
+      dao_sb_free(&stTraceArgs);
+    }
+
+    /* Emit clean R1 [alpha-root, beta-root] */
+    eRc = rw__call(pstCtx, &stQc, "dao_review", stArgs.pcData, &pstOut, &stErr);
+    RW_CHECK(DAO_ERR_OK == eRc, "TC-136-07d R1 multi-P0 review emitted cleanly");
+    dao_json_free(pstOut);
+
+    /* R2: prior_p0_closed=true + [beta-root] (actually duplicates R1's 2nd P0!) */
+    dao_sb_clear(&stArgs);
+    (void)dao_sb_appendf(
+        &stArgs,
+        "{\"episode\":\"ep-136-7d\",\"subtask\":\"s1\",\"goal\":\"round r2\",\"kind\":\"\xe5\x9b\xba\xe5\xae\x9a\",\"stage\":\"S2\",\"rework_of\":\"%s\"}",
+        acT1);
+    eRc = rw__call(pstCtx, &stDev, "dao_start_task", stArgs.pcData, &pstOut, &stErr);
+    RW_CHECK(DAO_ERR_OK == eRc, "TC-136-07d R2 start_task ok");
+    (void)snprintf(acT2, sizeof(acT2), "%s", rw__jstr(pstOut, "task"));
+    dao_json_free(pstOut);
+    dao_sb_clear(&stArgs);
+    (void)dao_sb_appendf(&stArgs, "{\"task\":\"%s\",\"outputs\":[\"docs/p0_7d.md\"],\"quick\":true}", acT2);
+    eRc = rw__call(pstCtx, &stDev, "dao_finish", stArgs.pcData, &pstOut, &stErr);
+    RW_CHECK(DAO_ERR_OK == eRc, "TC-136-07d R2 finish ok");
+    dao_json_free(pstOut);
+    dao_sb_clear(&stArgs);
+    (void)dao_sb_appendf(
+        &stArgs,
+        "{\"task\":\"%s\",\"verdict\":\"\xe9\x80\x80\xe5\x9b\x9e\",\"rating\":1,\"note\":\"p0\",\"prior_p0_closed\":true,"
+        "\"problem\":{\"phenomenon\":\"p0b\",\"reason\":\"\xe6\xb2\xa1\xe7\x85\xa7\xe5\x8d\xa1\xe5\x81\x9a\",\"level\":\"P0\",\"card\":\"shu-demo-1\",\"root_cause_key\":\"beta-root\"}}",
+        acT2);
+    eRc = rw__call(pstCtx, &stQc, "dao_review", stArgs.pcData, &pstOut, &stErr);
+    RW_CHECK((DAO_ERR_OK == eRc) &&
+                 (0 == strcmp(rw__jstr(dao_json_obj_get(pstOut, "rework_circuit_breaker"),
+                                       "action_required"),
+                              "BOSS_ESCALATION_REQUIRED")),
+             "TC-136-07d R2 beta-root duplicates R1 2nd P0 -> Boss");
+    dao_json_free(pstOut);
+
+    /* Record [director_p0_new_root_unlock] to try sneaking past fold OOM */
+    eRc = rw__call(pstCtx, &stDir, "dao_settled",
+                   "{\"action\":\"\xe8\xae\xb0\xe5\xbd\x95\",\"scope\":\"\xe6\x9c\xac\xe6\x9c\x9f\",\"scope_value\":\"ep-136-7d\","
+                   "\"content\":\"[director_p0_new_root_unlock] try fold oom\",\"quote\":\"\xe6\x80\xbb\xe7\x9b\x91\"}",
+                   &pstOut, &stErr);
+    (void)snprintf(acSDir, sizeof(acSDir), "%s", rw__jstr(pstOut, "settled"));
+    dao_json_free(pstOut);
+    dao_ctx_free(pstCtx);
+    pstCtx = NULL;
+
+    /* (d1) Reopen & inject DAO_RW_OOM_FOLD_EXTRA_PROBS during state fold on first call (drops R1's beta-root!) */
+    (void)dao_ctx_open(stRoot.pcData, "demo", &pstCtx, &stErr);
+    dao_sb_clear(&stArgs);
+    (void)dao_sb_appendf(
+        &stArgs,
+        "{\"episode\":\"ep-136-7d\",\"subtask\":\"s1\",\"goal\":\"r3 fold oom\",\"kind\":\"\xe5\x9b\xba\xe5\xae\x9a\",\"stage\":\"S2\",\"rework_of\":\"%s\",\"escalation_ref\":\"%s\"}",
+        acT2, acSDir);
+    dao_rework_test_set_oom_point(DAO_RW_OOM_FOLD_EXTRA_PROBS);
+    eRc = rw__call(pstCtx, &stDev, "dao_start_task", stArgs.pcData, &pstOut, &stErr);
+    dao_rework_test_set_oom_point(DAO_RW_OOM_NONE);
+    RW_CHECK((DAO_ERR_GATE == eRc) && (NULL != strstr(stErr.acMessage, "OOM_FAIL_CLOSED")),
+             "TC-136-07d1 fold extra-problems OOM fails closed even with director P0 unlock");
+    dao_json_free(pstOut);
+    dao_ctx_free(pstCtx);
+    pstCtx = NULL;
+
+    /* (d2) Reopen & inject DAO_RW_OOM_FOLD_REVIEW_GROW during state fold on first call (discards reviews!) */
+    (void)dao_ctx_open(stRoot.pcData, "demo", &pstCtx, &stErr);
+    dao_sb_clear(&stArgs);
+    (void)dao_sb_appendf(
+        &stArgs,
+        "{\"episode\":\"ep-136-7d\",\"subtask\":\"s1\",\"goal\":\"r3 grow oom\",\"kind\":\"\xe5\x9b\xba\xe5\xae\x9a\",\"stage\":\"S2\",\"rework_of\":\"%s\"}",
+        acT2);
+    dao_rework_test_set_oom_point(DAO_RW_OOM_FOLD_REVIEW_GROW);
+    eRc = rw__call(pstCtx, &stDev, "dao_start_task", stArgs.pcData, &pstOut, &stErr);
+    dao_rework_test_set_oom_point(DAO_RW_OOM_NONE);
+    RW_CHECK((DAO_ERR_GATE == eRc) && (NULL != strstr(stErr.acMessage, "OOM_FAIL_CLOSED")),
+             "TC-136-07d2 fold review-grow OOM fails closed on start_task");
+    dao_json_free(pstOut);
+    dao_ctx_free(pstCtx);
+    pstCtx = NULL;
+
+    /* (d3) Clean reopen, then sole-path overlap collection & path-norm OOM on implicit start & finish */
+    (void)dao_ctx_open(stRoot.pcData, "demo", &pstCtx, &stErr);
+    dao_rework_test_set_oom_point(DAO_RW_OOM_OVERLAP_PUSH);
+    eRc = rw__call(
+        pstCtx, &stDev, "dao_start_task",
+        "{\"episode\":\"ep-136-7d\",\"subtask\":\"s1\",\"goal\":\"implicit sole art oom\",\"kind\":\"\xe5\x9b\xba\xe5\xae\x9a\",\"stage\":\"S2\",\"design_artifacts\":[\"docs/p0_7d.md\"]}",
+        &pstOut, &stErr);
+    dao_rework_test_set_oom_point(DAO_RW_OOM_NONE);
+    RW_CHECK((DAO_ERR_GATE == eRc) && (NULL != strstr(stErr.acMessage, "BOSS_ESCALATION_REQUIRED")) &&
+                 (NULL != strstr(stErr.acMessage, "OOM_FAIL_CLOSED")),
+             "TC-136-07d3a sole-path design_artifacts overlap OOM fails closed instead of OK");
+    dao_json_free(pstOut);
+
+    dao_rework_test_set_oom_point(DAO_RW_OOM_PATH_NORM);
+    eRc = rw__call(
+        pstCtx, &stDev, "dao_start_task",
+        "{\"episode\":\"ep-136-7d\",\"subtask\":\"s1\",\"goal\":\"implicit sole art norm oom\",\"kind\":\"\xe5\x9b\xba\xe5\xae\x9a\",\"stage\":\"S2\",\"design_artifacts\":[\"docs/p0_7d.md\"]}",
+        &pstOut, &stErr);
+    dao_rework_test_set_oom_point(DAO_RW_OOM_NONE);
+    RW_CHECK((DAO_ERR_GATE == eRc) && (NULL != strstr(stErr.acMessage, "BOSS_ESCALATION_REQUIRED")) &&
+                 (NULL != strstr(stErr.acMessage, "OOM_FAIL_CLOSED")),
+             "TC-136-07d3c sole-path design_artifacts norm append OOM fails closed instead of OK");
+    dao_json_free(pstOut);
+
+    eRc = rw__call(
+        pstCtx, &stDev, "dao_start_task",
+        "{\"episode\":\"ep-136-7d\",\"subtask\":\"s1\",\"goal\":\"clean start before finish oom\",\"kind\":\"\xe5\x9b\xba\xe5\xae\x9a\",\"stage\":\"S2\"}",
+        &pstOut, &stErr);
+    (void)snprintf(acT3, sizeof(acT3), "%s", rw__jstr(pstOut, "task"));
+    dao_json_free(pstOut);
+    rw__select_chain(pstCtx, &stDev, acT3);
+
+    dao_rework_test_set_oom_point(DAO_RW_OOM_OVERLAP_PUSH);
+    dao_sb_clear(&stArgs);
+    (void)dao_sb_appendf(&stArgs, "{\"task\":\"%s\",\"outputs\":[\"docs/p0_7d.md\"],\"quick\":true}", acT3);
+    eRc = rw__call(pstCtx, &stDev, "dao_finish", stArgs.pcData, &pstOut, &stErr);
+    dao_rework_test_set_oom_point(DAO_RW_OOM_NONE);
+    RW_CHECK((DAO_ERR_GATE == eRc) && (NULL != strstr(stErr.acMessage, "BOSS_ESCALATION_REQUIRED")) &&
+                 (NULL != strstr(stErr.acMessage, "OOM_FAIL_CLOSED")),
+             "TC-136-07d3b sole-path finish outputs overlap OOM fails closed instead of OK");
+    dao_json_free(pstOut);
+
+    dao_rework_test_set_oom_point(DAO_RW_OOM_PATH_NORM);
+    dao_sb_clear(&stArgs);
+    (void)dao_sb_appendf(&stArgs, "{\"task\":\"%s\",\"outputs\":[\"docs/p0_7d.md\"],\"quick\":true}", acT3);
+    eRc = rw__call(pstCtx, &stDev, "dao_finish", stArgs.pcData, &pstOut, &stErr);
+    dao_rework_test_set_oom_point(DAO_RW_OOM_NONE);
+    RW_CHECK((DAO_ERR_GATE == eRc) && (NULL != strstr(stErr.acMessage, "BOSS_ESCALATION_REQUIRED")) &&
+                 (NULL != strstr(stErr.acMessage, "OOM_FAIL_CLOSED")),
+             "TC-136-07d3d sole-path finish outputs norm append OOM fails closed instead of OK");
+    dao_json_free(pstOut);
+
+    dao_ctx_free(pstCtx);
+    dao_sb_free(&stArgs);
+    (void)dm_fs_rm_rf(stRoot.pcData);
+    dao_sb_free(&stRoot);
+  }
+  return;
+}
+
+/* TC-136-08: Live vs replay parity on late ancestor review (TC-127-09a pattern: keyed distinct, keyed repeat, unkeyed) */
+static void test_tc136_08_late_ancestor_review_live_equals_replay(void)
+{
+  dao_sb_st stRoot;
+  dao_sb_st stArgs;
+  dao_ctx_st *pstCtx = NULL;
+  dao_error_st stErr;
+  dao_actor_st stDev = rw__actor(DAO_ROLE_POST, "dev-136-8");
+  dao_actor_st stQc = rw__actor(DAO_ROLE_QC, "qc-136-8");
+  char acT1[64], acT2[64];
+  dao_json_st *pstRev = NULL;
+  dao_json_st *pstOut = NULL;
+  dao_err_code_et eRc = DAO_ERR_OK;
+
+  dao_sb_init(&stRoot);
+  dao_sb_init(&stArgs);
+  rw__make_tmp_dir("tc136_08", &stRoot);
+  rw__seed_repo_dao136(stRoot.pcData);
+  rw__write_file(stRoot.pcData, "docs/p0_8a.md", "v1\n");
+  rw__write_file(stRoot.pcData, "docs/p0_8b.md", "v1\n");
+  rw__write_file(stRoot.pcData, "docs/p0_8c.md", "v1\n");
+  (void)dao_ctx_open(stRoot.pcData, "demo", &pstCtx, &stErr);
+
+  /* (a) Keyed distinct: T1(P0,k1) -> T2(P0,k2,prior_p0_closed=true) -> late P1 on T1 -> BOTH live & replay = DIRECTOR_TRIAGE_REQUIRED */
+  rw__start_finish_fail_p0_key(
+      pstCtx, &stDev, &stQc,
+      "{\"episode\":\"ep-136-8a\",\"subtask\":\"s1\",\"goal\":\"round r1\",\"kind\":\"\xe5\x9b\xba\xe5\xae\x9a\",\"stage\":\"S2\"}",
+      "[\"docs/p0_8a.md\"]", "anc-key-1", DM_FALSE, acT1, sizeof(acT1), NULL);
+  dao_sb_clear(&stArgs);
+  (void)dao_sb_appendf(
+      &stArgs,
+      "{\"episode\":\"ep-136-8a\",\"subtask\":\"s1\",\"goal\":\"round r2\",\"kind\":\"\xe5\x9b\xba\xe5\xae\x9a\",\"stage\":\"S2\",\"rework_of\":\"%s\"}",
+      acT1);
+  rw__start_finish_fail_p0_key(pstCtx, &stDev, &stQc, stArgs.pcData, "[\"docs/p0_8a.md\"]",
+                               "anc-key-2", DM_TRUE, acT2, sizeof(acT2), NULL);
+  dao_sb_clear(&stArgs);
+  (void)dao_sb_appendf(
+      &stArgs,
+      "{\"task\":\"%s\",\"verdict\":\"\xe9\x80\x80\xe5\x9b\x9e\",\"note\":\"late p1 on t1\","
+      "\"problem\":{\"phenomenon\":\"late p1\",\"reason\":\"\xe6\xb2\xa1\xe7\x85\xa7\xe5\x8d\xa1\xe5\x81\x9a\",\"level\":\"P1\"}}",
+      acT1);
+  eRc = rw__call(pstCtx, &stQc, "dao_review", stArgs.pcData, &pstRev, &stErr);
+  {
+    const dao_json_st *pstBrk = dao_json_obj_get(pstRev, "rework_circuit_breaker");
+    RW_CHECK((DAO_ERR_OK == eRc) && (NULL != pstBrk) &&
+                 (0 == strcmp(rw__jstr(pstBrk, "action_required"), "DIRECTOR_TRIAGE_REQUIRED")) &&
+                 (0 == strcmp(rw__jstr(pstBrk, "triage_reason"), "P0_DISTINCT_ROOT_CAUSE")),
+             "TC-136-08a live late P1 on T1 matches keyed distinct DIRECTOR_TRIAGE_REQUIRED");
+  }
+  dao_json_free(pstRev);
+  dao_sb_clear(&stArgs);
+  (void)dao_sb_appendf(
+      &stArgs,
+      "{\"episode\":\"ep-136-8a\",\"subtask\":\"s1\",\"goal\":\"r3 bare\",\"kind\":\"\xe5\x9b\xba\xe5\xae\x9a\",\"stage\":\"S2\",\"rework_of\":\"%s\"}",
+      acT2);
+  eRc = rw__call(pstCtx, &stDev, "dao_start_task", stArgs.pcData, &pstOut, &stErr);
+  RW_CHECK((DAO_ERR_GATE == eRc) && (NULL != strstr(stErr.acMessage, "DIRECTOR_TRIAGE_REQUIRED")) &&
+               (NULL != strstr(stErr.acMessage, "P0_DISTINCT_ROOT_CAUSE")),
+           "TC-136-08a replay matches live DIRECTOR_TRIAGE_REQUIRED");
+  dao_json_free(pstOut);
+
+  /* (b) Keyed repeated: T1(P0,k1) -> T2(P0,k1,prior_p0_closed=true) -> late P1 on T1 -> BOTH live & replay = BOSS_ESCALATION_REQUIRED */
+  rw__start_finish_fail_p0_key(
+      pstCtx, &stDev, &stQc,
+      "{\"episode\":\"ep-136-8b\",\"subtask\":\"s1\",\"goal\":\"round r1\",\"kind\":\"\xe5\x9b\xba\xe5\xae\x9a\",\"stage\":\"S2\"}",
+      "[\"docs/p0_8b.md\"]", "anc-dup-1", DM_FALSE, acT1, sizeof(acT1), NULL);
+  dao_sb_clear(&stArgs);
+  (void)dao_sb_appendf(
+      &stArgs,
+      "{\"episode\":\"ep-136-8b\",\"subtask\":\"s1\",\"goal\":\"round r2\",\"kind\":\"\xe5\x9b\xba\xe5\xae\x9a\",\"stage\":\"S2\",\"rework_of\":\"%s\"}",
+      acT1);
+  rw__start_finish_fail_p0_key(pstCtx, &stDev, &stQc, stArgs.pcData, "[\"docs/p0_8b.md\"]",
+                               "anc-dup-1", DM_TRUE, acT2, sizeof(acT2), NULL);
+  dao_sb_clear(&stArgs);
+  (void)dao_sb_appendf(
+      &stArgs,
+      "{\"task\":\"%s\",\"verdict\":\"\xe9\x80\x80\xe5\x9b\x9e\",\"note\":\"late p1 on t1\","
+      "\"problem\":{\"phenomenon\":\"late p1\",\"reason\":\"\xe6\xb2\xa1\xe7\x85\xa7\xe5\x8d\xa1\xe5\x81\x9a\",\"level\":\"P1\"}}",
+      acT1);
+  eRc = rw__call(pstCtx, &stQc, "dao_review", stArgs.pcData, &pstRev, &stErr);
+  RW_CHECK((DAO_ERR_OK == eRc) &&
+               (0 == strcmp(rw__jstr(dao_json_obj_get(pstRev, "rework_circuit_breaker"), "action_required"),
+                            "BOSS_ESCALATION_REQUIRED")),
+           "TC-136-08b live late P1 on T1 matches repeated-key BOSS_ESCALATION_REQUIRED");
+  dao_json_free(pstRev);
+  dao_sb_clear(&stArgs);
+  (void)dao_sb_appendf(
+      &stArgs,
+      "{\"episode\":\"ep-136-8b\",\"subtask\":\"s1\",\"goal\":\"r3 bare\",\"kind\":\"\xe5\x9b\xba\xe5\xae\x9a\",\"stage\":\"S2\",\"rework_of\":\"%s\"}",
+      acT2);
+  eRc = rw__call(pstCtx, &stDev, "dao_start_task", stArgs.pcData, &pstOut, &stErr);
+  RW_CHECK((DAO_ERR_GATE == eRc) && (NULL != strstr(stErr.acMessage, "BOSS_ESCALATION_REQUIRED")),
+           "TC-136-08b replay matches live BOSS_ESCALATION_REQUIRED");
+  dao_json_free(pstOut);
+
+  /* (c) Unkeyed TC-127-09a pattern: T1(P0) -> T2(P0) -> late P1 on T1 -> BOTH live & replay = BOSS_ESCALATION_REQUIRED */
+  rw__start_finish_fail_lv(
+      pstCtx, &stDev, &stQc,
+      "{\"episode\":\"ep-136-8c\",\"subtask\":\"s1\",\"goal\":\"round r1\",\"kind\":\"\xe5\x9b\xba\xe5\xae\x9a\",\"stage\":\"S2\"}",
+      "[\"docs/p0_8c.md\"]", "P0", acT1, sizeof(acT1), NULL);
+  dao_sb_clear(&stArgs);
+  (void)dao_sb_appendf(
+      &stArgs,
+      "{\"episode\":\"ep-136-8c\",\"subtask\":\"s1\",\"goal\":\"round r2\",\"kind\":\"\xe5\x9b\xba\xe5\xae\x9a\",\"stage\":\"S2\",\"rework_of\":\"%s\"}",
+      acT1);
+  rw__start_finish_fail_lv(pstCtx, &stDev, &stQc, stArgs.pcData, "[\"docs/p0_8c.md\"]", "P0", acT2,
+                           sizeof(acT2), NULL);
+  dao_sb_clear(&stArgs);
+  (void)dao_sb_appendf(
+      &stArgs,
+      "{\"task\":\"%s\",\"verdict\":\"\xe9\x80\x80\xe5\x9b\x9e\",\"note\":\"late p1 on t1\","
+      "\"problem\":{\"phenomenon\":\"late p1\",\"reason\":\"\xe6\xb2\xa1\xe7\x85\xa7\xe5\x8d\xa1\xe5\x81\x9a\",\"level\":\"P1\"}}",
+      acT1);
+  eRc = rw__call(pstCtx, &stQc, "dao_review", stArgs.pcData, &pstRev, &stErr);
+  RW_CHECK((DAO_ERR_OK == eRc) &&
+               (0 == strcmp(rw__jstr(dao_json_obj_get(pstRev, "rework_circuit_breaker"), "action_required"),
+                            "BOSS_ESCALATION_REQUIRED")),
+           "TC-136-08c live late P1 on unkeyed T1 matches TC-127-09a BOSS_ESCALATION_REQUIRED");
+  dao_json_free(pstRev);
+
+  dao_ctx_free(pstCtx);
+  dao_sb_free(&stArgs);
+  (void)dm_fs_rm_rf(stRoot.pcData);
+  dao_sb_free(&stRoot);
+  return;
+}
+
 int main(void)
 {
   rw__unset_probe_env();
@@ -3282,6 +4806,14 @@ int main(void)
   test_tc127_08_ssot_level_downgrade_conflict_and_legacy_jsonl();
   test_tc127_09_multireview_chronology_freshness_and_reset();
   test_tc127_10_action_derived_recovery_all_3_entries();
+  test_tc136_01_distinct_root_p0_director_unlock_and_hard_ceiling();
+  test_tc136_02_same_root_and_regression_fail_closed();
+  test_tc136_03_attestation_antigaming_fail_closed();
+  test_tc136_04_tag_isolation_and_zero_p0_tolerance();
+  test_tc136_05_implicit_multireview_mixed_and_jsonl_spoof();
+  test_tc136_06_raw_jsonl_spoof_non_qc_fails_closed();
+  test_tc136_07_oom_fail_closed_all_3_paths();
+  test_tc136_08_late_ancestor_review_live_equals_replay();
   printf("test_dao_rework_bypass: %d passed, %d failed\n", g_iPass, g_iFail);
   return (0 == g_iFail) ? 0 : 1;
 }

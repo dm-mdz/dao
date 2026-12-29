@@ -3162,6 +3162,484 @@ static bool_t dao__git_query_index_binding(dm_in const char *pcTopLevel, dm_in c
   return bOk;
 }
 
+static void dao__git_set_fail(dm_io dao_git_dirty_snap_st *pstOut, dm_in const char *pcReason,
+                              dm_in const char *pcPath)
+{
+  if (NULL == pstOut)
+  {
+    return;
+  }
+  (void)snprintf(pstOut->acFailReason, sizeof(pstOut->acFailReason), "%s",
+                 (NULL != pcReason) ? pcReason : "");
+  (void)snprintf(pstOut->acFailPath, sizeof(pstOut->acFailPath), "%s",
+                 (NULL != pcPath) ? pcPath : "");
+  return;
+}
+
+static void dao__git_norm_realpath(dm_in const char *pcPath, dm_out dao_sb_st *pstOut)
+{
+  dao_sb_st stReal;
+
+  dao_sb_init(pstOut);
+  if ((NULL == pcPath) || ('\0' == pcPath[0]))
+  {
+    return;
+  }
+  dao_sb_init(&stReal);
+  if ((DAO_ERR_OK == dao_plat_path_realpath(pcPath, &stReal)) && (stReal.uLen > 0u))
+  {
+    (void)dao_sb_append(pstOut, stReal.pcData);
+  }
+  else
+  {
+    (void)dao_sb_append(pstOut, pcPath);
+  }
+  dao_sb_free(&stReal);
+  if (NULL != pstOut->pcData)
+  {
+    dao_path_norm_slashes(pstOut->pcData);
+    while ((pstOut->uLen > 1u) && ('/' == pstOut->pcData[pstOut->uLen - 1u]) &&
+           !((3u == pstOut->uLen) && (':' == pstOut->pcData[1])))
+    {
+      pstOut->pcData[--pstOut->uLen] = '\0';
+    }
+  }
+  return;
+}
+
+static int dao__git_count_dirents_cb(dm_in const char *pcName, dm_in int iType, dm_io void *pvUser)
+{
+  size_t *puCnt = (size_t *)pvUser;
+
+  (void)iType;
+  if ((NULL == pcName) || (0 == strcmp(pcName, ".")) || (0 == strcmp(pcName, "..")))
+  {
+    return 0;
+  }
+  if (NULL != puCnt)
+  {
+    (*puCnt)++;
+  }
+  return 1; /* 仅需判定是否严格为 0 条目，见任一条目（含 .git / 隐藏项）即停 */
+}
+
+static bool_t dao__git_query_gitlink_oid(dm_in const char *pcTopLevel, dm_in const char *pcRelClean,
+                                         dm_out char acIdxOid[65])
+{
+  const char *apcLs[6];
+  dao_spawn_cfg_st stCfg;
+  dao_spawn_res_st stRes;
+  bool_t bOk = DM_FALSE;
+  int iRc = 0;
+
+  acIdxOid[0] = '\0';
+  if ((NULL == pcTopLevel) || (NULL == pcRelClean) || ('\0' == pcRelClean[0]))
+  {
+    return DM_FALSE;
+  }
+  apcLs[0] = "git";
+  apcLs[1] = "ls-files";
+  apcLs[2] = "--stage";
+  apcLs[3] = "--";
+  apcLs[4] = pcRelClean;
+  apcLs[5] = NULL;
+
+  memset(&stCfg, 0, sizeof(stCfg));
+  memset(&stRes, 0, sizeof(stRes));
+  stCfg.pcFile = "git";
+  stCfg.ppcArgv = apcLs;
+  stCfg.pcCwd = pcTopLevel;
+  stCfg.u32TimeoutMs = 3000u;
+  stCfg.uMaxOutBytes = 4096u;
+  iRc = dao_plat_spawn_sync(&stCfg, &stRes);
+  if ((0 == iRc) && (DM_FALSE == stRes.bTimedOut) && (DM_FALSE == stRes.bTruncated) &&
+      (0 == stRes.i64ExitCode) && (NULL != stRes.stStdout.pcData) && (stRes.stStdout.uLen > 0u))
+  {
+    const char *pcBuf = stRes.stStdout.pcData;
+    size_t uLen = stRes.stStdout.uLen;
+    if ((uLen > 0u) && ('\n' == pcBuf[uLen - 1u]))
+    {
+      uLen--;
+    }
+    if ((uLen > 0u) && ('\r' == pcBuf[uLen - 1u]))
+    {
+      uLen--;
+    }
+    if ((uLen > 0u) && (NULL == memchr(pcBuf, '\n', uLen)) && (uLen >= 7u) &&
+        (0 == memcmp(pcBuf, "160000 ", 7u)))
+    {
+      const char *pcOid = pcBuf + 7u;
+      size_t uRem1 = uLen - 7u;
+      const char *pcSp2 = (const char *)memchr(pcOid, ' ', uRem1);
+      if (NULL != pcSp2)
+      {
+        size_t uOidLen = (size_t)(pcSp2 - pcOid);
+        const char *pcStage = pcSp2 + 1u;
+        size_t uRem2 = uLen - (size_t)(pcStage - pcBuf);
+        if ((DM_TRUE == dao__git_is_hex_oid(pcOid, uOidLen)) && (uOidLen < 65u) &&
+            (uRem2 >= 2u) && ('0' == pcStage[0]) && ('\t' == pcStage[1]))
+        {
+          memcpy(acIdxOid, pcOid, uOidLen);
+          acIdxOid[uOidLen] = '\0';
+          bOk = DM_TRUE;
+        }
+      }
+    }
+  }
+  dao_spawn_res_free(&stRes);
+  return bOk;
+}
+
+static bool_t dao__git_hash_gitlink_state(dm_in const char *pcAbs, dm_in const char *pcRelClean,
+                                          dm_in char cX, dm_in char cY, dm_in const char *pcIdxOid,
+                                          dm_io size_t *puTotalFiles, dm_out char acValOut[256],
+                                          dm_io dao_git_dirty_snap_st *pstOut)
+{
+  const char *apcTop[] = {"git", "rev-parse", "--show-toplevel", NULL};
+  const char *apcHead[] = {"git", "rev-parse", "--verify", "-q", "HEAD", NULL};
+  const char *apcStatus[] = {"git", "-c", "core.quotepath=false", "status", "--porcelain", "-uall",
+                             NULL};
+  size_t uDirEntries = 0u;
+  dao_spawn_cfg_st stCfg;
+  dao_spawn_res_st stRes;
+  dao_sb_st stExpAbs;
+  dao_sb_st stSubTop;
+  char acSubHead[65];
+  dao_kvlist_st stSubHashes;
+  size_t uSubCount = 0u;
+  bool_t bOk = DM_FALSE;
+  int iRc = 0;
+
+  acValOut[0] = '\0';
+  acSubHead[0] = '\0';
+
+  /* 守卫 ④: UNINIT 须实证目录严格 0 条目（含 .git 与所有隐藏项） */
+  if (DM_OK != dao_plat_scandir(pcAbs, dao__git_count_dirents_cb, &uDirEntries))
+  {
+    dao__git_set_fail(pstOut, "GITLINK_UNVERIFIED", pcRelClean);
+    return DM_FALSE;
+  }
+  if (0u == uDirEntries)
+  {
+    (void)snprintf(acValOut, 256u, "160000:%c%c:%s:UNINIT", cX, cY, pcIdxOid);
+    return DM_TRUE;
+  }
+
+  /* 子仓根边界验证：rev-parse --show-toplevel 归一化后必须严格等于 pcAbs（防无 .git 穿透父仓） */
+  dao__git_norm_realpath(pcAbs, &stExpAbs);
+  dao_sb_init(&stSubTop);
+  memset(&stCfg, 0, sizeof(stCfg));
+  memset(&stRes, 0, sizeof(stRes));
+  stCfg.pcFile = "git";
+  stCfg.ppcArgv = apcTop;
+  stCfg.pcCwd = pcAbs;
+  stCfg.u32TimeoutMs = 3000u;
+  stCfg.uMaxOutBytes = 4096u;
+  iRc = dao_plat_spawn_sync(&stCfg, &stRes);
+  if ((0 == iRc) && (DM_FALSE == stRes.bTimedOut) && (DM_FALSE == stRes.bTruncated) &&
+      (0 == stRes.i64ExitCode) && (NULL != stRes.stStdout.pcData))
+  {
+    size_t uTLen = stRes.stStdout.uLen;
+    while ((uTLen > 0u) && (('\n' == stRes.stStdout.pcData[uTLen - 1u]) ||
+                            ('\r' == stRes.stStdout.pcData[uTLen - 1u])))
+    {
+      uTLen--;
+    }
+    if (uTLen > 0u)
+    {
+      dao_sb_st stRaw;
+      dao_sb_init(&stRaw);
+      (void)dao_sb_append_n(&stRaw, stRes.stStdout.pcData, uTLen);
+      dao__git_norm_realpath(stRaw.pcData, &stSubTop);
+      dao_sb_free(&stRaw);
+    }
+  }
+  dao_spawn_res_free(&stRes);
+  if ((0u == stExpAbs.uLen) || (stSubTop.uLen != stExpAbs.uLen) ||
+      (0 != dao_plat_path_ncmp(stSubTop.pcData, stExpAbs.pcData, stExpAbs.uLen)))
+  {
+    dao_sb_free(&stSubTop);
+    dao_sb_free(&stExpAbs);
+    dao__git_set_fail(pstOut, "GITLINK_UNVERIFIED", pcRelClean);
+    return DM_FALSE;
+  }
+  dao_sb_free(&stSubTop);
+  dao_sb_free(&stExpAbs);
+
+  /* 子仓 HEAD 校验 */
+  memset(&stCfg, 0, sizeof(stCfg));
+  memset(&stRes, 0, sizeof(stRes));
+  stCfg.pcFile = "git";
+  stCfg.ppcArgv = apcHead;
+  stCfg.pcCwd = pcAbs;
+  stCfg.u32TimeoutMs = 3000u;
+  stCfg.uMaxOutBytes = 256u;
+  iRc = dao_plat_spawn_sync(&stCfg, &stRes);
+  if ((0 == iRc) && (DM_FALSE == stRes.bTimedOut) && (DM_FALSE == stRes.bTruncated) &&
+      (0 == stRes.i64ExitCode) && (NULL != stRes.stStdout.pcData))
+  {
+    size_t uHLen = stRes.stStdout.uLen;
+    while ((uHLen > 0u) && (('\n' == stRes.stStdout.pcData[uHLen - 1u]) ||
+                            ('\r' == stRes.stStdout.pcData[uHLen - 1u])))
+    {
+      uHLen--;
+    }
+    if ((DM_TRUE == dao__git_is_hex_oid(stRes.stStdout.pcData, uHLen)) && (uHLen < sizeof(acSubHead)))
+    {
+      memcpy(acSubHead, stRes.stStdout.pcData, uHLen);
+      acSubHead[uHLen] = '\0';
+    }
+  }
+  dao_spawn_res_free(&stRes);
+  if ('\0' == acSubHead[0])
+  {
+    dao__git_set_fail(pstOut, "GITLINK_UNVERIFIED", pcRelClean);
+    return DM_FALSE;
+  }
+
+  /* 守卫 ③: 子仓 status --porcelain -uall 与 4 项 fail-closed 护栏（软链/冲突/超 16 文件/嵌套目录） */
+  dao_kv_init(&stSubHashes);
+  memset(&stCfg, 0, sizeof(stCfg));
+  memset(&stRes, 0, sizeof(stRes));
+  stCfg.pcFile = "git";
+  stCfg.ppcArgv = apcStatus;
+  stCfg.pcCwd = pcAbs;
+  stCfg.u32TimeoutMs = 3000u;
+  stCfg.uMaxOutBytes = 256u * 1024u;
+  iRc = dao_plat_spawn_sync(&stCfg, &stRes);
+  if ((0 == iRc) && (DM_FALSE == stRes.bTimedOut) && (DM_FALSE == stRes.bTruncated) &&
+      (0 == stRes.i64ExitCode))
+  {
+    const char *pcCur = stRes.stStdout.pcData;
+    bOk = DM_TRUE;
+    while ((NULL != pcCur) && ('\0' != *pcCur))
+    {
+      const char *pcNl = strchr(pcCur, '\n');
+      size_t uLen = (NULL != pcNl) ? (size_t)(pcNl - pcCur) : strlen(pcCur);
+      if (uLen > 3u)
+      {
+        char cSX = pcCur[0];
+        char cSY = pcCur[1];
+        const char *pcPath = pcCur + 3u;
+        size_t uPLen = uLen - 3u;
+        const char *pcArrow = strstr(pcPath, " -> ");
+        if ((NULL != pcArrow) && ((size_t)(pcArrow - pcPath) < uPLen))
+        {
+          pcPath = pcArrow + 4u;
+          uPLen = (size_t)((pcCur + uLen) - pcPath);
+        }
+        while ((uPLen > 0u) && (('\r' == pcPath[uPLen - 1u]) || (' ' == pcPath[uPLen - 1u])))
+        {
+          uPLen--;
+        }
+        if ((uPLen >= 2u) && ('"' == pcPath[0]) && ('"' == pcPath[uPLen - 1u]))
+        {
+          pcPath++;
+          uPLen -= 2u;
+        }
+        if (uPLen > 0u)
+        {
+          dao_sb_st stSubRel;
+          dao_sb_st stSubFull;
+          dao_sb_st stSubAbs;
+          bool_t bSubStaged = ((' ' != cSX) && ('?' != cSX)) ? DM_TRUE : DM_FALSE;
+          char acSubIdx[96];
+          char acSubWt[80];
+          char acSubVal[200];
+
+          dao_sb_init(&stSubRel);
+          dao_sb_init(&stSubFull);
+          (void)dao_sb_append_n(&stSubRel, pcPath, uPLen);
+          if (NULL != stSubRel.pcData)
+          {
+            dao_path_norm_slashes(stSubRel.pcData);
+            while ((stSubRel.uLen > 1u) && ('/' == stSubRel.pcData[stSubRel.uLen - 1u]))
+            {
+              stSubRel.pcData[--stSubRel.uLen] = '\0';
+            }
+          }
+          (void)dao_sb_appendf(&stSubFull, "%s/%s", pcRelClean,
+                               (NULL != stSubRel.pcData) ? stSubRel.pcData : "");
+
+          if (('U' == cSX) || ('U' == cSY) || (('A' == cSX) && ('A' == cSY)) ||
+              (('D' == cSX) && ('D' == cSY)))
+          {
+            dao__git_set_fail(pstOut, "GITLINK_MERGE_CONFLICT", stSubFull.pcData);
+            dao_sb_free(&stSubFull);
+            dao_sb_free(&stSubRel);
+            bOk = DM_FALSE;
+            break;
+          }
+          uSubCount++;
+          if ((uSubCount > DAO_GIT_GITLINK_MAX_FILES) ||
+              ((*puTotalFiles + uSubCount) > DAO_GIT_DIRTY_HASH_MAX_FILES))
+          {
+            dao__git_set_fail(pstOut, "GITLINK_MAX_FILES_EXCEEDED", pcRelClean);
+            dao_sb_free(&stSubFull);
+            dao_sb_free(&stSubRel);
+            bOk = DM_FALSE;
+            break;
+          }
+          if (NULL != dao_kv_get(&stSubHashes, stSubRel.pcData))
+          {
+            dao__git_set_fail(pstOut, "DUPLICATE_PATH", stSubFull.pcData);
+            dao_sb_free(&stSubFull);
+            dao_sb_free(&stSubRel);
+            bOk = DM_FALSE;
+            break;
+          }
+          dao_sb_init(&stSubAbs);
+          (void)dao_plat_path_join(&stSubAbs, pcAbs, stSubRel.pcData);
+          if ((NULL == stSubAbs.pcData) || (0u == stSubAbs.uLen) ||
+              (DM_TRUE == dao_plat_path_is_symlink(stSubAbs.pcData)))
+          {
+            dao__git_set_fail(pstOut, "GITLINK_SYMLINK", stSubFull.pcData);
+            dao_sb_free(&stSubAbs);
+            dao_sb_free(&stSubFull);
+            dao_sb_free(&stSubRel);
+            bOk = DM_FALSE;
+            break;
+          }
+          if (DM_TRUE == dao_plat_path_is_dir(stSubAbs.pcData))
+          {
+            dao__git_set_fail(pstOut, "GITLINK_NESTED_UNSUPPORTED", stSubFull.pcData);
+            dao_sb_free(&stSubAbs);
+            dao_sb_free(&stSubFull);
+            dao_sb_free(&stSubRel);
+            bOk = DM_FALSE;
+            break;
+          }
+          acSubIdx[0] = '\0';
+          acSubWt[0] = '\0';
+          if (DM_TRUE == bSubStaged)
+          {
+            if (DM_FALSE == dao__git_query_index_binding(pcAbs, stSubRel.pcData, cSX, acSubIdx))
+            {
+              dao__git_set_fail(pstOut, "GITLINK_UNVERIFIED", stSubFull.pcData);
+              dao_sb_free(&stSubAbs);
+              dao_sb_free(&stSubFull);
+              dao_sb_free(&stSubRel);
+              bOk = DM_FALSE;
+              break;
+            }
+          }
+          if (DM_FALSE == dao_plat_path_exists(stSubAbs.pcData))
+          {
+            (void)snprintf(acSubWt, sizeof(acSubWt), "DELETED");
+          }
+          else
+          {
+            uint64 u64Sz = 0u;
+            uint8 auDigest[DM_SHA256_DIGEST_SIZE];
+            char acHex65[DM_SHA256_HEX_SIZE];
+            if ((DM_FALSE == dao_plat_path_is_file(stSubAbs.pcData)) ||
+                (DM_FALSE == dao_plat_file_mtime_size(stSubAbs.pcData, NULL, &u64Sz)))
+            {
+              dao__git_set_fail(pstOut, "FILE_HASH_FAILED", stSubFull.pcData);
+              dao_sb_free(&stSubAbs);
+              dao_sb_free(&stSubFull);
+              dao_sb_free(&stSubRel);
+              bOk = DM_FALSE;
+              break;
+            }
+            if (u64Sz > DAO_GIT_DIRTY_HASH_MAX_FILE_BYTES)
+            {
+              dao__git_set_fail(pstOut, "FILE_TOO_LARGE", stSubFull.pcData);
+              dao_sb_free(&stSubAbs);
+              dao_sb_free(&stSubFull);
+              dao_sb_free(&stSubRel);
+              bOk = DM_FALSE;
+              break;
+            }
+            if ((DM_OK != dm_sha256_file(stSubAbs.pcData, auDigest)) ||
+                (DM_OK != dm_sha256_to_hex(auDigest, acHex65, sizeof(acHex65))))
+            {
+              dao__git_set_fail(pstOut, "FILE_HASH_FAILED", stSubFull.pcData);
+              dao_sb_free(&stSubAbs);
+              dao_sb_free(&stSubFull);
+              dao_sb_free(&stSubRel);
+              bOk = DM_FALSE;
+              break;
+            }
+            (void)snprintf(acSubWt, sizeof(acSubWt), "%s", acHex65);
+          }
+          dao_sb_free(&stSubAbs);
+          if (DM_TRUE == bSubStaged)
+          {
+            (void)snprintf(acSubVal, sizeof(acSubVal), "%c%c:%s:%s", cSX, cSY, acSubIdx, acSubWt);
+          }
+          else
+          {
+            (void)snprintf(acSubVal, sizeof(acSubVal), "%c%c:%s", cSX, cSY, acSubWt);
+          }
+          if (DAO_ERR_OK != dao_kv_set(&stSubHashes, stSubRel.pcData, acSubVal))
+          {
+            dao__git_set_fail(pstOut, "FILE_HASH_FAILED", stSubFull.pcData);
+            dao_sb_free(&stSubFull);
+            dao_sb_free(&stSubRel);
+            bOk = DM_FALSE;
+            break;
+          }
+          dao_sb_free(&stSubFull);
+          dao_sb_free(&stSubRel);
+        }
+      }
+      if (NULL == pcNl)
+      {
+        break;
+      }
+      pcCur = pcNl + 1u;
+    }
+  }
+  else
+  {
+    dao__git_set_fail(pstOut, "GITLINK_UNVERIFIED", pcRelClean);
+  }
+  dao_spawn_res_free(&stRes);
+
+  if (DM_FALSE == bOk)
+  {
+    dao_kv_free(&stSubHashes);
+    return DM_FALSE;
+  }
+
+  {
+    char acSubDirty[DM_SHA256_HEX_SIZE];
+    if (0u == stSubHashes.uLen)
+    {
+      (void)snprintf(acSubDirty, sizeof(acSubDirty), "CLEAN");
+    }
+    else
+    {
+      dao_sb_st stConcat;
+      size_t uI = 0u;
+      uint8 auDig[DM_SHA256_DIGEST_SIZE];
+
+      dao_kv_sort_by_key(&stSubHashes);
+      dao_sb_init(&stConcat);
+      for (uI = 0u; uI < stSubHashes.uLen; uI++)
+      {
+        (void)dao_sb_appendf(&stConcat, "%s=%s\n", stSubHashes.pstItems[uI].pcKey,
+                             stSubHashes.pstItems[uI].pcVal);
+      }
+      if ((DM_OK != dm_sha256_buf((NULL != stConcat.pcData) ? stConcat.pcData : "", stConcat.uLen,
+                                  auDig)) ||
+          (DM_OK != dm_sha256_to_hex(auDig, acSubDirty, sizeof(acSubDirty))))
+      {
+        dao_sb_free(&stConcat);
+        dao_kv_free(&stSubHashes);
+        dao__git_set_fail(pstOut, "FILE_HASH_FAILED", pcRelClean);
+        return DM_FALSE;
+      }
+      dao_sb_free(&stConcat);
+    }
+    (void)snprintf(acValOut, 256u, "160000:%c%c:%s:%s:%s", cX, cY, pcIdxOid, acSubHead, acSubDirty);
+  }
+  dao_kv_free(&stSubHashes);
+  *puTotalFiles += uSubCount;
+  return DM_TRUE;
+}
+
 bool_t dao_probe_collect_git_dirty_hashes(dm_in const char *pcWorkCwd,
                                           dm_out dao_git_dirty_snap_st *pstOut)
 {
@@ -3178,6 +3656,7 @@ bool_t dao_probe_collect_git_dirty_hashes(dm_in const char *pcWorkCwd,
   bool_t bRealDiffQueried = DM_FALSE;
   bool_t bRealDiffOk = DM_FALSE;
   bool_t bOk = DM_FALSE;
+  size_t uTotalFiles = 0u;
   int iRc = 0;
 
   if (NULL == pstOut)
@@ -3198,6 +3677,7 @@ bool_t dao_probe_collect_git_dirty_hashes(dm_in const char *pcWorkCwd,
   }
   if ((NULL == pcEffCwd) || ('\0' == pcEffCwd[0]) || (DM_FALSE == dao_plat_path_is_dir(pcEffCwd)))
   {
+    dao__git_set_fail(pstOut, "NOT_GIT_REPO", (NULL != pcEffCwd) ? pcEffCwd : "");
     dao_sv_free(&stRealDiff);
     dao_sb_free(&stFallbackCwd);
     return DM_FALSE;
@@ -3224,30 +3704,15 @@ bool_t dao_probe_collect_git_dirty_hashes(dm_in const char *pcWorkCwd,
     if (uTLen > 0u)
     {
       dao_sb_st stRawTop;
-      dao_sb_st stRealTop;
+      dao_sb_st stNormTop;
       dao_sb_init(&stRawTop);
-      dao_sb_init(&stRealTop);
       (void)dao_sb_append_n(&stRawTop, stRes.stStdout.pcData, uTLen);
-      if ((DAO_ERR_OK == dao_plat_path_realpath(stRawTop.pcData, &stRealTop)) &&
-          (stRealTop.uLen > 0u))
+      dao__git_norm_realpath(stRawTop.pcData, &stNormTop);
+      if (stNormTop.uLen > 0u)
       {
-        (void)dao_sb_append(&pstOut->stTopLevel, stRealTop.pcData);
+        (void)dao_sb_append(&pstOut->stTopLevel, stNormTop.pcData);
       }
-      else
-      {
-        (void)dao_sb_append(&pstOut->stTopLevel, stRawTop.pcData);
-      }
-      if (NULL != pstOut->stTopLevel.pcData)
-      {
-        dao_path_norm_slashes(pstOut->stTopLevel.pcData);
-        while ((pstOut->stTopLevel.uLen > 1u) &&
-               ('/' == pstOut->stTopLevel.pcData[pstOut->stTopLevel.uLen - 1u]) &&
-               !((3u == pstOut->stTopLevel.uLen) && (':' == pstOut->stTopLevel.pcData[1])))
-        {
-          pstOut->stTopLevel.pcData[--pstOut->stTopLevel.uLen] = '\0';
-        }
-      }
-      dao_sb_free(&stRealTop);
+      dao_sb_free(&stNormTop);
       dao_sb_free(&stRawTop);
     }
   }
@@ -3258,6 +3723,7 @@ bool_t dao_probe_collect_git_dirty_hashes(dm_in const char *pcWorkCwd,
     dao_sb_free(&stFallbackCwd);
     dao_git_dirty_snap_free(pstOut);
     dao_git_dirty_snap_init(pstOut);
+    dao__git_set_fail(pstOut, "NOT_GIT_REPO", "");
     return DM_FALSE;
   }
 
@@ -3310,10 +3776,11 @@ bool_t dao_probe_collect_git_dirty_hashes(dm_in const char *pcWorkCwd,
     dao_sb_free(&stFallbackCwd);
     dao_git_dirty_snap_free(pstOut);
     dao_git_dirty_snap_init(pstOut);
+    dao__git_set_fail(pstOut, "HEAD_UNREADABLE", "");
     return DM_FALSE;
   }
 
-  /* Step 4 & 5: porcelain -uall + strict fail-closed hash collection */
+  /* Step 4 & 5: porcelain -uall + strict fail-closed hash collection (w/ 160000 gitlink + 4 guards) */
   memset(&stCfg, 0, sizeof(stCfg));
   memset(&stRes, 0, sizeof(stRes));
   stCfg.pcFile = "git";
@@ -3357,13 +3824,20 @@ bool_t dao_probe_collect_git_dirty_hashes(dm_in const char *pcWorkCwd,
           if (uPLen > 0u)
           {
             dao_sb_st stRel;
+            dao_sb_st stRelClean;
             dao_sb_init(&stRel);
+            dao_sb_init(&stRelClean);
             (void)dao_sb_append_n(&stRel, pcPath, uPLen);
             if (NULL != stRel.pcData)
             {
               dao_path_norm_slashes(stRel.pcData);
+              (void)dao_sb_append(&stRelClean, stRel.pcData);
+              while ((stRelClean.uLen > 1u) && ('/' == stRelClean.pcData[stRelClean.uLen - 1u]))
+              {
+                stRelClean.pcData[--stRelClean.uLen] = '\0';
+              }
             }
-            if ((NULL != stRel.pcData) &&
+            if ((NULL != stRel.pcData) && (NULL != stRelClean.pcData) &&
                 (DM_FALSE == dao__git_is_ignored_noise_path(stRel.pcData)))
             {
               bool_t bSkipCrlf = DM_FALSE;
@@ -3376,7 +3850,7 @@ bool_t dao_probe_collect_git_dirty_hashes(dm_in const char *pcWorkCwd,
                                                                     &stRealDiff);
                 }
                 if ((DM_TRUE == bRealDiffOk) &&
-                    (DM_FALSE == dao_sv_contains(&stRealDiff, stRel.pcData)))
+                    (DM_FALSE == dao_sv_contains(&stRealDiff, stRelClean.pcData)))
                 {
                   bSkipCrlf = DM_TRUE;
                 }
@@ -3386,87 +3860,165 @@ bool_t dao_probe_collect_git_dirty_hashes(dm_in const char *pcWorkCwd,
                 bool_t bStaged = ((' ' != cX) && ('?' != cX)) ? DM_TRUE : DM_FALSE;
                 char acIdxPart[96];
                 char acWtPart[80];
-                char acVal[200];
+                char acVal[256];
                 dao_sb_st stAbs;
 
                 if (('U' == cX) || ('U' == cY) || (('A' == cX) && ('A' == cY)) ||
                     (('D' == cX) && ('D' == cY)))
                 {
+                  dao__git_set_fail(pstOut, "MERGE_CONFLICT", stRel.pcData);
+                  dao_sb_free(&stRelClean);
                   dao_sb_free(&stRel);
                   bOk = DM_FALSE;
                   break;
                 }
-                if ((pstOut->stHashes.uLen >= DAO_GIT_DIRTY_HASH_MAX_FILES) ||
-                    (NULL != dao_kv_get(&pstOut->stHashes, stRel.pcData)))
+                if ((uTotalFiles >= DAO_GIT_DIRTY_HASH_MAX_FILES) ||
+                    (pstOut->stHashes.uLen >= DAO_GIT_DIRTY_HASH_MAX_FILES))
                 {
+                  dao__git_set_fail(pstOut, "MAX_FILES_EXCEEDED", stRel.pcData);
+                  dao_sb_free(&stRelClean);
                   dao_sb_free(&stRel);
                   bOk = DM_FALSE;
                   break;
                 }
-                (void)dao_sv_push(&pstOut->stFiles, stRel.pcData);
+                if (NULL != dao_kv_get(&pstOut->stHashes, stRelClean.pcData))
+                {
+                  dao__git_set_fail(pstOut, "DUPLICATE_PATH", stRelClean.pcData);
+                  dao_sb_free(&stRelClean);
+                  dao_sb_free(&stRel);
+                  bOk = DM_FALSE;
+                  break;
+                }
+                (void)dao_sv_push(&pstOut->stFiles, stRelClean.pcData);
+                uTotalFiles++;
                 acIdxPart[0] = '\0';
                 acWtPart[0] = '\0';
-                if (DM_TRUE == bStaged)
-                {
-                  if (DM_FALSE ==
-                      dao__git_query_index_binding(pstOut->stTopLevel.pcData, stRel.pcData, cX,
-                                                   acIdxPart))
-                  {
-                    dao_sb_free(&stRel);
-                    bOk = DM_FALSE;
-                    break;
-                  }
-                }
+                acVal[0] = '\0';
+
                 dao_sb_init(&stAbs);
-                (void)dao_plat_path_join(&stAbs, pstOut->stTopLevel.pcData, stRel.pcData);
-                if ((NULL == stAbs.pcData) || (0u == stAbs.uLen) ||
-                    (DM_TRUE == dao_plat_path_is_symlink(stAbs.pcData)) ||
-                    (DM_TRUE == dao_plat_path_is_dir(stAbs.pcData)))
+                (void)dao_plat_path_join(&stAbs, pstOut->stTopLevel.pcData, stRelClean.pcData);
+                if ((NULL == stAbs.pcData) || (0u == stAbs.uLen))
                 {
+                  dao__git_set_fail(pstOut, "FILE_HASH_FAILED", stRel.pcData);
                   dao_sb_free(&stAbs);
+                  dao_sb_free(&stRelClean);
                   dao_sb_free(&stRel);
                   bOk = DM_FALSE;
                   break;
                 }
-                if (DM_FALSE == dao_plat_path_exists(stAbs.pcData))
+                /* 守卫 ①: is_symlink 严格先于 is_dir（stRelClean 已剥离末尾 '/' 防跟随软链） */
+                if (DM_TRUE == dao_plat_path_is_symlink(stAbs.pcData))
                 {
-                  (void)snprintf(acWtPart, sizeof(acWtPart), "DELETED");
+                  dao__git_set_fail(pstOut, "SYMLINK_PATH", stRel.pcData);
+                  dao_sb_free(&stAbs);
+                  dao_sb_free(&stRelClean);
+                  dao_sb_free(&stRel);
+                  bOk = DM_FALSE;
+                  break;
                 }
-                else
+                /* 守卫 ②: 目录路径剥离 '/' 后查 ls-files --stage，仅精确 160000 进子仓核验 */
+                if (DM_TRUE == dao_plat_path_is_dir(stAbs.pcData))
                 {
-                  uint64 u64Sz = 0u;
-                  uint8 auDigest[DM_SHA256_DIGEST_SIZE];
-                  char acHex65[DM_SHA256_HEX_SIZE];
-                  if ((DM_FALSE == dao_plat_path_is_file(stAbs.pcData)) ||
-                      (DM_FALSE == dao_plat_file_mtime_size(stAbs.pcData, NULL, &u64Sz)) ||
-                      (u64Sz > DAO_GIT_DIRTY_HASH_MAX_FILE_BYTES) ||
-                      (DM_OK != dm_sha256_file(stAbs.pcData, auDigest)) ||
-                      (DM_OK != dm_sha256_to_hex(auDigest, acHex65, sizeof(acHex65))))
+                  char acIdxOid[65];
+                  if (DM_FALSE ==
+                      dao__git_query_gitlink_oid(pstOut->stTopLevel.pcData, stRelClean.pcData,
+                                                 acIdxOid))
                   {
+                    dao__git_set_fail(pstOut, "UNTRACKED_DIR_OR_SUBREPO", stRel.pcData);
                     dao_sb_free(&stAbs);
+                    dao_sb_free(&stRelClean);
                     dao_sb_free(&stRel);
                     bOk = DM_FALSE;
                     break;
                   }
-                  (void)snprintf(acWtPart, sizeof(acWtPart), "%s", acHex65);
-                }
-                dao_sb_free(&stAbs);
-                if (DM_TRUE == bStaged)
-                {
-                  (void)snprintf(acVal, sizeof(acVal), "%c%c:%s:%s", cX, cY, acIdxPart, acWtPart);
+                  if (DM_FALSE == dao__git_hash_gitlink_state(stAbs.pcData, stRelClean.pcData, cX,
+                                                              cY, acIdxOid, &uTotalFiles, acVal,
+                                                              pstOut))
+                  {
+                    dao_sb_free(&stAbs);
+                    dao_sb_free(&stRelClean);
+                    dao_sb_free(&stRel);
+                    bOk = DM_FALSE;
+                    break;
+                  }
+                  dao_sb_free(&stAbs);
                 }
                 else
                 {
-                  (void)snprintf(acVal, sizeof(acVal), "%c%c:%s", cX, cY, acWtPart);
+                  if (DM_TRUE == bStaged)
+                  {
+                    if (DM_FALSE == dao__git_query_index_binding(pstOut->stTopLevel.pcData,
+                                                                 stRelClean.pcData, cX, acIdxPart))
+                    {
+                      dao__git_set_fail(pstOut, "INDEX_BINDING_FAILED", stRelClean.pcData);
+                      dao_sb_free(&stAbs);
+                      dao_sb_free(&stRelClean);
+                      dao_sb_free(&stRel);
+                      bOk = DM_FALSE;
+                      break;
+                    }
+                  }
+                  if (DM_FALSE == dao_plat_path_exists(stAbs.pcData))
+                  {
+                    (void)snprintf(acWtPart, sizeof(acWtPart), "DELETED");
+                  }
+                  else
+                  {
+                    uint64 u64Sz = 0u;
+                    uint8 auDigest[DM_SHA256_DIGEST_SIZE];
+                    char acHex65[DM_SHA256_HEX_SIZE];
+                    if ((DM_FALSE == dao_plat_path_is_file(stAbs.pcData)) ||
+                        (DM_FALSE == dao_plat_file_mtime_size(stAbs.pcData, NULL, &u64Sz)))
+                    {
+                      dao__git_set_fail(pstOut, "FILE_HASH_FAILED", stRelClean.pcData);
+                      dao_sb_free(&stAbs);
+                      dao_sb_free(&stRelClean);
+                      dao_sb_free(&stRel);
+                      bOk = DM_FALSE;
+                      break;
+                    }
+                    if (u64Sz > DAO_GIT_DIRTY_HASH_MAX_FILE_BYTES)
+                    {
+                      dao__git_set_fail(pstOut, "FILE_TOO_LARGE", stRelClean.pcData);
+                      dao_sb_free(&stAbs);
+                      dao_sb_free(&stRelClean);
+                      dao_sb_free(&stRel);
+                      bOk = DM_FALSE;
+                      break;
+                    }
+                    if ((DM_OK != dm_sha256_file(stAbs.pcData, auDigest)) ||
+                        (DM_OK != dm_sha256_to_hex(auDigest, acHex65, sizeof(acHex65))))
+                    {
+                      dao__git_set_fail(pstOut, "FILE_HASH_FAILED", stRelClean.pcData);
+                      dao_sb_free(&stAbs);
+                      dao_sb_free(&stRelClean);
+                      dao_sb_free(&stRel);
+                      bOk = DM_FALSE;
+                      break;
+                    }
+                    (void)snprintf(acWtPart, sizeof(acWtPart), "%s", acHex65);
+                  }
+                  dao_sb_free(&stAbs);
+                  if (DM_TRUE == bStaged)
+                  {
+                    (void)snprintf(acVal, sizeof(acVal), "%c%c:%s:%s", cX, cY, acIdxPart, acWtPart);
+                  }
+                  else
+                  {
+                    (void)snprintf(acVal, sizeof(acVal), "%c%c:%s", cX, cY, acWtPart);
+                  }
                 }
-                if (DAO_ERR_OK != dao_kv_set(&pstOut->stHashes, stRel.pcData, acVal))
+                if (DAO_ERR_OK != dao_kv_set(&pstOut->stHashes, stRelClean.pcData, acVal))
                 {
+                  dao__git_set_fail(pstOut, "FILE_HASH_FAILED", stRelClean.pcData);
+                  dao_sb_free(&stRelClean);
                   dao_sb_free(&stRel);
                   bOk = DM_FALSE;
                   break;
                 }
               }
             }
+            dao_sb_free(&stRelClean);
             dao_sb_free(&stRel);
           }
         }
@@ -3478,14 +4030,24 @@ bool_t dao_probe_collect_git_dirty_hashes(dm_in const char *pcWorkCwd,
       }
     }
   }
+  else
+  {
+    dao__git_set_fail(pstOut, "STATUS_FAILED", "");
+  }
   dao_spawn_res_free(&stRes);
   dao_sv_free(&stRealDiff);
   dao_sb_free(&stFallbackCwd);
 
   if (DM_FALSE == bOk)
   {
+    char acSavedReason[64];
+    char acSavedPath[256];
+    (void)snprintf(acSavedReason, sizeof(acSavedReason), "%s", pstOut->acFailReason);
+    (void)snprintf(acSavedPath, sizeof(acSavedPath), "%s", pstOut->acFailPath);
     dao_git_dirty_snap_free(pstOut);
     dao_git_dirty_snap_init(pstOut);
+    dao__git_set_fail(pstOut, ('\0' != acSavedReason[0]) ? acSavedReason : "STATUS_FAILED",
+                      acSavedPath);
     return DM_FALSE;
   }
   dao_kv_sort_by_key(&pstOut->stHashes);
@@ -4104,6 +4666,14 @@ void dao_probe_reconcile_finish(dm_io dao_call_ctx_st *pstC, dm_in const dao_tas
     dao_jset_str(pstSnap, "git_head",
                  (NULL != stEndGit.stHead.pcData) ? stEndGit.stHead.pcData : "");
     dao_jset_kv(pstSnap, "git_dirty_hashes", &stEndGit.stHashes);
+  }
+  else if ('\0' != stEndGit.acFailReason[0])
+  {
+    dao_jset_str(pstSnap, "git_dirty_probe_error", stEndGit.acFailReason);
+    if ('\0' != stEndGit.acFailPath[0])
+    {
+      dao_jset_str(pstSnap, "git_dirty_probe_path", stEndGit.acFailPath);
+    }
   }
   dao_jset_int(pstSnap, "compact_count", (int64)u32Comp);
   dao_jset_int(pstSnap, "current_context", (int64)u64Cur);

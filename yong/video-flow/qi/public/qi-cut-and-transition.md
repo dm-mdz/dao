@@ -14,8 +14,8 @@ preconditions:
   - 第一次出片已完成，continuity.json 已跑出
   - 漏光素材 bridge_flash.mov 在 column_assets/包装/ 下
 lifecycle: 在用
-version: 4
-derived_from: qi-cut-and-transition v3；v4（DAO-069）同步 bridges.py v2 实拍桥接与焦点虚实衔接、接通 focus_trace.py/continuity_audit.py 与 beat.py、去私有栏目路径并恢复标准 8 段顺序
+version: 5
+derived_from: qi-cut-and-transition v4；明确执行清单第 5/7 条条件适用范围，消除无大跳切点或无声粗剪时的常态 N/A 噪音
 ---
 # qi-cut-and-transition 剪切、转场、变速
 
@@ -29,9 +29,9 @@ derived_from: qi-cut-and-transition v3；v4（DAO-069）同步 bridges.py v2 实
 2. 变速：B-roll 不慢于 0.85 倍，主持人不低于 0.9 倍
 3. 跑 `bridges.py`（v2），按阈值与 `plan_v1.json` 的 `bridges`（`add`/`skip`/`focus`）桥接图形↔实拍及实拍↔实拍大跳切点（主持人接主持人不桥）
 4. 桥接后重跑 `xmlgrade.py` + `dv_build.py` 二次出片
-5. 25–45 的亮度跳写进报警结论，交调色过渡或 `bridges.focus` 焦点虚实衔接
+5. （存在 25–45 亮度跳切点时适用）25–45 的亮度跳写进报警结论，交调色过渡或 `bridges.focus` 焦点虚实衔接
 6. 用 `focus_trace.py`、`continuity_audit.py` 与切点对照图逐刀查视线和焦点接力
-7. 跑 `audio_seams.py` 查切口的声音接缝
+7. （带音合轨时适用；无声粗剪阶段豁免）跑 `audio_seams.py` 查切口的声音接缝
 
 ## AI 做不到的
 
@@ -90,4 +90,4 @@ python3 tools_root/hfz45/bridges.py <工程> <ver> <工程>/tmp/qa_<ver>/continu
 ## 来源与继承
 
 - 2.0 `qi/public/tool-cards/cut-and-transition.md`（v2）；`engine/tools/qa/README.md` 与 hfz45 `bridges.py`、`beat.py`；history 01 号问题 26，09 号。
-- v3（`DAO-067`）：切跨平台 `post.py` 指针并清私有审片工具名；v4（`DAO-069`）：同步 `bridges.py` v2（实拍桥接与 `add`/`skip`/`focus` 6+7 帧焦点虚实衔接）、接通 `focus_trace.py`/`continuity_audit.py` 与 `beat.py`、去私有栏目路径并恢复标准 8 段顺序。
+- v3（`DAO-067`）：切跨平台 `post.py` 指针并清私有审片工具名；v4（`DAO-069`）：同步 `bridges.py` v2（实拍桥接与 `add`/`skip`/`focus` 6+7 帧焦点虚实衔接）、接通 `focus_trace.py`/`continuity_audit.py` 与 `beat.py`、去私有栏目路径并恢复标准 8 段顺序；v5：明确清单第 5/7 条条件适用范围。

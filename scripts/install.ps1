@@ -21,7 +21,9 @@ param(
   [string]$BuildDir = "",
   [string]$DaoCodeBuildDir = "",
   [string]$DaoVideoBuildDir = "",
-  [string]$DmRoot = ""
+  [string]$DmRoot = "",
+  [string]$PrebuiltBin = "",
+  [string]$PrebuiltSha256 = ""
 )
 
 Set-StrictMode -Version Latest
@@ -55,6 +57,34 @@ if (-not (Test-Path (Join-Path $CodeFlowDir "config.toml")) -or
   throw "[dao install] Missing baseline flow yong/code-flow (config.toml or skill/code-flow/SKILL.md)."
 }
 Write-Host "[dao install] Baseline flow ready: $CodeFlowDir"
+
+# 0b. Optional build-once SHA-256 verified prebuilt binary reuse
+$HasPrebuiltBin = -not [string]::IsNullOrWhiteSpace($PrebuiltBin)
+$HasPrebuiltSha = -not [string]::IsNullOrWhiteSpace($PrebuiltSha256)
+$VerifiedPrebuiltBin = $null
+if ($HasPrebuiltSha -and -not $HasPrebuiltBin) {
+  throw "[dao install] -PrebuiltSha256 requires -PrebuiltBin."
+}
+if ($HasPrebuiltBin) {
+  if (-not $HasPrebuiltSha) {
+    throw "[dao install] -PrebuiltBin requires -PrebuiltSha256 (12..64 hex chars)."
+  }
+  $ExpectedSha = $PrebuiltSha256.Trim().ToLowerInvariant()
+  if ($ExpectedSha -notmatch '^[0-9a-f]{12,64}$') {
+    throw "[dao install] Invalid -PrebuiltSha256 '$PrebuiltSha256' (expected 12..64 hex chars)."
+  }
+  if (-not (Test-Path -LiteralPath $PrebuiltBin -PathType Leaf)) {
+    throw "[dao install] Prebuilt binary not found: $PrebuiltBin"
+  }
+  $VerifiedPrebuiltBin = (Resolve-Path -LiteralPath $PrebuiltBin).Path
+  $ActualSha = (Get-FileHash -LiteralPath $VerifiedPrebuiltBin -Algorithm SHA256).Hash.ToLowerInvariant()
+  if (-not $ActualSha.StartsWith($ExpectedSha, [System.StringComparison]::Ordinal)) {
+    throw "[dao install] Prebuilt binary SHA-256 mismatch for $VerifiedPrebuiltBin (expected prefix=$ExpectedSha, actual=$ActualSha)."
+  }
+  Write-Host "[dao install] Reusing verified prebuilt dao binary: $VerifiedPrebuiltBin (sha256=$($ActualSha.Substring(0, 12)))"
+  $SkipBuild = $true
+  $SkipTests = $true
+}
 
 # 1. Toolchain & PATH probing (uses SystemDrive / ProgramFiles env vars, zero hardcoded drive letters)
 $PrependPaths = @()
@@ -275,7 +305,11 @@ if (-not $SkipBuild) {
   }
 }
 
-$BuiltBin = Resolve-BuiltExe -Dir $BuildDir -ExeName "dao.exe"
+if ($VerifiedPrebuiltBin) {
+  $BuiltBin = $VerifiedPrebuiltBin
+} else {
+  $BuiltBin = Resolve-BuiltExe -Dir $BuildDir -ExeName "dao.exe"
+}
 if (-not $BuiltBin) {
   throw "[dao install] Built binary dao.exe not found under $BuildDir."
 }
@@ -358,13 +392,15 @@ Write-Host "[dao install] Synced SKILL.md (raw bytes) to all active host skill r
 # Isolate CTest & dao check from caller agent-host session probe / flow / BotFlow env vars
 function Invoke-WithCleanDaoEnv {
   param(
-    [Parameter(Mandatory = $true)][scriptblock]$Action
+    [Parameter(Mandatory = $true)][scriptblock]$Action,
+    [switch]$IsolateHome
   )
   $FixedVars = @(
     "ANTIGRAVITY_CONVERSATION_ID", "ANTIGRAVITY_TRAJECTORY_ID", "ANTIGRAVITY_APP_DATA_DIR",
     "CODEX_THREAD_ID", "CODEX_SESSION_ID", "OPENCODE_SESSION_ID",
     "DAO_TRANSCRIPT_PATH", "DAO_FLOW", "DAO_ROOT", "DAO_ORCHESTRATOR",
-    "DAO_HUB_URL", "DAO_HUB_TOKEN", "DAO_HUB_TOKEN_FILE", "DAO_LOCAL_DIR"
+    "DAO_HUB_URL", "DAO_HUB_TOKEN", "DAO_HUB_TOKEN_FILE", "DAO_LOCAL_DIR",
+    "DAO_HOME_OVERRIDE"
   )
   $ClearVars = New-Object System.Collections.Generic.List[string]
   foreach ($fv in $FixedVars) {
@@ -384,6 +420,12 @@ function Invoke-WithCleanDaoEnv {
   $CleanLocalDir = Join-Path ([System.IO.Path]::GetTempPath()) ("dao_clean_local_" + [Guid]::NewGuid().ToString("N"))
   New-Item -ItemType Directory -Path $CleanLocalDir -Force | Out-Null
   [Environment]::SetEnvironmentVariable("DAO_LOCAL_DIR", $CleanLocalDir, "Process")
+  $CleanHomeDir = $null
+  if ($IsolateHome) {
+    $CleanHomeDir = Join-Path ([System.IO.Path]::GetTempPath()) ("dao_clean_home_" + [Guid]::NewGuid().ToString("N"))
+    New-Item -ItemType Directory -Path $CleanHomeDir -Force | Out-Null
+    [Environment]::SetEnvironmentVariable("DAO_HOME_OVERRIDE", $CleanHomeDir, "Process")
+  }
   try {
     & $Action
   } finally {
@@ -391,11 +433,14 @@ function Invoke-WithCleanDaoEnv {
       [Environment]::SetEnvironmentVariable($cv, $SavedEnv[$cv], "Process")
     }
     Remove-Item -Path $CleanLocalDir -Recurse -Force -ErrorAction SilentlyContinue
+    if ($CleanHomeDir) {
+      Remove-Item -Path $CleanHomeDir -Recurse -Force -ErrorAction SilentlyContinue
+    }
   }
 }
 
 if (-not $SkipBuild -and -not $SkipTests) {
-  Invoke-WithCleanDaoEnv {
+  Invoke-WithCleanDaoEnv -IsolateHome {
     Write-Host "[dao install] Running dao CTest suite..."
     & ctest --test-dir $BuildDir --output-on-failure
     if ($LASTEXITCODE -ne 0) {
@@ -501,6 +546,40 @@ Invoke-WithCleanDaoEnv {
   & $InstalledDao --root $RepoRoot check --all-flows
   if ($LASTEXITCODE -ne 0) {
     throw "[dao install] dao check --all-flows failed (exit=$LASTEXITCODE)."
+  }
+  $SyncJsonLines = @(& $InstalledDao inject-agents --sync-hosts --json)
+  if ($LASTEXITCODE -ne 0) {
+    $SyncRawErr = ($SyncJsonLines -join "`n")
+    if (-not [string]::IsNullOrWhiteSpace($SyncRawErr)) {
+      Write-Host $SyncRawErr
+    }
+    throw "[dao install] dao inject-agents --sync-hosts failed (exit=$LASTEXITCODE). Fix host rule conflicts or outside-block drift and rerun install."
+  }
+  $SyncJsonRaw = ($SyncJsonLines -join "`n").Trim()
+  $SyncObj = $null
+  try {
+    $SyncObj = $SyncJsonRaw | ConvertFrom-Json
+  } catch {
+    throw "[dao install] Failed to parse dao inject-agents --sync-hosts --json output: $SyncJsonRaw"
+  }
+  $SyncUpdated = if ($null -ne $SyncObj.updated) { [int]$SyncObj.updated } else { 0 }
+  $SyncBlkSha = if ($null -ne $SyncObj.block_sha12) { [string]$SyncObj.block_sha12 } else { "" }
+  $SyncOutSha = if ($null -ne $SyncObj.outside_sha12) { [string]$SyncObj.outside_sha12 } else { "" }
+  $SyncDetail = if ($null -ne $SyncObj.detail) { [string]$SyncObj.detail } else { "ok" }
+  Write-Host "OK  sync-hosts ($SyncDetail, block_sha12=$SyncBlkSha, outside_sha12=$SyncOutSha)"
+  if (($SyncUpdated -gt 0) -and (-not [string]::IsNullOrWhiteSpace($SyncOutSha)) -and ($SyncOutSha.ToLowerInvariant() -ne "e3b0c44298fc")) {
+    Write-Host "========================================================================"
+    Write-Host "[ACTION_REQUIRED: AGENTS_RECONCILE]"
+    Write-Host "Host AGENTS.md managed dao block updated (updated=$SyncUpdated, block_sha12=$SyncBlkSha, outside_sha12=$SyncOutSha)."
+    Write-Host "User custom rules exist outside the dao block; never silently delete them,"
+    Write-Host "and do not leave duplicate or conflicting instructions across the boundary."
+    Write-Host "Next step: ask your AI agent to reconcile & merge outside-block user rules"
+    Write-Host "with the updated dao block, and confirm any ambiguous conflicts with the user."
+    Write-Host "========================================================================"
+  }
+  & $InstalledDao inject-agents --host-audit
+  if ($LASTEXITCODE -ne 0) {
+    throw "[dao install] dao inject-agents --host-audit failed (exit=$LASTEXITCODE). Resolve conflicting rule files or three-host parity drift before completing install."
   }
 }
 
