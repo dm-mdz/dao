@@ -1647,6 +1647,7 @@ dao_err_code_et dao_eng_select_chain(dm_io dao_call_ctx_st *pstC, dm_in const da
     }
   }
   dao_gate_attach_role_drift_select(pstC, pstT, &stSelected, pstOut);
+  dao_upfront_attach_select_hint(pstC, pstT, &stSelected, pstOut);
   *ppstOut = pstOut;
 
 cleanup:
@@ -2337,6 +2338,7 @@ dao_err_code_et dao_eng_report_gap(dm_io dao_call_ctx_st *pstC, dm_in const dao_
   dao_sb_st stGapId;
   dao_json_st *pstEv = NULL;
   dao_json_st *pstOut = NULL;
+  dao_json_st *pstAntiAdv = NULL;
   dao_err_code_et eRc = DAO_ERR_OK;
   bool_t bHold = DM_FALSE;
 
@@ -2467,10 +2469,19 @@ dao_err_code_et dao_eng_report_gap(dm_io dao_call_ctx_st *pstC, dm_in const dao_
       dao_jset_str(pstEv, "goal", pcGoal);
       dao_jset_bool(pstEv, "hold", bHold);
     }
+    eRc = dao_anti_overfit_check_gap(pstC, pstArgs, pcKind, &pstAntiAdv, pstErr);
+    if (DAO_ERR_OK != eRc)
+    {
+      dao_json_free(pstAntiAdv);
+      dao_json_free(pstEv);
+      dao_sb_free(&stGapId);
+      return eRc;
+    }
     eRc = dao_cctx_emit(pstC, "gap_reported", pcTaskId, pstEv, pstErr);
     dao_json_free(pstEv);
     if (DAO_ERR_OK != eRc)
     {
+      dao_json_free(pstAntiAdv);
       dao_sb_free(&stGapId);
       return eRc;
     }
@@ -2536,6 +2547,11 @@ dao_err_code_et dao_eng_report_gap(dm_io dao_call_ctx_st *pstC, dm_in const dao_
     if ((NULL != pstC->pcOriginDevice) && ('\0' != pstC->pcOriginDevice[0]))
     {
       dao_jset_str(pstOut, "origin_device", pstC->pcOriginDevice);
+    }
+    if (NULL != pstAntiAdv)
+    {
+      (void)dao_json_obj_set(pstOut, "anti_overfit_advisory", pstAntiAdv);
+      pstAntiAdv = NULL;
     }
   }
   dao_sb_free(&stGapId);

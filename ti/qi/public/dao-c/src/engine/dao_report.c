@@ -392,11 +392,14 @@ static dao_json_st *dao__report_ledger(dm_io dao_call_ctx_st *pstC, dm_in const 
   (void)dao_json_obj_set(pstOut, "overweight", pstOver);
   dao_jset_str(pstOut, "markdown", stConc.pcData);
   dao_sb_free(&stConc);
+  dao_upfront_attach_collision_alerts(pstC, NULL, pstOut);
   return pstOut;
 }
 
 static dao_err_code_et dao__eng_report_extra(dm_io dao_call_ctx_st *pstC, dm_in const char *pcKind,
-                                             dm_in const char *pcEp, dm_out dao_json_st **ppstOut,
+                                             dm_in const char *pcEp,
+                                             dm_in const dao_json_st *pstArgs,
+                                             dm_out dao_json_st **ppstOut,
                                              dm_out dao_error_st *pstErr);
 
 dao_err_code_et dao_eng_report(dm_io dao_call_ctx_st *pstC, dm_in const dao_json_st *pstArgs,
@@ -498,7 +501,7 @@ dao_err_code_et dao_eng_report(dm_io dao_call_ctx_st *pstC, dm_in const dao_json
     *ppstOut = pstOut;
     return DAO_ERR_OK;
   }
-  return dao__eng_report_extra(pstC, pcKind, pcEp, ppstOut, pstErr);
+  return dao__eng_report_extra(pstC, pcKind, pcEp, pstArgs, ppstOut, pstErr);
 }
 
 /* ==========================================================================
@@ -1221,6 +1224,26 @@ static dao_err_code_et dao__report_delivery_brief(dm_io dao_call_ctx_st *pstC,
     goto cleanup;
   }
 
+  dao_upfront_attach_collision_alerts(pstC, pstAlerts, pstOut);
+  {
+    const dao_json_st *pstGc = dao_json_obj_get(pstOut, "gate_collisions");
+    const dao_json_st *pstTr = (NULL != pstGc) ? dao_json_obj_get(pstGc, "triggered") : NULL;
+    const dao_json_st *pstHs = (NULL != pstGc) ? dao_json_obj_get(pstGc, "hotspots") : NULL;
+    if ((NULL != pstTr) && (DAO_JSON_BOOL == pstTr->eType) && (DM_TRUE == pstTr->u.bVal) &&
+        (NULL != pstHs) && (DAO_JSON_ARR == pstHs->eType) && (pstHs->u.stArr.uLen > 0u))
+    {
+      const dao_json_st *pstTop = pstHs->u.stArr.ppstItems[0];
+      const char *pcTc = dao_st_jstr(pstTop, "code");
+      const dao_json_st *pstTn = dao_json_obj_get(pstTop, "count");
+      (void)dao_sb_appendf(
+          &stMd,
+          "\nUPSTREAM_CONVERGENCE_ALERT: top=%s(%lld) — judge gate soundness first; "
+          "if sound fix upstream prompt/dispatch/selfcheck (NEVER loosen gate)",
+          (NULL != pcTc) ? pcTc : "OTHER",
+          (long long)((NULL != pstTn) ? pstTn->u.i64Val : 0));
+    }
+  }
+
   if ((DAO_ERR_OK != dao_brief_set_int(pstTasks, "total", (int64)stCnt.uTasksTotal)) ||
       (DAO_ERR_OK != dao_brief_set_int(pstTasks, "open", (int64)stCnt.uTasksOpen)) ||
       (DAO_ERR_OK != dao_brief_set_int(pstTasks, "finished", (int64)stCnt.uTasksFinished)) ||
@@ -1770,7 +1793,9 @@ static dao_json_st *dao__report_card_health(dm_io dao_call_ctx_st *pstC)
 }
 
 static dao_err_code_et dao__eng_report_extra(dm_io dao_call_ctx_st *pstC, dm_in const char *pcKind,
-                                             dm_in const char *pcEp, dm_out dao_json_st **ppstOut,
+                                             dm_in const char *pcEp,
+                                             dm_in const dao_json_st *pstArgs,
+                                             dm_out dao_json_st **ppstOut,
                                              dm_out dao_error_st *pstErr)
 {
   if ((0 == strcmp(pcKind, "\xe4\xbd\x93\xe5\x8d\xa1\xe7\xbb\x9f\xe8\xae\xa1")) ||
@@ -1789,6 +1814,11 @@ static dao_err_code_et dao__eng_report_extra(dm_io dao_call_ctx_st *pstC, dm_in 
   {
     *ppstOut = dao__report_card_health(pstC);
     return DAO_ERR_OK;
+  }
+  if ((0 == strcmp(pcKind, "\xe8\x87\xaa\xe6\x9f\xa5\xe4\xbd\x93\xe6\xa3\x80")) ||
+      (0 == dao_strcasecmp(pcKind, "self_audit")) || (0 == dao_strcasecmp(pcKind, "self-audit")))
+  {
+    return dao_self_audit_report(pstC, pcEp, pstArgs, ppstOut, pstErr);
   }
   return dao_err_set(pstErr, DAO_ERR_ARGS, "unknown report kind: %s", pcKind);
 }

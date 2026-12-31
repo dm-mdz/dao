@@ -1,6 +1,7 @@
 ---
 id: qi-qa-blind-continuity
 layer: 器
+mode: 固定
 title: 跨镜连续性 CV 预筛、零上下文盲审包与 QA 回归基准门禁
 parent: [shu-cut-continuity]
 uses: [qi-qa, shi-team-qc, fa-diagnosis]
@@ -13,8 +14,8 @@ preconditions:
   - gpu_python（含 cv2/torch/transformers/离线 Chinese-CLIP ViT-L/14 与 YuNet 模型，模型缓存于外置盘 HF_HOME/models）可用
   - engine_root/tools/qa/ 下 continuity_audit.py 与 blind_review_kit.py 可执行
 lifecycle: 在用
-version: 2
-derived_from: qi-qa-blind-continuity v1；v2（DAO-067）同步跨平台 post.py 封装入口指针
+version: 3
+derived_from: qi-qa-blind-continuity v2；v3 补 mode: 固定，将改码回归门禁下沉至做法·三条件触发并合并盲审准备/Diff 条，清单收敛为 3 条 S8 审片通用核
 ---
 # qi-qa-blind-continuity 跨镜连续性 CV 预筛、零上下文盲审包与回归基准
 
@@ -27,10 +28,8 @@ derived_from: qi-qa-blind-continuity v1；v2（DAO-067）同步跨平台 post.py
 ## 执行清单
 
 1. 跑 `continuity_audit.py` 做 Layer 1 跨镜连续性 CV 预筛，产出 `continuity_audit.json`、`pairwise_diff.jpg` 与 `30–60s` `exception_reel.mp4`
-2. 跑 `blind_review_kit.py prepare` 剥离全部元信息，生成 `15–30s` 重叠视频窗 + 高危切点 `4–6 FPS` 切片与盲叙提示词
-3. 派零上下文冷盲质检产出 4 列实体状态账本 JSON，跑 `blind_review_kit.py diff` 自动产出 Sev-0 硬报警
-4. 所有红标切点与 Sev-0 项逐条闭环修复或交用户结合 `exception_reel.mp4` 终审
-5. 改动 QA 脚本或盲审提示词前，跑 `unittest discover` + 真实穿帮回归基准确认 Sev-0 检出率 `100%`
+2. 跑 `blind_review_kit.py prepare` 生成去溯源盲审窗（`15–30s` + 高危切点 `4–6 FPS`），派零上下文冷盲质检产出 4 列实体状态账本 JSON 并跑 `blind_review_kit.py diff` 产出 Sev-0 硬报警
+3. 所有红标切点与 Sev-0 项逐条闭环修复或交用户结合 `exception_reel.mp4` 终审（仅改动 QA 脚本或盲审提示词前须先过做法·三 `unittest discover` + 真实穿帮回归基准）
 
 ## AI 做不到的
 
@@ -70,7 +69,7 @@ gpu_python engine_root/tools/qa/blind_review_kit.py diff --ledger <盲审员输�
   - 人物位置瞬间跳变；
   - 动作接触目标为 `none` / `thin_air`（挥空打空气）。
 
-### 三、内部 QA 回归基准门禁（QA Regression Benchmark）
+### 三、内部 QA 回归基准门禁（仅修改 QA 脚本或盲审提示词前条件触发）
 
 - 任何修改 QA 脚本阈值、特征算法或盲审提示词前，必须先跑单元测试（`unittest discover`）及**真实穿帮回归基准**（首批基准取自历史 008 期实测样片 `sample1_0020_0115_v16.mp4` 与 `sample2_0510_0555_v16.mp4` 内的 4 处真实 Sev-0 穿帮：`mm01→mm02` 车马变形、`mm05→mm06` 主角换脸换画风、`mm08` 挥杖打空气及 `mm08→mm09` 马匹消失车变形、`mm14→mm15` 侍从消失角色瞬移门墙突变）。
 - **上线红线**：仅当回归基准达到 **100% Sev-0 检出率且零误降级**，新脚本或新提示词才允许上线使用。

@@ -12,8 +12,8 @@ preconditions:
   - 已明确项目目标、分期与阶段（研发/维护），选定偏好包（无私有包自动走 shi-code-pack-default）
   - 已加载 yong/code-flow/skill/code-flow/SKILL.md 与体层通用规则
 lifecycle: 在用
-version: 28
-derived_from: dao 0.2.1 研发总流程势；v25–28（DAO-130/142/144/148 三档版本 1:1）
+version: 33
+derived_from: dao 0.2.1 研发总流程势；v25–32（DAO-130–181）；v33（DAO-181 P0）同步全栈6类共享高爆面4层防线与UNAPPROVED_BLAST_RADIUS
 ---
 # shi-code-workflow 软件研发通用工作流（4 类作业场景 · S0–S7）
 
@@ -60,18 +60,21 @@ flowchart TD
     LANE -->|"场景 2：紧急热修"| L2["shi-code-hotfix：仅30m止血延后前置审，强保 H5 核对（非 0 审）【阴】"]
     LANE -->|"场景 3：重型降熵"| L3["shi-code-de-entropy：新骨架前补设计审+全绿终审【阴】"]
     LANE -->|"场景 4：稳态巡检"| L4["shi-code-maint-loop：真信号、涉逻辑测通补轻审【阴】"]
-    LANE -->|"场景 1：常规研发"| SZ{"判四档"}
-    SZ -->|"小型任务≤2文件"| SH["10–30 行简设 → S3 前置三合一轻审 → L1+真验 → S5 收尾 1 轮审"]
-    SZ -->|"轻量通道 2–8 文件"| SL["禁引擎/顶层契约/跨端状态机：简设 → S3 前置合审 → 续聊单测直验 → S5 代码审"]
+    LANE -->|"场景 1：常规研发"| SZ{"判四档体量"}
+    SZ -->|"微型 Micro：1-2f且<=50L"| SH["简设 → 锁SHA后测总∥质总并行 → 合干前阶段B测试完备性终核"]
+    SZ -->|"小型 Small：3-8f或>50L"| SL["单域0核心：简设 → S3前审 → 锁SHA后测试蜂∥QA蜂并行 → 阶段B终核"]
     SZ -->|"中大型任务"| S1["S1–S2：shi-code-think-flow 锁点①②前互斥审【阳】"]
     S1 --> S3["S3：shi-code-team-test 立用例+中大型与全S5b封箱必过QA锁点③审(禁追认)【阴】"]
-    S3 --> S4["S4：shi-code-exec-flow 跑 L1+L2a 联调【阴】"]
+    S3 --> S4["S4：shi-code-exec-flow 跑 L1+L2a（按 shu-ti-dynamic-scheduler 动态调度）【阴】"]
     S4 --> S5T["S5：S5a 车次定向 L2b 合目标主干 → S5b 列车全端 L3 零替身【阴】"]
     S5T --> TG{"全绿？"}
     TG -->|"否"| S4
     TG -->|"是"| S5Q["S5 代码审：车次常驻 Clean 审（分级裁决）；列车发车补发版前整机终审【阴】"]
     S5Q --> QG{"PASS？"}
-    QG -->|"P0/P1"| S4
+    QG -->|"大返修/涉设计"| S4
+    QG -->|"终审<=3f/50L零漂移"| S4F["2跳直派原开发→抄送二级架构师 git diff 快核（HOLD一票否决）"]
+    S4F -->|"HOLD/超界"| S4
+    S4F -->|"快核放行→定向QC复测"| S5T
     QG -->|"PASS"| S6["S6：fa-code-release-clean + oss-check 封板【阴】"]
     L2 --> S7["S7：四账齐平 + dao queue / model-stats【阴】"]
     L3 --> S7
@@ -84,10 +87,12 @@ flowchart TD
 ## 原则
 
 1. **4 类作业场景分流与审计对齐**：按场景分 4 类（详做法一、`fa-code-batch-train` 与 `shi-code-team`）：场景 1 常规研发、场景 2 紧急热修（`shi-code-hotfix` **仅 30m P0 止血延后前置审，强制保留 H5 收尾核对，严格非 0 审**）、场景 3 重型降熵、场景 4 稳态巡检（3/4 平时零加载）。
-2. **三层治理、双条件分流、流水线调度与禁跳审**：
-   - **三层与双条件指针**：薄主控四锚点闭环（`shi-ti-lead`）；双池晋升（连 `≥ 2` 车次）、双条件分流（高上下文架构师控常规编码做**产后设计一致性把关**；轻职能 `≤ 3` 人 QC/QA 组长 `30%–40%/50%–60%` 主干兼统筹，QA 守 Clean 与零自审）及 `70%–80%` 负载与禁包办一线见 `shi-ti-base-roles`/`shu-ti-wave-foreman`。
-   - **调度与分支指针**：三层分支（`main`←`trunk`←`proj/<name>`）、第 X 车次（`≤ 25` 个文件）与 A/B/C 车厢、常态满 3/超长满 5 车次出版本、**纵横不降档（`expected_scale`/`parent_task` 禁降 `small`）**与上限（`≤ 4` 架构/唯一测质总/直管 `≤ 7` 顶 `≤ 9`）见 **`fa-code-batch-train`**；并发与设备分片见 `fa-code-wbs-concurrency`/`shu-code-cli-multidevice-qa`；3 问分流见 `shu-code-rc-pipeline-verify`；定额/单写队列/两类小修与内网 RC 4 锁见 **`shu-code-worktree-merge`**；硬拦见 `qi-code-build-gates`；`[tiny-hotfix]` 守 `shu-ti-boundary-whitelist`；10s 棘轮见 `shu-code-floor-guard-ratchet`。
-   - **全档禁 0 审计**：小型（`≤ 2` 文件）与轻通道（`2–8` 文件，禁引擎/顶层契约/跨端状态机，须独立架构）走简设→S3 前置合审→单测真验→S5 收尾审（仅 3 类零行为免）；中大型过锁点审、`≥ 3` 域按需 `shi-code-team-integrate`、4 层一/二轮与**常驻 QA Clean 冷盲审**（留红线、R2 禁二次 Clean）。**分档永不裁设计、测试、真验与禁跳审，禁主控代设计。**
+2. **三层治理、三池独立边界、吞吐主指标与四档禁跳审（`DAO-176`）**：
+   - **三层与三池边界**：薄主控四锚点闭环（`shi-ti-lead`）；高上下文架构师控常规编码做**产后设计一致性把关**（含 2 跳 `HOLD` 否决，仅微型 5 重例外除外），轻职能 `≤ 3` 人 QC/QA 组长 `35%/60%` 主干兼统筹；**第三层严分开发/测试/只读 QA 三池清晰边界（开发只改码、测试只验证、QA 0 写工具物理只读，天然零自测零自审，绝不混池）**。
+   - **吞吐为主、0 百分比占用目标与审研并发跨车接力（`DAO-176`/`191`/`S1230-175605`）**：以**单位时间过 QC+QA 双关有效吞吐 + 有效任务并发 + 交付周期/FPY** 为唯一导向，按队列准入与物理硬闸调度（0 百分比占用目标、绝不造假活；仅无就绪下车活才入排空，QC/QA 饱和 `>=3` 刹车不拦下车编码/设计；交不可变 SHA 进只读 QC/QA 即冻结第 N 车区只读并开第 N+1 车 WT 让空闲开发发车，正本 `shu-ti-dynamic-scheduler`）。
+   - **调度、分支与设备租借指针**：三层分支、车次（`≤ 25f`）/满 3/5 车与防降档（`expected_scale`/`parent_task` 禁降 `small`）见 `fa-code-batch-train`；四档/《6 槽包》见 `fa-code-wbs-concurrency`；设备租借与 A/B 轨见 `shu-code-device-lease`；3 问分流见 `shu-code-rc-pipeline-verify`；5 步双关见 `shu-code-worktree-merge`；硬拦见 `qi-code-build-gates`；`[tiny-hotfix]` 守 `shu-ti-boundary-whitelist`；棘轮见 `shu-code-floor-guard-ratchet`。
+   - **原话、小快轨、审研并发与高爆面（`DAO-180`/`DAO-181`）**：原话守三包 1 号槽（缺停）、P0 禁画蛇添足与 QA 双向核销（`GOLD_PLATING_SCOPE_CREEP`/`MISSING_VERBATIM_INTENT`）；项目内小快轨（Entry 1/2 归 `proj`）、审研并发（交 SHA 不干等、R1 折 R2）与重启自检（`fa-code-batch-train`/`shu-ti-dynamic-scheduler`）；**6 类高爆面守 4 层防线（双零重叠、禁入小快轨、二级 3 行自检、全栈静态门禁+QA `UNAPPROVED_BLAST_RADIUS`）**。
+   - **四档禁 0 审计与微/小锁 SHA 并行**：**微型（Micro，`1–2f && <=50L` 单域 0 核心，`scale=small lane=standard`）与小型（Small，`3–8f` 或 `1–2f && >50L` 单域 0 核心，`scale=small lane=light`）**均须 10–30 行简设，在**开发自验绿 + 锁定 `<commit_sha>` 之后**开启阶段 A QC ∥ QA 并行（写码半截禁拉审；返修 QA 原会话 R2 增量禁二次 Clean），合干前必过 QA **阶段 B 测试完备性终核**（核 `qc_tested_sha == qa_reviewed_sha`，测不全打回 QC，双清零才签唯一 `dao review PASS`）；中大型仍严守先 QC 后 QA、锁点审与常驻 QA Clean 终审。**分档永不裁设计、测试、真验与禁跳审，禁主控代设计。**
 3. **想阶段三锁点互斥审**：中大型守 **锁点①（T1–T3/白底`.html`原型）→锁点②（T4详设/装配表）→锁点③（T5分工/T6用例）**；草稿半截**禁拉审**，锁点定稿前各1次互斥审（不重审、禁无基准审美，相对基准端/原型缩水判P1，详`shi-code-think-flow`）。
 4. **4 层分轮测 + 防旧包门禁 + `S5a/S5b` 分层终审**：
    - **L1（开发）→ L2a（架构师产后一致性+按需串联）→ L2b（`S5a` 车次 QC 一轮炸缺陷/二轮回归防修 A 坏 B）→ L3（`S5b` 封箱全端实景六必测 + 故障注入 4 项 + OS 4 项 + 空载 + 10m 探索 / 二轮零替身复测）**，接包/装机/提审前过 `dao-code verify --require-ancestor origin/<integration_branch>`（`proj/<name>` 或小修 `trunk`）防旧包回滚。
@@ -101,7 +106,7 @@ flowchart TD
 3. **S3 前置用例与锁点③**：`shi-code-team-test` 立用例与白名单；**中大型与全 `S5b` 封箱必过独立 QA 锁点③审（禁追认）**；小型/轻通道走 S3 前置合审
 4. **S4 施工联调**：`shi-code-exec-flow` 按工作区定额与 `origin/<integration_branch>`（`proj/<name>` 或小修 `trunk`）5 步双关导快照领下车厢，架构师完成**产后设计一致性把关**（防漂移，不替测审）并由本岗或 `≥ 3` 域按需 `shi-code-team-integrate` 过 L2a 0 孤儿送测
 5. **S5 测审终审**：`shi-code-team-test` 先过 `require-ancestor` 接包，跑 `S5a` 车次定向 L2b + 常驻 QA Clean 审合入 `proj/<name>`（`trunk` 日常小修合 `trunk`）；满 3 车次（明批超长 5 车次）在 `proj/<name>` 跑 `S5b` 全端 L3（空载 `< 1.0%`、`doubles=none`）+ **发版前整机终审**，确认无误反合 `trunk`；薄主控亲验可见可用
-6. **S6–S7 封板**：`shi-code-team-release` 核三档版本 1:1 与 0 未授权升版（`proj/*` 内测非 `rc`、`trunk` 才打 `vX.Y.Z-rc.N`、仅老板拍板 `trunk->main` 升源码打 `vX.Y.Z`）过 `oss-check` 封板；四账齐平、合后 `remove --force`+`git worktree prune`（`5/7`）并跑 `dao queue`/`model-stats`
+6. **S6–S7 封板**：`shi-code-team-release` 核三档版本 1:1 与 0 未授权升版（`proj/*` 内测非 `rc`、`trunk` 才打 `vX.Y.Z-rc.N`、仅老板拍板 `trunk->main` 升源码打 `vX.Y.Z`）过 `oss-check` 封板；四账齐平、`≤5` 常态 WT 槽切最新主线+`git clean -fd`+删已合临时分支原地复用（仅冲刺 `7->5` 缩容或退废弃分支才 `remove --force && prune`，`S1230-180343`）并跑 `dao queue`/`self-audit`/`model-stats`
 
 ## AI 做不到的
 
@@ -129,7 +134,7 @@ flowchart TD
 | **S4 编码联调** | 阴+阳 | `shi-code-exec-flow`、`dao-code-arch` | L1/`floor-guard` 全绿 + 产后一致性 + L2a 0 孤儿（半截禁审） |
 | **S5 测审终审** | 阴 | `shi-code-team-test`、`shi-code-team-qa`、`shu-ti-blind-review` | 1. `S5a` 车次 L2b+审合目标主干；2. `S5b` 封箱 L3+整机终审 |
 | **S6 打包防泄** | 阴 | `fa-code-release-clean`、`qi-code-build-gates`、`qi-ti-oss-gate` | 签发包 + `dao oss-check` 0 findings + 指纹封板 |
-| **S7 收官进化** | 阴 | `fa-ti-revise`、`dao queue`、`dao model-stats` | 四账齐平、`finish` 回执、合后 `remove --force`+`prune` |
+| **S7 收官进化** | 阴 | `fa-ti-revise`、`dao queue`、`dao self-audit`、`dao model-stats` | 四账齐平、`finish` 回执、`≤5` WT 槽原地复用（缩容/废弃才 `remove && prune`） |
 
 ## 做到什么算好
 

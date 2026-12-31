@@ -58,7 +58,7 @@ derived_from: 团队研发规范；多端项目/DM 重构；v8–v10（DAO-092�
 
 ### 二、向下法与术路由
 
-- **S1–S2 事前设计评审** → `fa-code-design-review`；**开发期降熵体检与上线期轻重分诊** → `fa-code-de-entropy-triage`；**批次宏观体量审计与定责反哺** → `fa-code-macro-qa-audit`。
+- **S1–S2 事前设计评审** → `fa-code-design-review`；**开发期降熵体检与上线期轻重分诊** → `fa-code-de-entropy-triage`；**车次宏观体量审计与定责反哺** → `fa-code-macro-qa-audit`。
 - **底座消费** → `shu-code-dm-foundation`；**单真相源与清旧** → `shu-code-state-decouple`；**Worktree 与单文件复杂度** → `shu-code-worktree-merge`。
 
 ## 做到什么算好
@@ -72,7 +72,7 @@ derived_from: 团队研发规范；多端项目/DM 重构；v8–v10（DAO-092�
 ## 什么现象说明它可能错了
 
 - 为假想扩展套多层抽象，改小功能动 8 文件：违「反过度设计」，立即裁抽象回简单直接。
-- 把紧急止血拖成两周大重构：区分热修止血与计划内减熵批次。
+- 把紧急止血拖成两周大重构：区分热修止血与计划内减熵车次。
 - 为躲单文件行数硬帽把无关辅助函数寄养到邻居文件或硬切 `part2` 碎块：属唯行数论伪拆分，应按业务域/复杂度重组或走审计白名单。
 
 ## 来源与继承

@@ -1,6 +1,7 @@
 ---
 id: shu-narration
 layer: 术
+mode: 固定
 title: 旁白：读法提示随稿准备，声音绑定一期不变，词内句内句间分开处理
 parent: [fa-sound-making]
 uses: [qi-voice, dao-15]

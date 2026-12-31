@@ -1,12 +1,13 @@
 ---
 id: shu-pronunciation-erhua
 layer: 术
+mode: 固定
 title: 读音在写稿时定：儿化按语义，该读的把“儿”写进文案，读了会错的不写；多音字标拼音
 parent: [fa-pronunciation-review]
 uses: [qi-listening-proxy, dao-12]
 roles: [编导, 声音]
 use_when: 写稿定读音、配音后查读音、评审指出读错或儿化不对时
-not_when: 原稿明确写了“儿”或用户指定口语化读法的地方（照做，不再改）
+not_when: 无对白/无旁白短剧；原稿明确写了“儿”或用户指定口语化读法的地方（照做，不再改）
 problem_types: ["读音与儿化", "多音字读错", "儿化错读复发"]
 preconditions: 
   - 文案稿已写出，还在写稿阶段或已有成品配音
@@ -14,8 +15,8 @@ preconditions:
   - 配音后核对时，有会写出“儿”的转写（paraformer-zh）
   - 配音后核对时，有本片同一声音的音频可做 F3 对照
 lifecycle: 在用
-version: 4
-derived_from: shu-pronunciation-erhua v3；补精简读音核验边界：仅对争议儿化命中跑 F3 共振峰（禁全稿铺表），并在 spoken 投影中剥离易触发变调停顿的书名号/引号/括号/破折号
+version: 5
+derived_from: shu-pronunciation-erhua v4；v5 补 mode: 固定、not_when 豁免无对白/无旁白短剧，按 S3/S5 阶段拆分做法表并将清单收敛为 4 条通用核消除 7/8 条 high_na
 ---
 # shu-pronunciation-erhua 读音在写稿时定，儿化按语义
 
@@ -29,14 +30,10 @@ derived_from: shu-pronunciation-erhua v3；补精简读音核验边界：仅对�
 
 ## 执行清单
 
-1. 跑 script_reading.py 列多音字、同稿双读、高危构式、可能儿化、原稿“儿”、文言引句并生成稿件指纹
-2. 多音字、生僻字写拼音提示进标注稿，跑投影校验
-3. 该读的儿化把“儿”写进文案，不该的不写
-4. 读音表分 A 读了会错、B 读不读都行，过 script_reading.py --verify-table --strict 门禁后随文案交审；改稿须重扫更新指纹
-5. 配音后只重做出现 A 类问题的句子
-6. 拼音压不住时 TTS 输入换同音字，并在 `spoken` 投影中剥离易触发变调/机械停顿的 `《》“”（）——`，字幕和原稿保持逐字不变
-7. 以 `paraformer-zh`（0 吞字/多余儿化）与分段 `.m4a` 原生直听作快道，仅对争议/拿不准的儿化命中点补测 F3 共振峰（禁对干净句铺全稿 F3 大表）
-8. 手段冲突或改两次仍不行的才交用户听
+1. 以已审定主稿为唯一基准，确定本轮阶段（S3 写稿定读音 / S5 配音后核查）并严格按做法对应阶段表执行
+2. S3 写稿阶段完成 `script_reading.py` 扫描、A/B 分类与 `--verify-table --strict` 门禁（该读儿化写进文案，改稿重扫更新指纹）；S5 配音后仅重做 A 类问题句并走 `paraformer-zh` + 分段 `.m4a` 直听（争议点按需补 F3）
+3. 拼音压不住时仅在 TTS `spoken` 投影换同音字并剥离易触发变调/机械停顿的 `《》“”（）——`，字幕与原稿保持逐字不变
+4. 仅在手段冲突或改两次仍不行时交用户听判
 
 ## AI 做不到的
 

@@ -1,6 +1,7 @@
 ---
 id: shu-text-hierarchy
 layer: 术
+mode: 固定
 title: 屏幕文字：一屏一个重点，给够阅读时间，字幕逐字对稿、不越界
 parent: [fa-picture-making]
 uses: [qi-subtitles, qi-text-motion, dao-14]

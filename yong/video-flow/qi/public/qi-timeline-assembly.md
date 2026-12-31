@@ -1,6 +1,7 @@
 ---
 id: qi-timeline-assembly
 layer: 器
+mode: 固定
 title: 剪辑表与装配：按旁白时间自动排图形、主持人、B-roll，生成时间线 XML，导入达芬奇
 parent: [shu-cutting]
 uses: [qi-episode-runner, qi-source-conform, qi-cut-and-transition, qi-color, qi-audio-mix, qi-render-and-review, fa-rough-cut-review]
@@ -12,25 +13,22 @@ preconditions:
   - 旁白与逐字时间、events.json、选镜 picks、videos.json、plan_v1.json 已就绪
   - 达芬奇与脚本接口配置（resolve_modules、resolve_dll）及 A-roll 动作索引可用
 lifecycle: 在用
-version: 7
-derived_from: qi-timeline-assembly v6；v7（DAO-143）归档去批量 SHA-256，改 S8 PASS 精确字节数+只读流通态核验
+version: 8
+derived_from: qi-timeline-assembly v7；v8 补 mode: 固定，将 hfz45 专属脚本与终局归档下沉至做法，清单收敛为 4 条通用时间线装配核并拆分超长行
 ---
 # qi-timeline-assembly 剪辑表与装配
 
 ## 原则
 
-选镜只在本段与 `plan.lend` 借镜链里找，缺镜即停不跨段乱顶；旁白逐字时间是唯一时钟，时间线导入达芬奇后必须自动读回片段数与首尾帧核对；遵循冷热分层存储——活跃制作/待审期（≤ 1–2 期）全部装配、中间 ProRes 与 `dv_build.py` 渲染在高速外置工作区 `${LOCAL_WORK_ROOT}/active/<期号>/` 执行（避开 SMB 抖动，系统盘禁放工程），仅获终局 `S8 PASS` 喊「归档」后同步 2–4 GB 精简可复用底稿至 `${MEDIA_ROOT}`（禁拷几十 GB 可重算 `clips_v*`/`*_ungraded_master.mov`/`resolve_graded_master*.mov`）并凭 `exit 0`+精确字节数核验（免批量 SHA-256）整目录清场热区；一键全链编排、出错分级与 `audfast` 见 `qi-episode-runner`。
+- 选镜只在本段与 `plan.lend` 借镜链里找，缺镜即停不跨段乱顶；旁白逐字时间是唯一时钟，时间线导入达芬奇后必须自动读回片段数与首尾帧核对。
+- 遵循冷热分层存储：活跃制作/待审期（≤ 1–2 期）全部装配、中间 ProRes 与 `dv_build.py` 渲染在高速外置工作区 `${LOCAL_WORK_ROOT}/active/<期号>/` 执行（避开 SMB 抖动，严禁写入内置系统盘）；仅获终局 `S8 PASS` 喊「归档」后同步 2–4 GB 精简底稿至 `${MEDIA_ROOT}`（禁拷几十 GB 可重算 `clips_v*`/`*_ungraded_master.mov`/`resolve_graded_master*.mov`）并凭 `exit 0`+精确字节数清场热区；一键全链编排与 `audfast` 见 `qi-episode-runner`。
 
 ## 执行清单
 
-1. 跑 `events<期>.py` 出全屏图形窗口 `events.json`
-2. 跑 `edl.py` 出剪辑表，处理 `NO PICK`/`SHORT`/`WARN` 提示
-3. 图形渲完用 `gfxpad.py` 按 `span` 核帧数，**只补 `≤3` 帧**，超则回 AE 重渲
-4. 素材、关键词、字幕齐后跑 `xmlgrade.py` 出 XML
-5. 核对活跃期工程与输出路径位于高速外置热区 `${LOCAL_WORK_ROOT}/active/<期号>/`（避开 SMB 抖动、系统盘禁放工程）、达芬奇无更新弹窗（或经 `resolve_guard.py`），跑 `dv_build.py`
-6. 核对 `readback_<ver>.json` 各轨片段数与首尾帧同剪辑表一致
-7. 粗剪自审逐镜查古今、人物组与视线
-8. 仅获终局 `S8 PASS` 喊「归档」后同步 2–4 GB 精简可复用底稿至 `${MEDIA_ROOT}` 既有目录（禁拷几十 GB 可重算 `clips_v*` 与大母片），凭 `exit 0`+精确字节数核验（免批量 SHA-256，整包只读见 `qi-render-and-review`）整目录删热区及离线审片软件本期项目与媒体池/波形缓存至 0 残留
+1. 合入装配前备份工程，核对活跃期工作路径与输出均位于外置热区 `${LOCAL_WORK_ROOT}/active/<期号>/`（系统盘禁放工程）
+2. 核对每轨素材帧率、时长与剪辑表一致，缺镜/短帧按做法拦停（Track 1 `events/edl/gfxpad/xmlgrade/dv_build` 细则见做法 1–4，图形 `gfxpad.py` 仅允许补 `≤3` 帧）
+3. 新版本原地替换对应轨道且零静音旧轨残留，达芬奇装配前确认无更新弹窗（或经 `resolve_guard.py`）
+4. 装完导出并自动读回核对各轨片段数与首尾帧（`readback_<ver>.json`），粗剪自审逐镜查古今、人物组与视线（终局 `S8 PASS` 归档清场按 `qi-render-and-review` 做法·三执行）
 
 ## AI 做不到的
 
@@ -80,7 +78,8 @@ gpu_python tools_root/hfz45/xmlgrade.py <工程> <ver> <序列名>
 python3 tools_root/hfz45/dv_build.py <工程> <ver> <达芬奇工程名> <时间线名> <输出名> <分轨目录名>
 ```
 
-- 用本机配置指定的 Python 环境读 `resolve_modules`/`resolve_dll`；等接口就绪（最长约 `4` 分钟）→ 开/建工程（`30 fps/1080p`）→ 删同名时间线 → 导 XML → `V1` 逐镜套 CDL + 风格 LUT → 导分轨（有 `fx.wav` 按 5 条导，否则 3 条）→ **读回**各轨片段名与首尾帧写 `readback_<ver>.json` → 在活跃热区 `${LOCAL_WORK_ROOT}/active/<期号>/tmp/<输出名>.mov` 渲 ProRes 422 HQ + LPCM `24 bit / 48 kHz`（严禁放系统盘，归档时不拷几十 GB 可重算大母片上共享盘）→ 存工程写 `dv_<ver>.json`，交 `post.py`。
+- 用本机配置指定的 Python 环境读 `resolve_modules`/`resolve_dll`；等接口就绪（最长约 `4` 分钟）→ 开/建工程（`30 fps/1080p`）→ 删同名时间线 → 导 XML → `V1` 逐镜套 CDL + 风格 LUT → 导分轨（有 `fx.wav` 按 5 条导，否则 3 条）→ **读回**各轨片段名与首尾帧写 `readback_<ver>.json`。
+- 在外置热区 `${LOCAL_WORK_ROOT}/active/<期号>/tmp/<输出名>.mov` 渲 ProRes 422 HQ + LPCM `24 bit / 48 kHz`（严禁放系统盘，终局 `S8 PASS` 归档仅同步 2–4 GB 精简底稿至 `${MEDIA_ROOT}` 并清场热区与审片缓存至 0 残留，见 `qi-render-and-review`）→ 存工程写 `dv_<ver>.json`，交 `post.py`。
 - **粗剪出口（待建）**：现 `xmlgrade.py` 需关键词与字幕，暂手工于 `edl.py + conform.py` 后仅导 V1 + 旁白 + 临时配乐看结构，锁剪后再跑精剪链。
 
 ### 五、已知坑

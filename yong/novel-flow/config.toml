@@ -14,6 +14,7 @@ synonyms = [
 [gate]
 strict_no_waive = ["G-novel-timeline-lock", "G-novel-no-overwrite-human", "G-novel-blind-qc-pass"]
 require_artifacts_stages = ["做", "S3"]
+modality_slots = ["world_outline", "chapter_prose", "review_publish"]
 
 [problems]
 bottom_line = [

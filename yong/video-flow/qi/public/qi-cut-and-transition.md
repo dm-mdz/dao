@@ -1,6 +1,7 @@
 ---
 id: qi-cut-and-transition
 layer: 器
+mode: 固定
 title: 剪切、转场、变速：切点放在停顿处，亮度大跳的切点加漏光桥接
 parent: [shu-cutting]
 uses: [qi-timeline-assembly, qi-qa, qi-audio-mix]
@@ -14,8 +15,8 @@ preconditions:
   - 第一次出片已完成，continuity.json 已跑出
   - 漏光素材 bridge_flash.mov 在 column_assets/包装/ 下
 lifecycle: 在用
-version: 5
-derived_from: qi-cut-and-transition v4；明确执行清单第 5/7 条条件适用范围，消除无大跳切点或无声粗剪时的常态 N/A 噪音
+version: 6
+derived_from: qi-cut-and-transition v5；v6 补 mode: 固定，将 25–45 亮度跳与带音 audio_seams.py 条件项下沉至做法条件表，清单留 5 条全场景转场核
 ---
 # qi-cut-and-transition 剪切、转场、变速
 
@@ -25,13 +26,11 @@ derived_from: qi-cut-and-transition v4；明确执行清单第 5/7 条条件适�
 
 ## 执行清单
 
-1. 核对切点落在停顿处，没有切在字中间
-2. 变速：B-roll 不慢于 0.85 倍，主持人不低于 0.9 倍
-3. 跑 `bridges.py`（v2），按阈值与 `plan_v1.json` 的 `bridges`（`add`/`skip`/`focus`）桥接图形↔实拍及实拍↔实拍大跳切点（主持人接主持人不桥）
-4. 桥接后重跑 `xmlgrade.py` + `dv_build.py` 二次出片
-5. （存在 25–45 亮度跳切点时适用）25–45 的亮度跳写进报警结论，交调色过渡或 `bridges.focus` 焦点虚实衔接
-6. 用 `focus_trace.py`、`continuity_audit.py` 与切点对照图逐刀查视线和焦点接力
-7. （带音合轨时适用；无声粗剪阶段豁免）跑 `audio_seams.py` 查切口的声音接缝
+1. 核对切点落在停顿或动作拐点处，没有切在字中间
+2. 变速守底线：B-roll 不慢于 0.85 倍，主持人不低于 0.9 倍
+3. 按路线与风格偏好包处理大跳切点（Track 1 跑 `bridges.py` v2 配 `add`/`skip`/`focus`，主持人接主持人不桥，25–45 亮度跳按做法条件表处理）
+4. 桥接/转场落位后重跑装配出片（如 `xmlgrade.py` + `dv_build.py`）确认生效
+5. 用 `focus_trace.py`、`continuity_audit.py` 与切点对照图逐刀查视线和焦点接力（带音合轨按做法条件表加跑 `audio_seams.py`）
 
 ## AI 做不到的
 
@@ -62,6 +61,13 @@ python3 tools_root/hfz45/bridges.py <工程> <ver> <工程>/tmp/qa_<ver>/continu
 - `plan_v1.json` 的 `bridges` 可选字段：`add`（指定切点秒数强制加闪白）、`skip`（跳过不加）、`focus`（实拍/主持人之间改用**焦点虚实衔接**：前镜末 6 帧由实到虚、后镜首 7 帧由虚到实，输出虚实版素材到 `source/conform_fz/` 并写 `pkg_<ver>/focus.json`，用了焦点衔接不再叠闪白；工具自动列出「一侧主持人且 `dL≥25`」候选）。
 - 输出 `pkg_<ver>/bridges.json`（与可选 `pkg_<ver>/focus.json`）；`xmlgrade.py` 读 `bridges.json` 放 V4 并按 `focus.json` 替换虚实素材；声音脚本在闪白处比切点早 0.12 s 加一个轻声（[qi-audio-mix](qi-audio-mix.md)）。之后重跑 `xmlgrade.py` + `dv_build.py` 二次出片。
 - **闪白克制原则**：严守克制，具体闪白上限与优先柔桥方式以目标风格偏好包为准，**严禁见 `dL≥45` 一刀切全拍闪白**；25–45 之间的跳变写进报警结论，由调色的切点亮度过渡（[qi-color](qi-color.md)）或焦点虚实衔接处理。
+
+**按条件触发必查表**
+
+| 触发条件 | 必做动作 |
+| --- | --- |
+| **存在 25–45 亮度跳切点** | 写入报警结论，交调色切点过渡（`qi-color`）或 `bridges.focus` 焦点虚实衔接，不盲拍闪白 |
+| **带音合轨（非无声粗剪）** | 跑 `audio_seams.py` 查切口声音接缝；闪白处比切点早 0.12 s 叠轻声（`qi-audio-mix`） |
 
 **检查**
 - `engine_root/tools/qa/video_motion.py` 看切点和运动突变；`audio_seams.py` 查切口的声音接缝。

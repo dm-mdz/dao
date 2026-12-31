@@ -19,6 +19,7 @@ strict_no_waive = [
   "G-exact-denominator",
 ]
 require_artifacts_stages = ["做", "S2"]
+modality_slots = ["wearable_watch", "mobile_tablet", "desktop_skin"]
 
 [problems]
 bottom_line = [

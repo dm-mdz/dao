@@ -1,6 +1,7 @@
 ---
 id: qi-episode-runner
 layer: 器
+mode: 固定
 title: 整链出片编排与音频快出：run_episode.py、开工自检、达芬奇守卫、出错分级与 audfast
 parent: [shu-cutting]
 uses: [qi-timeline-assembly, qi-audio-mix, qi-render-and-review, qi-qa]

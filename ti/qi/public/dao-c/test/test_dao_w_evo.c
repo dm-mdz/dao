@@ -1043,14 +1043,18 @@ static void dao__tc_mcp_tools_list(dm_in const char *pcSelfBin)
   CHECK(DM_TRUE == dao__spec_has_param(pstQ, "include_quiet"), "P1-1 dao_queue has include_quiet");
   CHECK(DM_TRUE == dao__spec_has_param(pstQ, "all_flows"), "DAO-055 dao_queue has all_flows");
 
-  CHECK((NULL != pstGap) && (11u == pstGap->uParamLen),
-        "DAO-114 dao_report_gap param count == 11");
+  CHECK((NULL != pstGap) && (13u == pstGap->uParamLen),
+        "DAO-191 dao_report_gap param count == 13 (11 + anti_overfit/strict_gate_proposal)");
   CHECK(DM_TRUE == dao__spec_has_param(pstGap, "source_chat"),
         "DAO-055 dao_report_gap has source_chat");
   CHECK(DM_TRUE == dao__spec_has_param(pstGap, "evidence"), "DAO-055 dao_report_gap has evidence");
   CHECK(DM_TRUE == dao__spec_has_param(pstGap, "boundary"), "DAO-055 dao_report_gap has boundary");
   CHECK(DM_TRUE == dao__spec_has_param(pstGap, "user_quotes"),
         "DAO-114 dao_report_gap has user_quotes");
+  CHECK(DM_TRUE == dao__spec_has_param(pstGap, "anti_overfit"),
+        "DAO-191 dao_report_gap has anti_overfit");
+  CHECK(DM_TRUE == dao__spec_has_param(pstGap, "strict_gate_proposal"),
+        "DAO-191 dao_report_gap has strict_gate_proposal");
 
   /* 2. 端到端 MCP tools/list JSON-RPC 2.0 实跑校验 */
   dao_sb_init(&stBin);

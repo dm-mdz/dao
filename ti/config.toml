@@ -44,6 +44,10 @@ require_review_stages = []
 require_design_review_stages = []
 require_structured_problem_on_fail = true
 block_p2_only_fail = true
+# 行业中立自然物理验证模态槽（<=5 大类，各业务流在 yong/<flow>/config.toml 覆写；DAO-191）
+modality_slots = ["general"]
+# 新硬门禁/道法提案防过拟合校验默认提示先行（false -> anti_overfit_advisory；true -> ERR_GATE_PROPOSAL_ANTI_OVERFIT_REQUIRED）
+strict_gate_proposal_check = false
 
 [context_health]
 yellow_compacts = 3
@@ -166,7 +170,7 @@ good_effect = 4
 require_ext_for_good = true
 na_penalty_below = 0.0
 long_unused_min_flow_tasks = 20
-long_unused_task_window = 60
+long_unused_task_window = 300
 long_unused_flow_owned_only = true
 
 [score.strength]

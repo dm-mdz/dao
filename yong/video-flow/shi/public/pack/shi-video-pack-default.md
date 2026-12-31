@@ -47,9 +47,9 @@ derived_from: W-PACK 平台偏好包定型；DAO-135 按 dao-ti-03 势库解耦�
 
 ### 二、中性默认交付底线（未在 L1/L2 覆写时生效）
 
-- **画面与封装**：MP4（H.264 / AAC），1920×1080（或竖屏任务显式指定 1080×1920），30fps，Rec.709，无黑帧/花屏/音画不同步。
-- **声音与字幕**：人声主体响度目标 `-14 LUFS`（容差 `±1.5 LU`），真峰值 `≤ -1 dBTP`；字幕无错别字、不遮挡主体、安全区留白清晰可读。
-- **审片与回收**：成片必须过基础 QA（`qi-qa`）与单整片审片交付（`qi-render-and-review`），交付前核对重型工具优雅退出。
+- **画面与封装**：MP4（H.264 / AAC），1920×1080（或竖屏任务显式指定 1080×1920），30fps，Rec.709（`nclx 1/1/1`），无黑帧/花屏/音画不同步；Track 2 代码动效（`qi-code-mg`）采用确定性 `window.renderAt(t)` 逐帧导出，兼容 16:9 口播与 9:16 无对白短片。
+- **声音与字幕**：人声主体响度目标 `-14 LUFS`（容差 `±1.5 LU`），真峰值 `≤ -1 dBTP`；字幕无错别字、不遮挡主体、安全区留白清晰可读（无对白短片豁免口播与字幕）。
+- **审片与回收**：成片必须过基础 QA（`qi-qa`）与单整片本地纯白像素+帧框选审片台交付（`qi-render-and-review` / `review_desk`），交付归档前优雅退出重型工具并清零热区与审片缩略图缓存至 `0B`。
 - **核心影视语法阳卡默认置顶（`pin_cards`）**：按 `dao-ti-03` 势库解耦规则，势卡只锁阴类刚性底线、不硬编码阳类审美卡；本 0 层默认包通过 `pin_cards` 为符合调用者 `--role` 与 `--anchor` 资格的 6 张核心创作阳卡（`shu-transitions`、`shu-rhythm`、`shu-narrative-techniques`、`shu-shot-design`、`shu-color`、`shu-motion-compositing`）提供置顶加权。示例：叙事技法查 `dao search "叙事" --anchor dao-12 --pack shi-video-pack-default`，转场/节奏/镜头查 `--anchor dao-13`，调色/合成查 `--anchor dao-14`。
 
 ## 做到什么算好

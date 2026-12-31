@@ -1863,6 +1863,7 @@ dao_err_code_et dao_check_library(dm_in const dao_lib_st *pstLib, dm_in const da
   }
   dao__check_always_on_budget(pstLib, pstOut);
   dao__check_git_hooks(pstLib->pcRoot, pstOut);
+  dao_lib_check_modality_slots(pstLib, pstOut);
 
   dao_sv_free(&stPrivTerms);
   if (NULL == pstCfg)

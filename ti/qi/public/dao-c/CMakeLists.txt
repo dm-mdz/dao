@@ -145,6 +145,7 @@ set(DAO_CORE_SOURCES
   src/engine/dao_settled.c
   src/engine/dao_wall.c
   src/engine/dao_report.c
+  src/engine/dao_self_audit.c
   src/engine/dao_sync.c
   src/engine/dao_lock.c
   src/engine/dao_probe.c
@@ -406,4 +407,13 @@ if(DAO_BUILD_TESTS)
   set_tests_properties(test_dao_code_gates PROPERTIES
     ENVIRONMENT "DAO_TEST_REPO_ROOT=${_dao_repo_root}")
   dao_isolate_test_hub_env(test_dao_code_gates)
+
+  add_executable(test_dao_self_audit test/test_dao_self_audit.c)
+  target_include_directories(test_dao_self_audit PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+  target_link_libraries(test_dao_self_audit PRIVATE dao_core)
+  dao_apply_strict_flags(test_dao_self_audit)
+  add_test(NAME test_dao_self_audit COMMAND test_dao_self_audit)
+  set_tests_properties(test_dao_self_audit PROPERTIES
+    ENVIRONMENT "DAO_TEST_REPO_ROOT=${_dao_repo_root}")
+  dao_isolate_test_hub_env(test_dao_self_audit)
 endif()

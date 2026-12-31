@@ -12,15 +12,15 @@ preconditions:
   - 当前目录为目标业务或底座仓库根目录，本机配置已指明工具路径
   - 测试运行目录与用户真实配置目录已物理隔离
 lifecycle: 在用
-version: 13
-derived_from: 跨栈门禁与复核正本；v11–v13（DAO-105/142/144）祖先门禁、4 项硬拦与 [SPRINT_AUTH=GRANTED] 确定性判定
+version: 14
+derived_from: 跨栈门禁与复核正本；v11–v13（DAO-105/142/144）；v14（DAO-191/192）齐口车次并接入 dao-code project-audit 指针
 ---
 # qi-code-build-gates 跨栈静态门禁、泄密扫描与交付一键复核工具集
 
 ## 原则
 
 1. **机器能查的绝不靠肉眼**：头文件卫生、5 类技术栈分级软告警（~85%）与单文件/单函数上限（高内聚单域凭审计白名单 `arch_line_whitelist.json` 放行总行但不豁免函数级红线，详做法二）、C11/TS/Dart 规范、协议一致性、Emoji/CSP、泄密与假数据扫描，全部门禁自动一票否决。
-2. **降轮次提速：批量脚本 1 轮、调试 1 个定向单测、收口唯一 1 次全量**：机械检索/打包/校验合成**单条批量脚本 1 轮出结果**（禁碎片多轮命令）；开发调试期按端精准跑（改前端跑前端五件套，改 C11 跑 `build.py check`）且**仅跑对应 1 个定向单测（如 `ctest` 单用例）**；批次收口、合入或封版前再跑**唯一 1 次全量回归**与独立 `verify_claims` 复核。
+2. **降轮次提速：批量脚本 1 轮、调试 1 个定向单测、收口唯一 1 次全量**：机械检索/打包/校验合成**单条批量脚本 1 轮出结果**；调试期按端精准跑（前端五件套 / C11 `build.py check`）且**仅跑 1 个定向单测（如 `ctest` 单用例）**；车次收口、合入或封版前跑**唯一 1 次全量回归**与 `verify_claims` 复核。
 3. **退出码为王，0 告警即红线**：`dart analyze --fatal-infos`、`eslint --max-warnings 0`、`gcc/clang -Wall -Wextra -Werror`、`scan_release.mjs`（`0 findings`）均以 0 错 0 告警为唯一判据，禁注释静音真缺陷。
 4. **门禁防钻空子与降熵闭环**：架构门禁必配五防线（做法四），并定期联跑 `--report-bloat`、零生产引用死文件/级联孤儿扫描与反寄养硬拦，杜绝指标绿而结构外溢、死码残留或寄养压行。
 
@@ -55,7 +55,8 @@ derived_from: 跨栈门禁与复核正本；v11–v13（DAO-105/142/144）祖先
 | 独立 QA 复核 | `dao-code verify --cwd . --require-ancestor origin/trunk --max-worktrees <5|7> --cmd "<命令>" --out <产物> --report-out <json>` | 防旧包回滚与工作区超额/僵尸、验 commit/净区、重跑门禁、算 SHA-256 | `exit 0` / `RESULT: PASS` |
 | `dao` 开源门禁 | `dao --root "$DAO_ROOT" oss-check` / `oss-export <dest>` | 三档边界、零硬编码路径与密钥扫描（见 `qi-ti-oss-gate`） | `findings=0` |
 | 架构打包门禁 | `python3 tools/check_arch.py --all` / `--check-packaging <os>` | 分层依赖、表读写隔离、敏感帧、零业务缓存、双阶段 SHA-256 打包与白名单 diff | `exit 0` |
-| 降熵死码闭环 | `check_arch.py --report-bloat` + 零引用/级联扫描 | 膨胀报表、动态导入/barrel/路由零生产引用死文件与级联探测 + 反寄养硬拦（详做法四.5） | `exit 0`（0 死码/0 寄养） |
+| 降熵死码闭环 | `check_arch.py --report-bloat` + 零引用/级联扫描 | 膨胀报表、动态导入/barrel/路由零引用死文件与级联探测 + 反寄养（做法四.5） | `exit 0`（0 死码/寄养） |
+| 项目代码自检 | `dao-code project-audit --repo <dir> --json` | 4 模态只读扫 `ROT1..ROT5`、5–10 接缝反假绿与 4 桶分流（`shu-code-project-health-audit`） | `exit 0`，`WT_DIRTY=0` |
 | 业务开源隔离 | `python3 tools/export_oss.py --dry-run --verify` | 白名单导出、拒 `docx/` 与 symlink、禁闭源依赖与明文密钥 | `exit 0`（`violations=0`） |
 
 ### 二、分技术栈单文件与单函数行数标准（唯一正本）
@@ -100,23 +101,20 @@ derived_from: 跨栈门禁与复核正本；v11–v13（DAO-105/142/144）祖先
 | **G3 左移查单** | `start-task`（`1500ms`）+`commit-msg`（`1.5s`，详 `fa-code-branch-issue-merge`）：`404`/`ok:false`、S5a 返修无单或仍 `NEW` 拒 | `[GATE3_REWORK_MISSING_TRACKER_KEY]` / `[GATE3_TRACKER_ISSUE_NOT_FOUND]` / `[GATE3_TRACKER_STATUS_STILL_NEW]`；离线 `TRACKER_UNREACHABLE`（`DAO_STRICT_TRACKER=1` 报 `[GATE3_TRACKER_UNREACHABLE]`） |
 | **G4 积压与清区** | `start-task` 同 `episode` S5a 未合 `>=2` 拦；`finish` 合流/发版/清理验 `prunable==0` 且 `<=K`（`5|7`，submodule 用 `remove --force && prune`） | `[GATE4_S5A_MERGE_BACKLOG]` / `[GATE4_WORKTREE_CLEANUP_INCOMPLETE]`；普通编码仅 `WORKTREE_HYGIENE_WARN` |
 
-- **7 类阴阳豁免**：① 非 Git 跳 1b/1c/4b；② 只读/设计/测审（`S0..S3`/`U0`/`U1`/`U3`/`U4`/`U4b`/`S5a`/`QA`/`QC`/`role=质检`）免；③ 合流/发版/清理（`S5b`/`S6`/`S7`/`U5`）免 G1/G2/G4a、验 G4b；④ `rework_of` 免 G1/G2/G4a、检 G3；⑤ 首条 P0（`WIP<=1`）免 G1/G2/G4a、第 2 条报 `[GATE_P0_WIP_EXCEEDED]`；⑥ Boss `S-*` 经 AI 判带 `[SPRINT_AUTH=GRANTED]` 升 `5->9`/`3->5`/`5->7`（满拦、不免 G3/G4b；C11 禁猜词，模糊语义走提示词或 `BF-868`，详 `fa-ti-revise`）；⑦ 非 `code-flow` 关。
+- **7 类阴阳豁免**：① 非 Git 跳 1b/1c/4b；② 只读/设计/测审（`S0..S3`/`U0`/`U1`/`U3`/`U4`/`U4b`/`S5a`/`QA`/`QC`/`role=质检`）免；③ 合流/发版/清理（`S5b`/`S6`/`S7`/`U5`）免 G1/G2/G4a、验 G4b；④ `rework_of` 免 G1/G2/G4a、检 G3；⑤ 首条 P0（`WIP<=1`）免 G1/G2/G4a、第 2 条报 `[GATE_P0_WIP_EXCEEDED]`；⑥ Boss `S-*` 经 AI 判带 `[SPRINT_AUTH=GRANTED]` 升 `5->9`/`3->5`/`5->7`（满拦、不免 G3/G4b；C11 禁猜词，模糊语义走提示词或 `<issue-ref>`，详 `fa-ti-revise`）；⑦ 非 `code-flow` 关。
 
 ## 做到什么算好
 
-- 合入主干前涉及门禁全部 `exit 0`，独立 QA `verify_claims` 输出 `RESULT: PASS`。
-- 0 次因漏跑对账/泄密/行数、残留死文件/级联孤儿、未迁唯一断言删旧测，或借外溢/擦线/裸读/压行/寄养钻空子返工。
+- 合入前涉及门禁全 `exit 0`，`verify_claims` 报 `RESULT: PASS`；0 因漏对账/泄密/行数、死文件/级联孤儿、未迁断言删旧测或外溢/擦线/裸读/压行/寄养返工。
 
 ## 为什么成立
 
-多栈跨端规则繁多，靠人脑必漏；把自动化门禁与防钻空子五防线收进一张器卡，开发与 QA 共用退出码与健康告警判据，消灭「指标绿但结构烂」的盲区。
+把跨端自动化门禁与防钻空子五防线收进一卡，开发与 QA 共用退出码与告警判据，消灭「指标绿但结构烂」。
 
 ## 什么现象说明它可能错了
 
-- 门禁频繁误报致开发者加 ignore 绕过：立刻修正门禁规则本身，禁在业务代码乱贴豁免。
-- 同类缺陷复发两次仍无门禁拦住：按 `dao-ti-02` 升级沉淀为新自动门禁条款。
+- 门禁高频误报致绕过：立修门禁本身，禁在业务码乱贴豁免；同类复发两次无门禁拦住：按 `dao-ti-02` 沉淀为新门禁。
 
 ## 来源与继承
 
-- 挂 `shu-code-dm-foundation` / `shu-code-worktree-merge` / `shu-code-protocol-contract` / `shu-code-ui-render-gate` / `shu-code-cli-multidevice-qa` / `shu-code-mobile-flutter-release` 下，引用 `qi-ti-oss-gate`。
-- v3–v13（`DAO-089`/`092`/`DAO-094`/`100`/`142`/`144`）补 5 档行数、五防线、`verify`、4 项硬拦与 `[SPRINT_AUTH=GRANTED]`。
+- 挂 `shu-code-dm-foundation`/`worktree-merge`/`protocol-contract`/`ui-render-gate`/`cli-multidevice-qa`/`mobile-flutter-release`，引 `qi-ti-oss-gate`；v3–v14（DAO-089–192）。

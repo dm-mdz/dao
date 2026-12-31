@@ -334,6 +334,14 @@ void dao_probe_build_active_harness(dm_in const dao_config_st *pstCfg,
                                     dm_in const char *pcOrchestrator, dm_in const char *pcRuntime,
                                     dm_io dao_json_st *pstOutObj);
 
+/* DAO-191: 每流天然大类槽位（[gate].modality_slots <= 5）加载与卡头校验（src/lib/dao_lib.c） */
+dao_err_code_et dao_lib_load_modality_slots(dm_in const char *pcRoot, dm_in const char *pcFlow,
+                                            dm_out dao_sv_st *pstOutSlots,
+                                            dm_out size_t *puOutRawCount,
+                                            dm_io dao_check_report_st *pstOutRep);
+void dao_lib_check_modality_slots(dm_in const dao_lib_st *pstLib,
+                                  dm_io dao_check_report_st *pstOutRep);
+
 #ifdef __cplusplus
 }
 #endif

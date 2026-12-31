@@ -14,8 +14,8 @@ preconditions:
   - 达芬奇母版 tmp/<渲染名>.mov 或待审 MP4、分轨目录、剪辑表 edl_<ver>.json 已就绪
   - 已开 dao 任务，ffmpeg/ffprobe 与 gpu_python 可用
 lifecycle: 在用
-version: 13
-derived_from: qi-qa v12；明确 G4/G11 为客观卫生底线而非创作目标，严禁为刷指标硬塞机械压暗/淡化/变速损害情绪节奏，有意反差走显式豁免注记
+version: 14
+derived_from: qi-qa v13；v14 补严禁对 >5MB 原始 MP4 直接调视觉读工具（改用外置盘轻量代理窗/JPG 关键帧 + <=1.5MB 64k m4a 分段防内置盘临时媒体缓存膨胀）硬红线
 ---
 # qi-qa 技术质检与总门禁出证
 
@@ -24,6 +24,7 @@ derived_from: qi-qa v12；明确 G4/G11 为客观卫生底线而非创作目标�
 1. **读真实导出、给确定性测量**：工具只测实际导出的音视频，所有阈值写入报告，改参数写理由绝不改测量结果。
 2. **三审分家**：基础机器测量（本卡）、零上下文跨镜盲审（`qi-qa-blind-continuity` / `shi-team-qc`）与创意自审（`fa-diagnosis`）物理分开，互不替代。
 3. **报警逐条有结论，门禁是底线不是刷分靶**：机器无报错不等于满分，须配合全模态分段直听与短段直看，有报警逐条写清「已修 / 有意设计 / 误报及理由」落盘 `production/报警逐条结论_v<N>.md`。**G4/G11 仅为防穿帮的客观卫生底线，绝非创作目标**——严禁为凑指标在成片硬塞无动机压黑、机械淡化或变速削平人声情绪与戏剧反差；确属有意冷暖/节奏反差的切点，走 `color_bridge_note` / `motion_exempt_note` 显式留痕豁免。
+4. **严禁直接读 `>5 MB` 原始 `.mp4`（防内置盘缓存膨胀）**：视觉/听觉核验严禁对 `>5 MB` 原始 `.mp4` 直接调用读文件工具；一律先在 `${LOCAL_WORK_ROOT}` 生成 `≤2–3 MB` 的 `360p/480p` 代理窗或 JPG 关键帧/联系表，叠加 `≤1.5 MB` `64k` `.m4a` 分段直听。
 
 ## 执行清单
 
@@ -89,4 +90,5 @@ derived_from: qi-qa v12；明确 G4/G11 为客观卫生底线而非创作目标�
 ## 来源与继承
 
 - 挂在 `shu-quality-floor`、`shu-audio-fine-edit`、`shu-cut-continuity` 下，引用 `qi-qa-blind-continuity`、`qi-render-and-review`、`fa-diagnosis`、`shi-team-qc`。
-- v9（`DAO-044`）：补齐 `cinematic_gate.py`（`v1.4.0`）G11 流畅度与四边角 1:1 放大；v10（`DAO-067`）：统一切跨平台 `post.py` 封装入口并清私有工具参数名；v11（`DAO-069`）：同步 `review_package.py` `--review-project` 兼容说明与 `post.py` `-g 60 -keyint_min 60` / macOS `aac_at` 编码契约；v12（`DAO-072`）：升级 `cinematic_gate.py` 至 `v1.5.0`，补齐 G4 相邻实拍四维跳色与 G11 100% 全片逐帧流畅度硬门禁；v13：明晰 G4/G11 为卫生底线而非刷分目标，严禁机械凑指标损害情绪节奏。
+- v9–v11（`DAO-044/067/069`）：补 `cinematic_gate.py` G11 流畅度与四角放大，统一切跨平台 `post.py` 封装与 `-g 60` / `aac_at` 契约。
+- v12–v14（`DAO-072` 起）：升级 `cinematic_gate.py` v1.5.0（G4 四维跳色 + G11 全片逐帧流畅度）、明晰门禁为卫生底线，并补 `>5 MB` 原片 MP4 禁直读防内置盘缓存膨胀硬规。

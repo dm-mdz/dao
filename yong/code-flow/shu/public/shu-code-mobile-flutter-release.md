@@ -14,7 +14,7 @@ preconditions:
   - 具备实体 Android / iPhone 真机供隔离安装与冷启验收
 lifecycle: 在用
 version: 3
-derived_from: 多端真机 iOS/Android 验收实战；v2（DAO-100）；v3（DAO-105）对齐 origin/trunk 祖先门禁与批次术语
+derived_from: 多端真机 iOS/Android 验收实战；v2（DAO-100）；v3（DAO-105）/v4（DAO-191）对齐 origin/trunk 祖先门禁与车次术语
 ---
 # shu-code-mobile-flutter-release Flutter + C11 FFI Android/iOS 构建、真机签名与隔离验收术
 
@@ -67,7 +67,7 @@ derived_from: 多端真机 iOS/Android 验收实战；v2（DAO-100）；v3（DAO
 
 ## 什么现象说明它可能错了
 
-- 仅修改纯 Dart 工具函数或单测文件时，每次小提交都重编双端 NDK/Xcode 装实体机耗时 20 分钟：开发期先跑 `dart analyze` + `flutter test`，待批次合入交付前集中执行双端实体真机全量验收。
+- 仅修改纯 Dart 工具函数或单测文件时，每次小提交都重编双端 NDK/Xcode 装实体机耗时 20 分钟：开发期先跑 `dart analyze` + `flutter test`，待车次合入交付前集中执行双端实体真机全量验收。
 
 ## 来源与继承
 

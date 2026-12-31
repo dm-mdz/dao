@@ -355,10 +355,166 @@ def check_issue_exists(base_url, key):
         return "UNREACHABLE", str(exc)
 
 
+def resolve_primary_worktree(repo_top):
+    rc, out, _ = run_cmd(["git", "worktree", "list", "--porcelain"], timeout=5)
+    if rc == 0:
+        for ln in out.splitlines():
+            if ln.startswith("worktree "):
+                wt = ln[len("worktree "):].strip()
+                if wt:
+                    return wt
+    return repo_top
+
+
+def extract_branch_major(ref_name):
+    name = (ref_name or "").strip()
+    for pfx in ("refs/heads/", "refs/remotes/origin/", "origin/"):
+        if name.startswith(pfx):
+            name = name[len(pfx):]
+    best = 0
+    for m in re.finditer(r"(?:^|[-/._])v([0-9]+)(?:$|[-/._])", name):
+        val = int(m.group(1))
+        if val > best:
+            best = val
+    return best
+
+
+def parse_config_major(cfg_text):
+    maj = 0
+    in_rel = False
+    for raw in (cfg_text or "").splitlines():
+        line = re.sub(r"#.*$", "", raw).strip()
+        if not line:
+            continue
+        msec = re.match(r"^\[([^\]]+)\]$", line)
+        if msec:
+            in_rel = (msec.group(1).strip() == "release")
+            continue
+        if re.match(r"^card_format\s*=\s*[\"\x27]json[\"\x27]$", line):
+            maj = max(maj, 6)
+        if in_rel:
+            mver = re.match(r"^major_line\s*=\s*([0-9]+)$", line)
+            if mver:
+                maj = max(maj, int(mver.group(1)))
+    return maj
+
+
+def parse_cmake_major(cmake_text):
+    m = re.search(r"project\s*\(\s*dao\b[^)]*\bVERSION\s+([0-9]+)\.", cmake_text or "", re.DOTALL)
+    return int(m.group(1)) if m else None
+
+
+def parse_version_major(ver_text):
+    m = re.match(r"^\s*v?([0-9]+)\.", ver_text or "")
+    return int(m.group(1)) if m else None
+
+
+def check_major_push_gate(stdin_lines):
+    protected_refs = ("refs/heads/dao-v5", "refs/heads/main", "refs/heads/trunk")
+    rc_top, out_top, _ = run_cmd(["git", "rev-parse", "--show-toplevel"])
+    repo_top = out_top.strip() if rc_top == 0 else os.getcwd()
+    policy_root = resolve_primary_worktree(repo_top)
+    dao_bin = find_dao_bin()
+    approval = os.environ.get("DAO_BOSS_MAJOR_APPROVAL", "").strip()
+
+    for ln in stdin_lines:
+        parts = ln.split()
+        if len(parts) < 4:
+            continue
+        local_ref, local_sha, remote_ref, remote_sha = parts[:4]
+        if local_sha == ZERO_SHA:
+            continue
+        if remote_ref not in protected_refs:
+            continue
+
+        remote_br = remote_ref[len("refs/heads/"):]
+        local_br = local_ref[len("refs/heads/"):] if local_ref.startswith("refs/heads/") else local_ref
+
+        if remote_sha == ZERO_SHA:
+            target_major = extract_branch_major(remote_br) or 5
+            base_cmake_maj = None
+            base_ver_maj = None
+        else:
+            rc_rcfg, out_rcfg, _ = run_cmd(["git", "show", f"{remote_sha}:ti/config.toml"])
+            cfg_maj = parse_config_major(out_rcfg) if rc_rcfg == 0 else 0
+            target_major = cfg_maj or extract_branch_major(remote_br) or 5
+            rc_rcm, out_rcm, _ = run_cmd(["git", "show", f"{remote_sha}:ti/qi/public/dao-c/CMakeLists.txt"])
+            base_cmake_maj = parse_cmake_major(out_rcm) if rc_rcm == 0 else None
+            rc_rv, out_rv, _ = run_cmd(["git", "show", f"{remote_sha}:VERSION"])
+            base_ver_maj = parse_version_major(out_rv) if rc_rv == 0 else None
+
+        src_major = extract_branch_major(local_br)
+        rc_lcfg, out_lcfg, _ = run_cmd(["git", "show", f"{local_sha}:ti/config.toml"])
+        if rc_lcfg == 0:
+            src_major = max(src_major, parse_config_major(out_lcfg))
+        rc_lcm, out_lcm, _ = run_cmd(["git", "show", f"{local_sha}:ti/qi/public/dao-c/CMakeLists.txt"])
+        loc_cmake_maj = parse_cmake_major(out_lcm) if rc_lcm == 0 else None
+        if base_cmake_maj is not None and loc_cmake_maj is not None and loc_cmake_maj > base_cmake_maj:
+            src_major = max(src_major, target_major + 1)
+        rc_lv, out_lv, _ = run_cmd(["git", "show", f"{local_sha}:VERSION"])
+        loc_ver_maj = parse_version_major(out_lv) if rc_lv == 0 else None
+        if base_ver_maj is not None and loc_ver_maj is not None and loc_ver_maj > base_ver_maj:
+            src_major = max(src_major, target_major + 1)
+
+        if src_major <= target_major:
+            continue
+
+        fix_hint = (
+            f"Record Boss settled S-ID containing MAJOR_PROMOTE_APPROVAL:v{target_major}->v{src_major} "
+            f"in primary repo ({policy_root}) and export DAO_BOSS_MAJOR_APPROVAL=<S-ID> before pushing."
+        )
+        if not dao_bin or run_cmd([dao_bin, "help", "major-gate-check"], timeout=5)[0] != 0:
+            print("============================================================", file=sys.stderr)
+            print(
+                f"[dao pre-push] ERR_MAJOR_PROMOTION_UNAPPROVED: cross-major push "
+                f"({local_br} v{src_major} -> {remote_br} v{target_major}) blocked fail-closed "
+                "(dao binary missing or lacks major-gate-check).",
+                file=sys.stderr,
+            )
+            print(f"[dao pre-push] fix_hint: {fix_hint}", file=sys.stderr)
+            print("============================================================", file=sys.stderr)
+            return 1
+
+        cmd = [
+            dao_bin,
+            "major-gate-check",
+            "--repo", repo_top,
+            "--policy-root", policy_root,
+            "--mode", "push",
+            "--target-branch", remote_br,
+            "--target-major", str(target_major),
+            "--source-major", str(src_major),
+        ]
+        if local_br:
+            cmd.extend(["--source-branch", local_br])
+        if approval:
+            cmd.extend(["--boss-major-approval", approval])
+        rc_mg, out_mg, err_mg = run_cmd(cmd, timeout=10)
+        if rc_mg != 0:
+            print("============================================================", file=sys.stderr)
+            if out_mg.strip():
+                print(out_mg.strip(), file=sys.stderr)
+            if err_mg.strip():
+                print(err_mg.strip(), file=sys.stderr)
+            print(
+                f"[dao pre-push] ERR_MAJOR_PROMOTION_UNAPPROVED: blocked unapproved cross-major push "
+                f"({local_br} v{src_major} -> {remote_br} v{target_major}).",
+                file=sys.stderr,
+            )
+            print(f"[dao pre-push] fix_hint: {fix_hint}", file=sys.stderr)
+            print("============================================================", file=sys.stderr)
+            return 1
+
+    return 0
+
+
 def main():
     stdin_lines = [ln.strip() for ln in sys.stdin.read().splitlines() if ln.strip()]
     if not stdin_lines:
         return 0
+
+    if check_major_push_gate(stdin_lines) != 0:
+        return 1
 
     commits_seen = []
     seen_set = set()
@@ -519,7 +675,7 @@ if __name__ == "__main__":
 '
 
 if [ -n "${PY_ARG}" ]; then
-  exec "$PY_BIN" "$PY_ARG" -c "$PY_SCRIPT" "$REMOTE_NAME" "$REMOTE_URL"
+  DAO_BIN="${DAO_BIN_USE}" exec "$PY_BIN" "$PY_ARG" -c "$PY_SCRIPT" "$REMOTE_NAME" "$REMOTE_URL"
 else
-  exec "$PY_BIN" -c "$PY_SCRIPT" "$REMOTE_NAME" "$REMOTE_URL"
+  DAO_BIN="${DAO_BIN_USE}" exec "$PY_BIN" -c "$PY_SCRIPT" "$REMOTE_NAME" "$REMOTE_URL"
 fi

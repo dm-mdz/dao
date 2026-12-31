@@ -7,14 +7,14 @@ parent: [shi-code-team]
 uses: [shi-code-team-common, fa-code-redteam, fa-code-macro-qa-audit, shu-code-seam-ratchet-preflight, shu-ti-blind-review, fa-ti-judge]
 use_when: 锁点定稿交用户前（互斥不重审）、S5a 车次测试全绿后、S5b 封箱出版本前及各作业场景关口，由 0 压缩冷盲只读会话审计时
 not_when: 草稿/半截乱审；重审锁点或评无基准审美；替测试跑回归（shi-code-team-test）；改源码
-problem_types: ["草稿或半截乱审", "重审锁点或评无基准审美", "客观视觉与基准偏离被放过", "高观测黑盒吞错或热路径刷屏", "熟人充盲审或拿P2/1%卡交付", "漏放安全内存并发断链或跨批残留死码"]
+problem_types: ["草稿或半截乱审", "重审锁点或评无基准审美", "客观视觉与基准偏离被放过", "高观测黑盒吞错或热路径刷屏", "熟人充盲审或拿P2/1%卡交付", "漏放安全内存并发断链或跨车残留死码"]
 preconditions:
   - 达规定关口：锁点定稿、S5a 车次测试全绿或 S5b 满 3/5 车次封箱联调全绿
   - 未参与本车次的独立 0 压缩冷盲只读 QA（常驻 Clean 优先，详 shu-ti-blind-review；模型中立动态定档）
   - 已备独立基准（定稿/详设/diff/既定事实卡/真实轨迹证据与 QC 签名包）
 lifecycle: 在用
-version: 26
-derived_from: 继承 shi-code-team（v20–25 DAO-130–147）；v26（DAO-150/S1228-212536/S1228-220843）接 4 行客观设计表 P1 逆向门禁与 S5b 可核 [scheduler-brief] 抽查
+version: 33
+derived_from: 继承 shi-code-team（v20–32 DAO-130–184）；v33（DAO-189）原则4补跨主版本 P0 否决（ERR_MAJOR_PROMOTION_UNAPPROVED）、对人汇报反黑话 P1（JARGON_OR_AMBIGUOUS_REPORT）与拦仅正常路径自检
 ---
 # shi-code-team-qa 质检/审计岗任务表（QA）
 
@@ -33,7 +33,7 @@ sequenceDiagram
     else S5a 车次全绿后 / S5b 列车发车前
         L->>QA: 交详设、diff、既定事实卡与测试全绿签名包（S5b 附整车次与打包指纹）
         QA->>DAO: 调 dao trace 核真实轨迹与言行对账（剥离口头辩解）
-        QA->>QA: 审 git diff 防降标与纯净度、安全/内存/并发/断链（S5b 专查跨批残留胶水/死码/配置漂移/开源泄密）
+        QA->>QA: 审 git diff 防降标与纯净度、安全/内存/并发/断链（S5b 专查跨车残留胶水/死码/配置漂移/开源泄密）
     end
     QA->>QA: 过 shu-ti-blind-review 双侧护栏自检（只拦真P0/P1、P2放行、禁改无基准审美）
     alt 初审发现真 P0/P1 阻断（≤ 5 条）
@@ -67,30 +67,33 @@ flowchart TD
 
 ## 原则
 
-1. **禁跳审互斥关口，禁中途乱审（研发流审计正本）**：
-   - **禁中途乱审**：草稿/原型/写码半截禁拉审；3 类零行为免审（纯只读/纯注释格式/单行错字）详 `shu-ti-blind-review`。
-   - **想阶段（`shi-code-think-flow`）互斥审（禁评无基准审美）**：① 锁点①审 T1–T3（留/删、假设、对等表、范围）；② 锁点②审 T4 详设装配（契约断链，兼容 `fa-ti-adversarial-doubt`，**不重审①**）；**中大型锁点①②必拦缺失 4 行客观设计表/拍脑袋/未兜底 3D 回归（P1；小单/轻改豁免防过激）**；中型合①②审；小型 `≤ 2` 文件与轻通道 `2–8` 文件走 10–30 行简设→S3 合审→S5 审，禁引擎/顶层契约/跨端状态机，禁跳审。
-   - **S3 锁点③独立 QA 审（研发流唯一正本）**：**中大型与全 `S5b` 封箱开测前必过 QA 锁点③审（禁追认、不重审②）**，查 99% 主路漏测，必核 4 项基础矩阵（① 功能×设备/端全矩阵无漏；② 每条 `N/A` 具硬因；③ 正反/异常/边界/恢复路径齐；④ **非 diff 存量可达代码与桩清查范围明确**）并按 **`shu-code-seam-ratchet-preflight`** 做法二核**5 维跨端/接缝逆向必检**（适用维填齐触发条件/反例/期望/取证人，按风险面逐维判 `N/A`，**废除按 30m 耗时自动免检**，无头后端可免旋转但必留恢复与并发维）。
-   - **执行双关、流通态准入与 3 场景**：**`S5a`**（`stage=S5a`，仅非 `trunk` `proj/<name>`，1:1 对齐 `DAO-142` Gate 2 计数，**严禁 `S5a PASS` 进入只读流通态**）；**`S5b`**（`stage=S5b`，`proj/<name>` 封箱合 `trunk`/`main` 前 1 次，查跨车次胶水/死码/配置/打包/泄密，真机证据入最终签发，**仅终局 `S5b PASS` 准入仓外整包只读流通态**）；**2 轮纸面设计运行态歧义未决仅 QA/P1 R3 总监可授不可合入 `EMPIRICAL_SPIKE_REQUIRED` 探针（开发禁自启、P0/安全禁用）**；场景 2 `shi-code-hotfix` 延前置保 H5 并按风险面核 5 维接缝；场景 3 `shi-code-de-entropy` 动骨架/协议/主界面补设计+终审；场景 4 `shi-code-maint-loop` 涉逻辑/分支/资源/安全补轻审（纯死码/注释/格式免）。
-2. **两段式冷盲 + 两级 QA（模型中立）+ 只审不改**：遵 `shu-ti-blind-review`（常驻 QA R1 前 `Clean Fresh Session`、R2 禁重清；日常 QA 担 U1/`S5a`，唯一待命波尾异构终审员日常 IDLE、仅 3/5 车次 `S5b` 封箱召 1 次盯全链与双红线）；Stage 1 核 `dao trace`/`git diff`/QC 包，Stage 2 核 1 号槽 `boss_context_and_intent`（`≤30` 行，0 辩解，`shu-ti-handoff`）。
-3. **客观基准偏离 P1 vs 无基准审美不越权**：**必拦 P1**：① 错位/裁切/遮挡、未达 WCAG AA、裂图/空卡/缺字；② **基准端/定稿原型控件缺项、矢量退化纯文字、色板/词库/配置缩水**；**不越权**：仅无基准主观口味（已拍板色调/动效/布局）。
-4. **双侧护栏 + DFX + 反浅表（反放任/反过激同等追责）**：
-   - **反放任**：必拦主路阻断、安全/凭据泄密、内存/UAF/竞态、删弱断言、契约断链、原则 3 偏离、跨车次胶水/死码/泄密、**反浅表倒查（超小型缺独立架构/浅表大纲 P1，引擎/顶层 P0）**、**高观测（状态机/驱动/编解码/跨进程协议/音视频/守护）0 跃迁日志/吞错/热路径刷屏（P1；纯算法免，`fa-code-design-review`）**；漏放记放任失职；
-   - **合主干 P0 否决与多端齐口（P1）**：`S5a` 合 `trunk` 缺真数据/真机图（纯后端/CLI 免图）、对真功能造桩、挂 `BLOCKED_HW` 强合或黑盒留桩，P0 判 `FAIL`；跨端/多壳层另建平行双轨状态与数据管线（非 4 类硬豁免）按 `shu-code-state-decouple` 判 P0 否决（附 `root_cause_key`）；兼容/简洁桩不一刀切，逐条标因报人（`fa-ti-test-double-boundary`）；多端改共享规则缺 3 行齐口或漏端标 `COMMITTED` 判 P1（`shu-code-four-tables-parity`）；前端/壳层塞业务规则（纯前端无后端项目或确属前端承载且经老板明批豁免除外）或擅增老板/规格外按钮面板页签判 P1 打回删净（`S1228-184942`/`S1228-190042`）；
-   - **S5b 三阶漏斗、3 视角与 `[scheduler-brief]` 核验**：中大型 `S5b`/重构必核 `fa-code-macro-qa-audit` 第 1 阶走读与条件 1b 基线减法（`small`/`[tiny-hotfix]`/`S5a` 免漏斗；0→1 绿地仅免 1b）；按 `shu-ti-meditate-replay` 过 3 正交视角并做 Lead Judgment；同步核执行期禁借“甜点区”偷工减料（`shi-code-team-arch` 原则 6）、异常首行直报（`shu-ti-meditate-replay` 原则 5）及节点 1 主控 100% 账本/WT 可核 `[scheduler-brief]`（`shu-ti-dynamic-scheduler`：仅确凿账本/WT 造假判 P0 `REPORT_MISREPRESENTATION`，实证挂死或有待办 0 预派且无刹车/豁免判 P1，小单免）；
-   - **测试双核（`S5a`/`S5b` 正本）**：（i）**覆盖完整**（对齐 S3 矩阵、`done/total`、0 临时降格、全量可达桩齐查）；（ii）**多次稳定**（主路/冷启/重连/恢复与空载连续 `≥ 3` 次或压测无偶崩/重试失控，单次绿判 P1/P0；纯文档免）；核 `dao trace` `scale_downgrade` 标红；
-   - **反乱审与低成本真 P1 直接修**：单轮 `≤ 5` 条，填预计改行数与月频（`>100` 行月 `<1` 次禁退）；**P2 必 `PASS` 记账**，`<1%` 假想放行；根因明确、`<=30` 行且无架构取舍的真 P1 须直接修清，禁抛老板走 `[tolerate_and_proceed]` 容忍（`S1226-172811`）；乱卡记过激失职。
-5. **P0槽位①与分轨（`shu-ti-blind-review`）**：退回按槽位填 `problems[]`（禁裸 `note`/P2 判退，P0 附 `root_cause_key`）；P0 同根因/无鉴证守 `≤ 2` 轮报人禁容忍，前 P0 闭环新根因传 `prior_p0_closed=true` 交总监 `[director_p0_new_root_unlock]` 补修（硬顶 4 轮）；P1 R3 总监裁 `[director_r3_unlock]`/`[tolerate_and_proceed]`，R4 报人；混合链含未重置 P0 禁容忍：R3 仅余 P1 时，1 轮前 P0 走 `[director_r3_unlock]`，≥2 轮前 P0 须传 `prior_p0_closed=true` 走 `[director_p0_new_root_unlock]`（缺则报人）。
-6. **质总主干兼统筹**：唯一质总；`≤ 3` 人且低详设占比行 `30–40%/50–60%`，亲审守 Clean（R2 禁重清）与 A-5（`shu-ti-wave-foreman`）。
+1. **禁跳审互斥关口，禁中途乱审（审计正本）**：
+   - **禁中途乱审**：草稿/原型/半截禁拉审；3 类零行为免审（只读/注释格式/单行错字）见 `shu-ti-blind-review`。
+   - **想阶段互斥审（禁口味）**：① T1–T3；② T4 详设装配（`fa-ti-adversarial-doubt`，不重审①）；中大①②拦缺 4 行设计表/拍脑袋/未兜 3D 回归（P1，微/小免）；中合①②；微（`1–2f && <=50L`）/小（`3–8f` 或 `>50L`，单域 0 核心）10–30 行简设，锁 `<commit_sha>` 启阶段 A QC ∥ QA（R2 增量），合干前过 **阶段 B 终核**（`qc_tested_sha==qa_reviewed_sha`/边界/实图/0 伪桩，签唯一 `PASS`）。
+   - **S3 锁点③审**：**中大与全 `S5b` 开测前必过（禁追认/不重审②）**，核 4 项矩阵（功能×端全/`N/A` 硬因/正反边界恢复/可达桩）+ `shu-code-seam-ratchet-preflight` 5 维接缝（逐维判 `N/A`，废 30m 免）。
+   - **双关与 3 场景**：`S5a`（非 `trunk` `proj/<name>`，对齐 `DAO-142` Gate 2）与 `S5b`（合 `trunk`/`main` 前 1 次，查胶水/死码/配置/打包/泄密，真机入终签；**仅 `S5b PASS` 入只读流通态**）；2 轮歧义仅 QA/P1 R3 总监授不可合入 `EMPIRICAL_SPIKE_REQUIRED`；场景 2 保 H5+5 维，场景 3 动骨架补设+终审，场景 4 涉逻辑轻审。
+2. **只读 QA 池、冷盲与两级**：**0 写工具（零自审免负载率）**；常驻 1 Clean+质总，积压 `>=2` 或大 diff 弹性 `<=3` 审完即退；满 3/5 车 `S5b` 召唯一异构终审员；R1 必 `Clean Fresh Session`（R2 续聊）；Stage 1 核 `trace`/`diff`/QC 包，Stage 2 核 1 号槽 `boss_context_and_intent`（`≤30L`，0 辩解）。
+3. **客观基准 P1、1:1 审图（`INCOMPLETE_UX_AUDIT`）vs 口味**：**必拦 P1**：① 错位/裁切/遮挡、未达 WCAG AA、裂图/空卡/缺字；② 基准端/原型缺控件、矢量退化、色板/词库缩水；③ 涉 UI `S5a`/`S5b` 核真机图与 `ux_audit_ledger.json` 5 维，漏报/误标 `PASS` 签 P1 `INCOMPLETE_UX_AUDIT`（缺图/名实不符判 P0 `FAKE_EVIDENCE`，`DAO-178`）；**不越权**：仅无基准口味。
+4. **双侧护栏 + DFX + 反浅表**：
+   - **反放任**：必拦主路阻断、安全/凭据泄密、内存/UAF/竞态、删弱断言、契约断链、原则 3 偏离、胶水/死码/泄密、**反浅表（超微/小缺独立架构/浅表大纲 P1，引擎/顶层 P0）**、**高观测 0 跃迁日志/吞错/热路径刷屏（P1；纯算法免，`fa-code-design-review`）**；
+   - **合主干 P0 与多端齐口（P1）**：`S5a` 合 `trunk` 缺真数据/真机图（后端/CLI 免图）、造桩、挂 `BLOCKED_HW` 或黑盒留桩判 P0 `FAIL`；跨端双轨状态/管线（非 4 豁免，`shu-code-state-decouple`）判 P0（附 `root_cause_key`）；兼容桩标因报人（`fa-ti-test-double-boundary`）；缺 3 行齐口/漏端标 `COMMITTED`（`shu-code-four-tables-parity`）或前端塞业务（纯前端/老板批除外）判 P1；
+   - **双向核销与防画蛇添足（`DAO-180`）**：核 1 号槽原话+冻结规格：① 漏做/私拆“二期”判 P1/P0；② 未请求增功能/按钮/入口/面板/开关/兼容层/顺手重构判 **`GOLD_PLATING_SCOPE_CREEP`**（P1，坏主路/契约/架构判 P0）打回删净；③ 人类发起链缺原话标 **`MISSING_VERBATIM_INTENT`** 退回补齐禁盲判；
+   - **6 类高爆面实跑与净源/决策证明（`DAO-181`/`DAO-183`）**：审 6 类高爆面 diff 禁凭零重叠或仅 `grep`/口头放行，必核扇出、跨端/内核/兼容、二级 3 行放行、**1–2 条承重假设实跑输出**与 `INVALIDATED`，缺失或有更窄方案强改全局判 **`UNAPPROVED_BLAST_RADIUS`**（P1，致回归/不兼容/契约撕裂判 P0）；未清 `/deslop` 死兜底/注释尸体/叙事污共享面或掩逻辑判 P1（微噪 P2），非平凡交付缺原则决策证明（`>=1` 条因规则 X 改决策 Y）空洞打勾必拦；
+   - **中大决策证据核查（`DAO-184`）**：核 `check_decision_evidence.py`（`0/1/2`，缺脚本/快照标 `UNVERIFIABLE` 禁伪过）；对照任务前冻结快照拦同单自增/改 `principle:PR-*`、后改阈值/换分母、缺护栏报 `adopt`、护栏越界、未签删旧 `GJ` 或 Spike 混入生产构建图（结构绿**不代** QC 真验与人审取舍；微/小免；**禁强卡 1–3 条原则或 `VAGUE` 词表猜语义**）；
+   - **S5b 漏斗、3 视角与 `[scheduler-brief]`**：中大 `S5b`/重构核 `fa-code-macro-qa-audit` 1/1b（微/小/`S5a` 免，绿地免 1b）；过 `shu-ti-meditate-replay` 3 视角；核禁甜点偷工（`shi-code-team-arch`）、首行直报及 `[scheduler-brief]`（`shu-ti-dynamic-scheduler`：造假判 P0 `REPORT_MISREPRESENTATION`，挂死或有待办 0 预派无刹车判 P1，微/小免）；
+   - **测试双核与 IPD 深查（`S5a`/`S5b`，`DAO-178`）**：① 覆盖全（S3/`done/total`/0 降格/可达桩）；② 连 `≥3` 次稳定（主路/冷启/重连/恢复/空载，单次绿判 P1/P0；纯文档免）；③ IPD 深查：同列车变更生产行 `>=1,000`（`git diff -M --numstat` 排测试/文档/生成/lock/vendor）而建单 `0`/偏低，深查覆盖、4 清白证与 `ux_audit_ledger.json`（清白 `PASS` 禁假配额）；核 `scale_downgrade` 标红；
+   - **跨主版本 P0、汇报反黑话 P1 与拦纯正常路径自检（`DAO-189`）**：① 跨主版本切主线/合干/覆盖宿主机主线产物缺独立多项目实测或老板当轮 `settled`（含 `MAJOR_PROMOTE_APPROVAL:v<from>->v<to>`）签 P0 **`ERR_MAJOR_PROMOTION_UNAPPROVED`** 否决；② 面向人类把预览称“上线”、返修称“微修”、造黑话或正文堆代号墙/含糊词（可跑 `dao check-prose --strict`）签 P1 **`JARGON_OR_AMBIGUOUS_REPORT`** 打回（AI 间电报体/代码/表末单号免）；③ 非只读/文档/错字交付缺 `>=1` 条负向/边界自测（仅 happy-path）或同类复发 `>=2` 次不升维判 P1。
+   - **反乱审与低成本真 P1**：单轮 `≤5` 条，填改行数与月频（`>100` 行月 `<1` 次禁退）；**P2 必 `PASS` 记账**，`<1%` 假想放行；根因明 `<=30` 行无取舍真 P1 直修禁容忍（`S1226-172811`）。
+5. **P0槽位①与分轨（`shu-ti-blind-review`）**：按槽填 `problems[]`（禁裸 `note`/P2 判退，P0 附 `root_cause_key`）；P0 同根因/无鉴证 `≤2` 轮报人禁容忍，前 P0 闭环新根因传 `prior_p0_closed=true` 走 `[director_p0_new_root_unlock]`（硬顶 4 轮）；P1 R3 总监裁 `[director_r3_unlock]`/`[tolerate_and_proceed]`，R4 报人；混合链含未重置 P0 禁容忍，R3 仅余 P1 时 1 轮前 P0 走 `[director_r3_unlock]`，≥2 轮传 `prior_p0_closed=true` 走 `[director_p0_new_root_unlock]`（缺报人）。
+6. **质总主干兼统筹**：唯一质总；`≤3` 人 `35%/60%` 兼统筹，切只读切片、把关阶段 B 并汇总唯一 `dao review`，亲审守 Clean 与 A-5（`shu-ti-wave-foreman`）。
 
 ## 执行清单
 
-1. 核入场：0 压缩冷盲只读、属规定关口（禁草稿/半截）、齐备 1 号槽 `boss_context_and_intent`（`≤30` 行，0 辩解）；质总亲审核 Clean 与 A-5
+1. 核入场：0 压缩冷盲只读、规定关口（禁草稿/半截）、齐 1 号槽 `boss_context_and_intent`（`≤30L`，0 辩解）；质总亲审核 Clean 与 A-5
 2. 锁点/新骨架/小轻前置：互斥审定稿（不重审前序、禁口味）
-3. S5a 审：抽验 QC 包（禁重跑 CTest），核双关与 `require-ancestor origin/<integration_branch>`、`dao trace`（0 `MISMATCH`+降档标红）、`git diff`（0 越界/删断言，降熵按 `fa-code-de-entropy-triage`）及原则 3–4
-4. S5b 终审：查跨车次胶水/死码/漂移/打包/覆盖稳定/泄密与主控回执/`交付体征`（`shu-ti-director-audit`）
-5. 过双侧护栏清 P2/`<1%`/口味挑刺；P0/P1 按 P0槽位① 填分级退回（`≤ 5` 条），原会话分轨复核
-6. `--name "质检·<名字>"` 落 `dao review`（满分附证，退回必分级）放行
+3. S5a 审：抽验 QC 包（禁重跑 CTest），核双关/`require-ancestor`/`dao trace`（0 `MISMATCH`+降档）/`git diff`（0 越界/删断言/高爆面/Spike）、中大决策证据 `0/1/2`、UI 台账（`INCOMPLETE_UX_AUDIT`）及原则 3–4
+4. S5b 终审：查胶水/死码/漂移/打包/覆盖稳定/泄密、IPD 深查（禁假配额）与主控回执/`交付体征`（`shu-ti-director-audit`）
+5. 双侧护栏清 P2/`<1%`/口味；P0/P1 按槽位①填表退回（`≤5` 条），原会话分轨复核；`--name "质检·<名字>"` 落 `dao review` 放行
 
 ## AI 做不到的
 
@@ -98,27 +101,27 @@ flowchart TD
 
 ## 做法
 
-### 一、审计关口与 7 项底线锚点速查表
+### 一、审计关口与底线速查表
 
-| 关口/核查面 | 唯一核查重点与一眼必查硬问题 | 依据卡 |
-| --- | --- | --- |
-| **锁点①②③ / 小轻** | ① T1–T3；② T4 详设装配；③ 中大型与 `S5b` S3 4 项矩阵（含可达代码与桩）+5 维接缝（禁追认/不重审前序）；小轻走 S3 合审+S5 审 | `shi-code-think-flow`、`shu-code-seam-ratchet-preflight`、`fa-code-macro-qa-audit` |
-| **S5a / 轨迹言行** | `dao trace` 0 `MISMATCH`（`scale_downgrade`）、`require-ancestor origin/<integration_branch>`、真数据/真机图、0 伪造桩（兼容桩报人）、覆盖/`≥ 3` 次稳定；禁重跑 CTest | `dao-code-truth`、`shu-code-worktree-merge`、`fa-code-verify` |
-| **Diff / 安全并发** | 0 越界/删断言、无顺手重构；无注入/越权/CSRF/穿越、UAF、竞态或密钥落盘 | `shu-code-floor-guard-ratchet`、`fa-code-redteam`、`shu-code-security-audit-playbook` |
-| **契约 / DFX / 视觉** | 装配落实/0 死码/多端 3 行齐口（P1）；高观测 0 跃迁日志/吞错/刷屏（P1；纯算法免）；原则 3 硬伤与基准控件/矢量/色板/词库无缩水（P1），禁评口味 | `shu-code-four-tables-parity`、`fa-code-design-review`、`fa-ti-judge`、`shu-code-ui-render-gate` |
-| **S5b / 场景2–4 / 护栏** | 跨车次胶水/死码/漂移/真机入终审/泄密 + 主控治理审（`shu-ti-director-audit` 4 槽位：`S5b`/合 `trunk/main`/`≥3` 车厢、`L3-live`/`doubles!=none`/复发去重/`model-stats` 直通，失实判 P0 `REPORT_MISREPRESENTATION`，`SKILL.md`）；场景 2 按风险面保 H5；只拦 P0/P1（`≤ 5` 条），P2 放行 | `shu-ti-blind-review`、`shi-code-hotfix`、`shi-code-team-common` |
+|关口/面|必查硬点|依据卡|
+|---|---|---|
+|**锁点①②③/微/小**|① T1–T3；② T4 详设；③ 中大/`S5b` S3 4 项+5 维接缝（不重审）；微/小锁 SHA+阶段 B|`shi-code-think-flow`、`shu-code-seam-ratchet-preflight`|
+|**S5a/轨迹言行**|`dao trace` 0 `MISMATCH`/`scale_downgrade`、`require-ancestor`、真数据/图、0 伪桩、`≥3` 次稳定、负向自测、UI 台账与 IPD 深查；禁重跑 CTest|`dao-code-truth`、`shu-code-worktree-merge`、`fa-code-verify`|
+|**Diff/高爆/决策**|1 号槽核销（`GOLD_PLATING_SCOPE_CREEP`/`MISSING_VERBATIM_INTENT`）、6 类高爆实跑（`UNAPPROVED_BLAST_RADIUS`）、`/deslop`、决策/`0/1/2`、0 Spike/越界/删断言、安全并发|`shu-code-floor-guard-ratchet`、`fa-code-redteam`、`shu-code-security-audit-playbook`|
+|**契约/DFX/视觉**|装配/多端 3 行齐口；高观测 0 吞错/刷屏；原则 3 硬伤与 `INCOMPLETE_UX_AUDIT`（禁口味）|`shu-code-four-tables-parity`、`fa-code-design-review`、`shu-code-ui-render-gate`|
+|**S5b/发版/汇报**|胶水/死码/漂移/泄密、跨主版本 P0 `ERR_MAJOR_PROMOTION_UNAPPROVED`、汇报 `JARGON_OR_AMBIGUOUS_REPORT`、主控 `REPORT_MISREPRESENTATION`；场景 2 保 H5；只拦 P0/P1（`≤5`），P2 放行|`shu-ti-blind-review`、`shi-code-hotfix`、`shu-ti-director-audit`、`shi-code-team-release`|
 
 ## 做到什么算好
 
-- 0 乱审/0 跳审/0 无因退回/0 重审/0 越权，两段式冷盲分轨裁决；0 漏硬伤，0 拿 P2/1% 卡交付。
+- 0 乱审/跳审/重审/越权/漏硬伤，0 拿 P2/1% 卡交付，冷盲分轨裁决。
 
 ## 为什么成立
 
-测试证「跑对」，审计证设计/契约/安全并发/DFX/diff/基准/覆盖稳定与发版洁净；防 0 审+互斥+P0槽位①+分轨守底线。
+测证「跑对」，审证设计/契约/安全/DFX/diff/发版与汇报洁净；互斥+P0槽位①+分轨守底线。
 
 ## 什么现象说明它可能错了
 
-- 草稿/半截拉审、重审锁点、评口味、小型跳审或纯算法逼 INFO：立停；签 `PASS` 爆无设计/断链/越权/删测/刷屏/缩水/死码记放任失职。
+- 草稿乱审、重审锁点、评口味或纯算法逼 INFO：立停；签 `PASS` 爆硬伤/伪证/未批跨主版本/黑话汇报记失职。
 
 ## 来源与继承
 

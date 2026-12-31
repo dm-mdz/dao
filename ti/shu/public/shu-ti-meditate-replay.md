@@ -20,10 +20,9 @@ derived_from: 继承 fa-ti-revise；DAO-147（S1228-174709/183507）吸收 medit
 
 ## 原则
 
-1. **周期静修巡检（`meditate`）+ `<3` 条早退闸 + 严禁绕锁直改**：
-   - **单快照只读 Auditor（5 标尺）**：每 1–2 版本周期或 U0 跑 `dao report kind=卡库体检`（引擎自动排除 `势` 层、跨流假 0 用及 `在用` 假试行），按 5 标尺标脏：① 过时（废路径/旧词）；② 冗余（多卡重叠）；③ 低价值（不满足「不写必错 + 高频或高影响」）；④ 紧绷啰嗦（`>92%` 软帽或残留已下沉说教）；⑤ 清单失真（`>50%` 不适用或夹带私词）。
-   - **早退闸、冷读防有损与先审后批**：`actionable_total < 3` 立即 `CLEAN_SKIP` 停检省 Token；`>=3` 启单趟只读 Reviewer 做关联消歧、新原则提炼（独立 + `>=2` 独立证据 + 可行动）与阴阳三问下沉审查，瘦身/合并必过 `fa-ti-revise` **「陌生 AI 冷读零歧义」**检验（`S1228-184139`，只删废话/重复/已下沉说明，宁拆卡不以歧义换字节）。全部改动走 `dao report-gap` → `batch-draft` → 审批 → `dao write`，**禁无审批直改**。
-   - **集群提速随动校准（`S1228-200013`）**：多 Agent 提速后，旧单人刻度（`long_unused_days`、未用窗、巡检周期、打分窗）滞后失真，易将健康活跃卡误报积灰（如原数周 60 单缩至半天）。跑 `卡库体检` / `meditate` 时**必同步核 `config.toml` 阈值是否匹配当前集群吞吐**；滞后误报时提轻量 `config.toml` 校准提案（禁私改、禁盲删活跃卡），确保换 AI 接手仍随集群速度演进。
+1. **周期静修巡检（`meditate`）+ `dao self-audit` 双战线雷达 + `<3` 条早退闸**：
+   - **单快照只读体检（`dao self-audit` + `卡库体检`）**：每 1–2 版本周期或 U0 先跑只读 **`dao self-audit [--all-flows|--flow <f>] [--window-hours 168] [--json]`**（或 `dao report kind=self_audit`，监测右倾 `R1..R6_OVERDUE_OPEN_TASKS` 含 `UPSTREAM_CONVERGENCE_ALERT` + 左倾 `L7_DEAD_NA_AND_FALSE_UNUSED` / `L8_GATE_OVERFIT_SUSPECT`，吐 `bias_balance`、`principal_contradictions[0..2]`、`sparrow_samples[]` 与 `thinking_router_ptr: "shu-ti-thinking-router"`）并联动 `dao report kind=卡库体检`（引擎已内建 `7d` 防突击误报下限与 `long_unused_task_window=300`，排除 `势` 层），按 5 标尺标脏：① 过时；② 冗余；③ 低价值；④ 紧绷啰嗦（`>92%` 或残留已下沉说教）；⑤ 清单失真（`100% N/A` 必抽 3 条 `sparrow_samples[]` 走 `shu-ti-thinking-router#row1` 分三类处置，禁盲删）。
+   - **早退闸、冷读防有损与先审后批**：`actionable_total < 3` 且 `self-audit` 0 标红立即 `CLEAN_SKIP` 停检省 Token；命中 `>=3` 或标红时单趟只读复核关联消歧、阴阳三问与陌生 AI 冷读零歧义检验（`S1228-184139`），全部改动走 `dao report-gap` → `batch-draft` → 审批 → `dao write`，**禁无审批直改**。
 2. **`dao settled` 历史拍板三桶回放校准**：定期只读回放 `settled_recorded` 账本（含原话 `quote`），校准「AI 自主 vs 必问用户」边界——① **自主绿灯桶**：同类可逆工程选择用户连续 `>=2` 次明确放权「按推荐来/直接修」→ 固化为卡片默认 A 选项，不再卡停问人；② **必问红线桶**：用户曾纠偏或划豁免的事项 → 锁入 `scope=全局` `active_redlines`；③ **过期清理桶**：已封箱发版的 `scope=本期` 条目在收口归档退场，防上下文膨胀。
 3. **跨 5 流阴阳结构化下沉速查（落地 `fa-ti-revise` 三问与回退条）**：阴类（`mode: 固定`，三问全 YES）优先下沉并删卡内旧说教；阳类（`mode: 创新`，涉创意/审美/开放探索/多解取舍）严禁硬下沉；灰区默认不下沉；已下沉门禁触发 `>=2` 次合法豁免即触发假阳性回退降级软告警。
 4. **3 维正交评审视角 + 排障「状态先行」铁律（100% 模型中立）**：
@@ -35,17 +34,17 @@ derived_from: 继承 fa-ti-revise；DAO-147（S1228-174709/183507）吸收 medit
    - **③ 3 行指挥官意图（Commander's Intent）**：中大型派单与跨层交接首屏固定 3 行——① **目标（Goal）**：可验证终态；② **红线（Redlines）**：硬边界与老板原话要点；③ **取舍优先级（Trade-off Priority）**：质量/速度/范围/兼容冲突排序。
    - **④ 大任务 2 句复述回执（Read-Back，小任务豁免）**：中大任务或多车厢开工前，执行方用 2 句人话复述「交付终态 + 绝不碰的边界/红线」确认零偏差；`scale=small` 或确定性单点小修 **100% 豁免**。
    - **⑤ 异常优先上行汇报（Exception-First）**：向上级或人类汇报时，**失败项、阻塞、未验盲区与风险必须写首行/首段**，禁中层（架构师/工头/主控）将 P0/P1、故障或未测项润色软化。
-   - **⑥ 收口自动毕业清理（`S1228-210006`）**：新拍板即时废止同议题旧 `dao settled` 原话；**严禁项目运行中途因 settled 条数或清理打断用户**。仅在项目/轮次收口时，总监经可审计 `as_user=true` + 逐字原话自动归档过时/被取代/已完整固化进正式规则卡或 C11 门禁且经 U4/U5 生效的旧全局原话，并在收口汇报附 1 行汇总（`本次自动清理 X 条、当前保留活跃 Y 条`）；未固化的活跃核心红线保持不动，不再反复弹窗请用户删。
-   - **⑦ 开局与升级/推送 `AGENTS.md` 三栏 AI 融合整理（`S1228-211256`）**：开局接入或升级/推送同步触发 `scripts/install.{ps1,sh}` `[ACTION_REQUIRED: AGENTS_RECONCILE]`（检测到块外非空用户规则）时，严禁静默删用户规则，也严禁机械追加致大脑割裂；AI 须逐条比对块内外并呈三栏表（`明确重复 / 冲突或拿不准 / 用户独有保留`）交用户确认，再更新块外并跑 `dao inject-agents --sync-hosts`。
+   - **⑥ 收口自动毕业清理（`S1228-210006`）**：新拍板即时废止旧 `dao settled`；**严禁中途因清理打断用户**。仅收口时总监经 `as_user=true` 自动归档已固化且 U4/U5 生效的旧原话并报 1 行汇总（`本次自动清理 X 条、当前保留活跃 Y 条`），未固化核心红线不动。
+   - **⑦ `AGENTS.md` 三栏融合（`S1228-211256`）**：命中 `[ACTION_REQUIRED: AGENTS_RECONCILE]` 禁静默删或机械追加，AI 出三栏表（`明确重复 / 冲突或拿不准 / 用户独有保留`）确认后更新块外并跑 `dao inject-agents --sync-hosts`。
 
 ## 执行清单
 
-1. U0 或每 1–2 版本跑 `dao report kind=卡库体检`，先核 `config.toml` 阈值是否匹配当前集群吞吐（滞后误报提校准提案，`S1228-200013`），再判 `<3` 早退闸（`CLEAN_SKIP`）
-2. 命中 `>=3` 时执行单快照只读 Auditor（5 标尺）→ 单趟只读 Reviewer（关联/提炼/阴阳三问下沉审查）
+1. U0 或每 1–2 版本先跑 `dao self-audit --all-flows --json` 与 `dao report kind=卡库体检`，核 `<3` 且 0 标红早退（`CLEAN_SKIP`）
+2. 命中 `>=3` 或雷达标红时抽读 `<=3` 条 `sparrow_samples[]` 走 `shu-ti-thinking-router` 产出 4 件套 `observable_outcome_target`，完成 5 标尺单趟只读复核
 3. 回放 `dao settled` 完成三桶校准（自主绿灯 / 必问红线 / 过期 `本期` 清理）
 4. 涉下沉或回退时过 `fa-ti-revise` 阴阳三问并核对下表跨 5 流边界（0 误杀阳类创意）
 5. 审稿与排障按需用 3 正交视角（含 Lead Judgment）与状态先行 5 步；改卡走 `report-gap`/`batch-draft`/`approve`/`write`
-6. 跨层派单与交接守双向零失真 5 法；禁中途打断清 settled，仅收口自动清理毕业旧原话并报 `本次自动清理 X 条、当前保留活跃 Y 条`（`S1228-210006`）；0 文件重叠并开工作树守两档上限（规划常态 `≤ 5`/冲刺 `≤ 7` 回落，临时加塞轻并行 `≤ 3` 含主仓，均合后立删并 `prune`）；同步/推送命中 `[ACTION_REQUIRED: AGENTS_RECONCILE]` 时必走三栏融合表待用户确认后跑 `inject-agents --sync-hosts`（`S1228-211256`）
+6. 跨层派单守双向零失真 5 法；禁中途打断清 settled，仅收口自动清理毕业旧原话并报汇总（`S1228-210006`）；0 重叠并开工作树守 `S1230-180343` 常驻槽复用池（规划 `≤5`/冲刺 `≤7`/加塞 `≤3` 含主仓，`≤5` 常态槽合完切最新主线+`git clean -fd`+删已合临时分支原地复用护 SSD，仅冲刺 `7->5` 缩容或退废弃分支才 `remove && prune`）；命中 `[ACTION_REQUIRED: AGENTS_RECONCILE]` 走三栏表确认后 `inject-agents --sync-hosts`（`S1228-211256`）
 
 ## AI 做不到的
 
@@ -79,8 +78,8 @@ derived_from: 继承 fa-ti-revise；DAO-147（S1228-174709/183507）吸收 medit
 ## 什么现象说明它可能错了
 
 - 静修每次都检出十几条吹毛求疵的文字微调却不合并真零用卡：偏离「不写必错 + 高频/高影响」质量线，立即收紧。
-- 创意流任务因某条下沉门禁连续出现 `>=2` 次合法豁免：立即触发假阳性回退降级软告警。
-- 集群提速后大批健康活跃卡被集中标为“长期未用”或巡检刷屏误报：旧刻度滞后，先按 `S1228-200013` 提议校准 `config.toml`，禁盲删活跃卡。
+- 创意流任务因某条下沉门禁连续出现 `>=2` 次合法豁免（或 `L8_GATE_OVERFIT_SUSPECT` 标红）：立即触发假阳性回退降级软告警。
+- `L7_DEAD_NA_AND_FALSE_UNUSED` 检出 `<7d` 误报或 `100% N/A` 死条款：先抽 `<=3` 条 `sparrow_samples[]` 走 `shu-ti-thinking-router#row1` 分清过宽/真死/规避再处置，禁盲删。
 
 ## 来源与继承
 

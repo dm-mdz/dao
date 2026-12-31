@@ -2644,6 +2644,8 @@ dao_err_code_et dao_eng_start_task(dm_io dao_call_ctx_st *pstC, dm_in const dao_
     dao_rec_attach_start_hints(pstC, &stHint, pstOut);
   }
   dao_gate_attach_role_drift_start_ex(pstC, stMeta.pcActorTier, pcEp, pstOut);
+  dao_upfront_attach_start_hint(pstC, stMeta.eKind, pstReuseFrom, dao_arg_opt_str(pstArgs, "stage"),
+                                stMeta.pcWorkClass, pstOut);
   dao_rework_attach_start_warning(&stMeta.stReworkEval, pstOut);
   {
     dao_task_st stNewT;

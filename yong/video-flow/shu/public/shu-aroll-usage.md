@@ -1,11 +1,12 @@
 ---
 id: shu-aroll-usage
 layer: 术
+mode: 固定
 title: 讲述者镜头（A-roll）只在表态时出现，动作跟着话走，相邻镜头明显换景别
 parent: [fa-direction-design]
 uses: [qi-timeline-assembly]
 roles: [编导, 剪辑包装]
-use_when: 有固定讲述者形象、以 B-roll 和图形为主体的知识讲解；编导排讲述者镜头、选动作片段、评审说讲述者镜头乱时
+use_when: 有固定讲述者形象且以 B-roll 和图形为主体的知识讲解片，编导排讲述者位置与景别、挑动作片段或修复讲述者动作杂乱/跳帧时
 not_when: 纯口播（讲述者就是主体）的风格
 problem_types: ["A-roll 使用", "讲述者狂点头", "讲述者镜头衔接跳", "机位不一致"]
 preconditions: 
@@ -14,8 +15,8 @@ preconditions:
   - 文案已定，能看出开场、段落转折、结尾收束的位置
   - 旁白已有，能找到停顿处和重音词
 lifecycle: 在用
-version: 4
-derived_from: shu-aroll-usage v3；v4 补多拍复合动作节奏护栏（禁慢动作单手势与截断短片硬拼）
+version: 5
+derived_from: shu-aroll-usage v4；v5 补 mode: 固定、核验 4 条现行清单 100% 有效并精炼 use_when 命中词
 ---
 # shu-aroll-usage 讲述者镜头只在表态时出现
 

@@ -1,6 +1,7 @@
 ---
 id: dao-17
 layer: 道
+mode: 固定
 title: 发布与复盘：让下一期更好
 parent: []
 uses: [fa-publish-review]

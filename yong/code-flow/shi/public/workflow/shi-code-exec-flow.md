@@ -13,8 +13,8 @@ preconditions:
   - 目标仓库支持固定 Worktree 定额、静态门禁与原生打包工具链
   - 已明确本车次阵型与测试裁剪档位（小/轻/中/大；≥3 域大型任务按需启 shi-code-team-integrate）
 lifecycle: 在用
-version: 24
-derived_from: shi-code-workflow；v22–v24（DAO-130/142/148）共享区5/7与三档版本1:1规范
+version: 25
+derived_from: shi-code-workflow；v22–v25（DAO-130/142/148/151）共享区5/7、三档版本1:1与Mermaid 10秒自检/2跳快核同步
 ---
 # shi-code-exec-flow 软件研发「执行环节」流程卡（E1–E6）
 
@@ -53,7 +53,7 @@ sequenceDiagram
 
 ```mermaid
 flowchart TD
-    E1["E1 建账修轨：开 dao 任务 + 核装配表 + W0 契约桩与 floor-guard【阴】"] --> E2["E2 L1 单测（开发）：固定 Worktree 车厢并行 + 0警告/单测/0泄漏/floor-guard【阴】"]
+    E1["E1 建账修轨：开 dao 任务 + 核装配表 + W0 契约桩与 floor-guard【阴】"] --> E2["E2 L1 单测（开发）：固定 Worktree 车厢并行 + 0警告/单测/0泄漏/floor-guard + 交卷前10秒防打回5项硬自检【阴】"]
     E2 --> E3["E3 L2a 联调（架构师产后一致性把关 + 按需串联）：协议对账/0孤儿贯通送测【阴】"]
     E3 --> E4["E4 S5a 车次合入（QC+QA）：目标栈冒烟 + L2b 一/二轮 + 车次冷盲审 → 合目标主干【阴】"]
     E4 --> E4G{"S5a 车次双关全绿？"}
@@ -63,7 +63,10 @@ flowchart TD
     E5G -->|"有缺陷"| E2
     E5G -->|"全绿"| E5Q["E5 S5b 发版前整机终审：常驻 QA Clean 1 次冷盲终审（分级裁决）+ 列车棘轮【阴】"]
     E5Q --> EQG{"审计 PASS？"}
-    EQG -->|"真 P0/P1"| E2
+    EQG -->|"大返修/涉设计"| E2
+    EQG -->|"终审<=3f/50L零漂移"| E2F["2跳定点微修→抄送二级架构师 git diff 产后快核（HOLD一票否决）"]
+    E2F -->|"HOLD/超界"| E2
+    E2F -->|"快核放行→定向QC复测"| E5T
     EQG -->|"PASS"| E6["E6 清账回流：dao oss-check + 四账齐平 + model-stats + 清弹性槽+prune【阴】"]
 ```
 

@@ -1,6 +1,7 @@
 ---
 id: shu-material-selection
 layer: 术
+mode: 固定
 title: 选镜与取材：先看懂素材能表达什么，再登记可用区间
 parent: [fa-direction-design]
 uses: [qi-broll-library, qi-netdisk, qi-source-conform, qi-upscale, qi-asset-library, dao-14]
@@ -14,8 +15,8 @@ preconditions:
   - 素材已到手能看（听）原片，栏目选镜要求与私有禁用名单已读
   - 有 ffprobe 与取源/超分工具（qi-source-conform、qi-upscale）
 lifecycle: 在用
-version: 6
-derived_from: shu-material-selection v5；v6（DAO-067）清理公卡私有审片工具名，改为通用离线审片/剪辑台表述
+version: 7
+derived_from: shu-material-selection v6；v7 补 mode: 固定并将低清超分条件项归入做法第 5 节分支，保留双硬门禁 0 改动
 ---
 # 选镜与取材
 
@@ -29,14 +30,11 @@ derived_from: shu-material-selection v5；v6（DAO-067）清理公卡私有审�
 
 ## 执行清单
 
-1. 按段落任务看完整行动与声音再定可用区间
-2. 每镜记身份、可用区间、问题、人物组、风格家族、缺口
+1. 按段落任务看完整行动与声音再定可用区间，同故事人物用同组素材（做不到记缺口不硬凑）
+2. 每镜记身份、可用区间、问题、人物组、风格家族与缺口（低清老片按做法第 5 节条件分支走 `qi-upscale` 并抽查人脸）
 3. 选镜时即查过暗、场景字、台标字幕与栏目要求，并过 `G-vid-no-watermark` 与 `G-vid-material-blacklist` 双门禁留存退出码 `0` 与抽帧图证据
-4. 同故事人物用同组素材，做不到记缺口不硬凑
-5. 放进目标画面，在整个采用区间查主体与关键文字可读
-6. `ffprobe` 查可变帧率，先转固定帧率再剪
-7. 低清素材走 `qi-upscale` 并抽查人脸
-8. 采用素材身份、版本、源时间、用途入素材登记
+4. 放进目标画面在整个采用区间查主体与关键文字可读，`ffprobe` 查可变帧率并先转固定帧率再剪
+5. 采用素材身份、版本、源时间与用途入素材登记
 
 ## AI 做不到的
 

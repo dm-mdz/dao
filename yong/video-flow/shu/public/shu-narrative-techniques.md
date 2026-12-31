@@ -3,18 +3,18 @@ id: shu-narrative-techniques
 layer: 术
 mode: 创新
 title: 叙事技术：把人物和道理落成看得见的行动、进展与镜头组接
-parent: [fa-script]
-uses: [dao-12]
+parent: [fa-direction-design]
+uses: [fa-script, dao-12]
 roles: [编导]
-use_when: 结构已定，要把人物介绍、案例递进、对照与意象落成可感知行动和组接时（剧情、讲故事的知识片）
+use_when: 故事片、品牌宣发、知识片人物行动与双线剪接设计，以及结构已定要把人物介绍、案例递进、对照与意象落成可感知行动和组接时
 not_when: 结构未定（先走 shu-narrative-structure）；纯说明/观察不需要造对抗；改具体句子写法（本卡不管写法）
 problem_types: ["人物只有空标签", "一场戏没有变化", "案例递进平", "多线叙事混乱", "对比重复无作用"]
 preconditions:
   - 已用 shu-narrative-structure 定好组织任务与本期编导脚本段落 ID
   - 本片确有人物行动或连续故事要落地，且清楚手头实得材料
 lifecycle: 在用
-version: 4
-derived_from: shu-narrative-techniques v3（< 8.5 KB 精简版）；DAO-135 补齐平行/交叉双线视觉区分与禁把剧情/宣发退化成静态功能清单的叙事防线
+version: 5
+derived_from: shu-narrative-techniques v4；v5 主父改挂 fa-direction-design（并引用 fa-script）补齐 S4 编导 dao-13 检索路径且守单父 0 告警，锐化 use_when 首词覆盖故事片/品牌宣发/知识片双线剪接
 ---
 # shu-narrative-techniques 叙事技术
 
@@ -93,5 +93,5 @@ derived_from: shu-narrative-techniques v3（< 8.5 KB 精简版）；DAO-135 补�
 
 ## 来源与继承
 
-- 挂在 `fa-script` 下，引用 `dao-12`。
+- 挂在 `fa-direction-design` 下，引用 `fa-script`、`dao-12`。
 - v3（`dao 0.2.1`）：压缩重复示例与历史迁卡长文至 `< 8 KB`，新增 `roles: [编导]`，100% 保留人物/单场/推进/蒙太奇核心对照表；v4（`DAO-135`）：补齐平行/交叉双线视觉区分与反功能说明书退化防线。

@@ -1,6 +1,7 @@
 ---
 id: qi-broll-library
 layer: 器
+mode: 固定
 title: B-roll 镜头库：把纪录片和图库视频切成镜头、按画面语义检索、拼候选图给 AI 看图挑
 parent: [shu-material-selection]
 uses: [qi-netdisk, qi-source-conform]

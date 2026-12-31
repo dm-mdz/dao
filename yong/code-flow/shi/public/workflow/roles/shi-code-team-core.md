@@ -12,8 +12,8 @@ preconditions:
   - 已读 shi-code-team-common、归档 LLD 与接口契约，并拥有固定工作区与车厢分支（feat/t<N>-<单号> 或 fix/<单号>）
   - 明确受控公共底座遵循缺口上报规约，绝不私自越界修改
 lifecycle: 在用
-version: 8
-derived_from: 继承自 shi-code-team-common（v7）；v8（DAO-131）清零自造黑话、统一第X车次与A/B/C车厢命名、对齐三层分支与按分级裁决
+version: 9
+derived_from: 继承自 shi-code-team-common（v7–v8）；v9（DAO-151）对齐共享工作树 Event A 路径隔离命名 stash 与精确 'stash@{n}' 恢复
 ---
 # shi-code-team-core 核心岗任务表
 
@@ -56,7 +56,7 @@ flowchart TD
 1. **在宏观契约内充分微观推演，走不通立刻回流**：自主推演边界异常、并发状态机与内存生命周期，绝不做机械打字机；若发现已锁契约真走不通，严禁硬绕打补丁，立刻向上报薄主控与架构对齐。
 2. **严守底座卫生与后端行数红线**：公共底座头 100% 禁 `<uv.h>` 与系统头泄露、参数 `≤ 5`、单遍静态链接零循环；下游仓严禁私改受控底座副本；后端单文件/单函数行数红线与存量棘轮统一守 `qi-code-build-gates`（禁硬劈碎文件）；换轨必清旧通道并加 0 调用门禁。
 3. **主循环免锁 + 写库亲和 + `close_cb` 释放**：写库严格遵循 `before` 校验 → `work(DM_LANE_DB)` 落盘 → `after` 成功才改缓存；异步句柄仅在 `close_cb` 释放，跨线程唤醒走异步通知句柄。
-4. **不可变快照交接 + 禁削弱旧断言 + 门禁全绿才提交交付**：按 `shu-code-worktree-merge` 在固定工作区用 `feat/t<N>-<单号>`（常规车次）或 `fix/<单号>`（日常小修）提交并导出 `build/` 外不可变快照清单，遇返修抢占用单槽命名 `git stash push -u -m "wip/<branch>/<task>"`（明禁裸 `wip:` 提交）；严禁私自删改/弱化既有测试或直推主干；提交交付必过 `-Wall -Wextra -Werror`、`clang-format`、静态检查、受影响 `ctest` 与 SLUB/ASan 0 泄漏。
+4. **不可变快照交接 + 禁削弱旧断言 + 门禁全绿才提交交付**：按 `shu-code-worktree-merge` 在固定工作区用 `feat/t<N>-<单号>`（常规车次）或 `fix/<单号>`（日常小修）提交并导出 `build/` 外不可变快照清单，遇返修抢占用路径隔离命名 `git stash push -m "wip/<branch>/<task>" -- <独占路径>` 并按精确 `'stash@{n}'` 恢复（含未跟踪文件走仓外临时 patch，明禁裸 `-u`/`stash pop`/`wip:` 提交）；严禁私自删改/弱化既有测试或直推主干；提交交付必过 `-Wall -Wextra -Werror`、`clang-format`、静态检查、受影响 `ctest` 与 SLUB/ASan 0 泄漏。
 
 ## 执行清单
 

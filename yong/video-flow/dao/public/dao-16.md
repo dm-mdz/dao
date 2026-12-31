@@ -1,6 +1,7 @@
 ---
 id: dao-16
 layer: 道
+mode: 固定
 title: 质量与交付：能测的先测，验收分开记
 parent: []
 uses: [fa-diagnosis, fa-review-revision, fa-rough-cut-review, shu-quality-floor, fa-ti-test-double-boundary]
@@ -28,12 +29,10 @@ derived_from: 3.0 dao-16 v1
 
 ## 执行清单
 
-1. 直接测成片：响度、帧率、黑帧、亮度跳变、字幕越界等
-2. 每条报警下结论：修掉，或写明为什么不修
-3. 技术质检和创意审片分开做、分开记
-4. 创意自审照编导脚本对，列计划和实得不一致的例外清单
-5. 交付成片、审片入口和交付报告（附候选卡、变更汇报）
-6. 工具完成、技术通过、实际看听、用户接受分开记
+1. 直接测成片（响度、帧率、黑帧、亮度跳变、字幕越界等），每条报警逐条下结论（修掉或写明不修理由）
+2. 技术质检与创意审片分开做、分开记，工具完成/技术通过/实际看听/用户接受严格分列
+3. 创意自审照编导脚本与三张表对实得，列例外清单
+4. 命中 S8 终交时，按 `## 做法` 交齐成片、审片入口与交付报告（附候选卡与变更汇报）
 
 ## AI 做不到的
 
@@ -41,7 +40,8 @@ derived_from: 3.0 dao-16 v1
 
 ## 做法
 
-精剪后技术质检和创意自审见 fa-diagnosis；送审、修订、交付报告见 fa-review-revision；粗剪审看见 fa-rough-cut-review；底线项见 shu-quality-floor；测试替身、样片占位与假数据使用边界及披露铁律见体卡 `fa-ti-test-double-boundary`。
+- 精剪后技术质检和创意自审见 `fa-diagnosis`；送审、修订、交付报告见 `fa-review-revision`；粗剪审看见 `fa-rough-cut-review`；底线项见 `shu-quality-floor`；测试替身、样片占位与假数据使用边界及披露铁律见体卡 `fa-ti-test-double-boundary`。
+- **条件项（S8 终交交付包）**：进入 S8 终审与交付时，必须齐备成片、审片入口（含本地纯白审片台或频道约定审片工程）与交付报告（附候选卡、变更汇报与可选效果使用表）。
 
 ## 做到什么算好
 

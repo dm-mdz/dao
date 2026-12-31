@@ -848,3 +848,354 @@ size_t dao_lib_children_count(dm_in const dao_lib_st *pstLib, dm_in const char *
   }
   return uCount;
 }
+
+/* ==========================================================================
+ * DAO-191: 天然大类槽位（[gate].modality_slots <= 5）与卡头 modality_slot 校验
+ * ========================================================================== */
+
+static void dao__ms_push_issue(dm_io dao_check_report_st *pstRep, dm_in const char *pcCid,
+                               dm_in const char *pcPath, dm_in const char *pcMsg)
+{
+  dao_issue_st *pstIt = NULL;
+  if (NULL == pstRep) return;
+  if (pstRep->uLen == pstRep->uCap)
+  {
+    size_t uNC = (0u != pstRep->uCap) ? (pstRep->uCap * 2u) : 16u;
+    dao_issue_st *pstNew = (dao_issue_st *)dao_mem_realloc(
+        pstRep->pstItems, uNC * sizeof(dao_issue_st), DAO_MEM_TAG_CARD);
+    if (NULL == pstNew) return;
+    pstRep->pstItems = pstNew;
+    pstRep->uCap = uNC;
+  }
+  pstIt = &pstRep->pstItems[pstRep->uLen++];
+  pstIt->eLevel = DAO_LVL_ERROR;
+  pstIt->pcCardId = dao_strdup_tag((NULL != pcCid) ? pcCid : "", DAO_MEM_TAG_CARD);
+  pstIt->pcPath = dao_strdup_tag((NULL != pcPath) ? pcPath : "", DAO_MEM_TAG_CARD);
+  pstIt->pcMessage = dao_strdup_tag((NULL != pcMsg) ? pcMsg : "", DAO_MEM_TAG_CARD);
+  pstRep->uErrors++;
+}
+
+static bool_t dao__ms_slug_ok(dm_in const char *pcSlug)
+{
+  size_t uL = (NULL != pcSlug) ? strlen(pcSlug) : 0u;
+  if ((uL < 2u) || (uL > 24u) || (pcSlug[0] < 'a') || (pcSlug[0] > 'z')) return DM_FALSE;
+  for (size_t uI = 1u; uI < uL; uI++)
+  {
+    char c = pcSlug[uI];
+    if (!(((c >= 'a') && (c <= 'z')) || ((c >= '0') && (c <= '9')) || ('_' == c))) return DM_FALSE;
+  }
+  return DM_TRUE;
+}
+
+static bool_t dao__ms_parse_toml_slots(dm_in const char *pcAbsCfg, dm_out dao_sv_st *pstOut)
+{
+  char *pcRaw = NULL;
+  size_t uLen = 0u;
+  bool_t bFound = DM_FALSE;
+  bool_t bInGate = DM_FALSE;
+
+  if ((NULL == pcAbsCfg) || (DM_FALSE == dao_plat_path_is_file(pcAbsCfg)) ||
+      (DM_OK != dm_fs_read_file(pcAbsCfg, 262144u, &pcRaw, &uLen)) || (NULL == pcRaw))
+  {
+    return DM_FALSE;
+  }
+  for (const char *pcC = pcRaw; '\0' != *pcC;)
+  {
+    const char *pcNl = strchr(pcC, '\n');
+    const char *pcS = pcC;
+    size_t uLL = (NULL != pcNl) ? (size_t)(pcNl - pcC) : strlen(pcC);
+
+    while ((uLL > 0u) && ((' ' == *pcS) || ('\t' == *pcS) || ('\r' == *pcS)))
+    {
+      pcS++;
+      uLL--;
+    }
+    if ((uLL > 0u) && ('[' == pcS[0]))
+    {
+      bInGate = ((uLL >= 6u) && (0 == strncmp(pcS, "[gate]", 6u))) ? DM_TRUE : DM_FALSE;
+    }
+    else if ((DM_TRUE == bInGate) && (uLL >= 14u) && (0 == strncmp(pcS, "modality_slots", 14u)))
+    {
+      const char *pcLb = (const char *)memchr(pcS, '[', uLL);
+      const char *pcRb =
+          (NULL != pcLb) ? (const char *)memchr(pcLb, ']', uLL - (size_t)(pcLb - pcS)) : NULL;
+      if ((NULL != pcLb) && (NULL != pcRb))
+      {
+        const char *pcP = pcLb + 1;
+        bFound = DM_TRUE;
+        while (pcP < pcRb)
+        {
+          while ((pcP < pcRb) && ((' ' == *pcP) || ('\t' == *pcP) || (',' == *pcP)))
+          {
+            pcP++;
+          }
+          if ((pcP < pcRb) && (('"' == *pcP) || ('\'' == *pcP)))
+          {
+            char cQ = *pcP++;
+            const char *pcSt = pcP;
+            char acTmp[64];
+            size_t uTL = 0u;
+            while ((pcP < pcRb) && (cQ != *pcP))
+            {
+              pcP++;
+            }
+            uTL = ((size_t)(pcP - pcSt) < 63u) ? (size_t)(pcP - pcSt) : 63u;
+            memcpy(acTmp, pcSt, uTL);
+            acTmp[uTL] = '\0';
+            (void)dao_sv_push(pstOut, acTmp);
+            if (pcP < pcRb)
+            {
+              pcP++;
+            }
+          }
+          else if (pcP < pcRb)
+          {
+            pcP++;
+          }
+        }
+        break;
+      }
+    }
+    pcC = (NULL != pcNl) ? (pcNl + 1) : (pcC + strlen(pcC));
+  }
+  dm_free(pcRaw);
+  return bFound;
+}
+
+dao_err_code_et dao_lib_load_modality_slots(dm_in const char *pcRoot, dm_in const char *pcFlow,
+                                            dm_out dao_sv_st *pstOutSlots,
+                                            dm_out size_t *puOutRawCount,
+                                            dm_io dao_check_report_st *pstOutRep)
+{
+  dao_sv_st stRaw;
+  dao_sb_st stCfg;
+  dao_sb_st stRel;
+  dao_sb_st stMsg;
+  bool_t bFound = DM_FALSE;
+
+  if ((NULL == pcRoot) || (NULL == pstOutSlots))
+  {
+    return DAO_ERR_ARGS;
+  }
+  dao_sv_init(&stRaw);
+  dao_sb_init(&stCfg);
+  dao_sb_init(&stRel);
+  dao_sb_init(&stMsg);
+  if ((NULL != pcFlow) && ('\0' != pcFlow[0]) && (0 != strcmp(pcFlow, "ti")))
+  {
+    (void)dao_sb_appendf(&stRel, "yong/%s/config.toml", pcFlow);
+    (void)dao_plat_path_join(&stCfg, pcRoot, stRel.pcData);
+    bFound = dao__ms_parse_toml_slots(stCfg.pcData, &stRaw);
+  }
+  if (DM_FALSE == bFound)
+  {
+    dao_sb_clear(&stRel);
+    dao_sb_clear(&stCfg);
+    (void)dao_sb_append(&stRel, "ti/config.toml");
+    (void)dao_plat_path_join(&stCfg, pcRoot, "ti/config.toml");
+    bFound = dao__ms_parse_toml_slots(stCfg.pcData, &stRaw);
+  }
+  if (NULL != puOutRawCount)
+  {
+    *puOutRawCount = stRaw.uLen;
+  }
+  if (DM_FALSE == bFound)
+  {
+    (void)dao_sv_push(pstOutSlots, "general");
+  }
+  else
+  {
+    if (stRaw.uLen > 5u)
+    {
+      (void)dao_sb_appendf(
+          &stMsg, "MODALITY_SLOTS_OVERFLOW: [gate].modality_slots count %zu exceeds max 5",
+          stRaw.uLen);
+      dao__ms_push_issue(pstOutRep, "modality_slots", stRel.pcData, stMsg.pcData);
+    }
+    for (size_t uI = 0u; uI < stRaw.uLen; uI++)
+    {
+      const char *pcSl = stRaw.ppcItems[uI];
+      if ((DM_FALSE == dao__ms_slug_ok(pcSl)) || (DM_TRUE == dao_sv_contains(pstOutSlots, pcSl)))
+      {
+        dao_sb_clear(&stMsg);
+        (void)dao_sb_appendf(&stMsg, "MODALITY_SLOT_INVALID: invalid or duplicate slot '%s'", pcSl);
+        dao__ms_push_issue(pstOutRep, "modality_slots", stRel.pcData, stMsg.pcData);
+      }
+      else
+      {
+        (void)dao_sv_push(pstOutSlots, pcSl);
+      }
+    }
+  }
+  dao_sb_free(&stMsg);
+  dao_sb_free(&stRel);
+  dao_sb_free(&stCfg);
+  dao_sv_free(&stRaw);
+  return DAO_ERR_OK;
+}
+
+static void dao__ms_push_trimmed(dm_in const char *pcStr, dm_in size_t uLen,
+                                 dm_io dao_sv_st *pstOut)
+{
+  char acBuf[64];
+  size_t uN = (uLen < 63u) ? uLen : 63u;
+
+  if (0u == uN)
+  {
+    return;
+  }
+  memcpy(acBuf, pcStr, uN);
+  acBuf[uN] = '\0';
+  (void)dao_sv_push(pstOut, acBuf);
+}
+
+static void dao__ms_extract_card_slots(dm_in const char *pcFm, dm_io dao_sv_st *pstOut)
+{
+  bool_t bInList = DM_FALSE;
+
+  if ((NULL == pcFm) || ('\0' == pcFm[0]))
+  {
+    return;
+  }
+  for (const char *pcC = pcFm; '\0' != *pcC;)
+  {
+    const char *pcNl = strchr(pcC, '\n');
+    const char *pcS = pcC;
+    size_t uLL = (NULL != pcNl) ? (size_t)(pcNl - pcC) : strlen(pcC);
+
+    while ((uLL > 0u) &&
+           (('\r' == pcS[uLL - 1u]) || (' ' == pcS[uLL - 1u]) || ('\t' == pcS[uLL - 1u])))
+    {
+      uLL--;
+    }
+    if (DM_TRUE == bInList)
+    {
+      const char *pcT = pcS;
+      size_t uTL = uLL;
+      while ((uTL > 0u) && ((' ' == *pcT) || ('\t' == *pcT)))
+      {
+        pcT++;
+        uTL--;
+      }
+      if ((uTL >= 2u) && ('-' == pcT[0]) && (' ' == pcT[1]))
+      {
+        pcT += 2;
+        uTL -= 2u;
+        while ((uTL > 0u) && ((' ' == *pcT) || ('"' == *pcT) || ('\'' == *pcT)))
+        {
+          pcT++;
+          uTL--;
+        }
+        while ((uTL > 0u) &&
+               ((' ' == pcT[uTL - 1u]) || ('"' == pcT[uTL - 1u]) || ('\'' == pcT[uTL - 1u])))
+        {
+          uTL--;
+        }
+        dao__ms_push_trimmed(pcT, uTL, pstOut);
+      }
+      else
+      {
+        bInList = DM_FALSE;
+      }
+    }
+    if ((DM_FALSE == bInList) && (uLL >= 14u) && (0 == strncmp(pcS, "modality_slot:", 14u)))
+    {
+      const char *pcV = pcS + 14;
+      size_t uVL = uLL - 14u;
+      while ((uVL > 0u) && ((' ' == *pcV) || ('\t' == *pcV)))
+      {
+        pcV++;
+        uVL--;
+      }
+      if (0u == uVL)
+      {
+        bInList = DM_TRUE;
+      }
+      else if (('[' == pcV[0]) && (uVL >= 2u) && (']' == pcV[uVL - 1u]))
+      {
+        const char *pcP = pcV + 1;
+        const char *pcE = pcV + uVL - 1;
+        while (pcP < pcE)
+        {
+          const char *pcSt = NULL;
+          size_t uN = 0u;
+          while ((pcP < pcE) &&
+                 ((' ' == *pcP) || (',' == *pcP) || ('"' == *pcP) || ('\'' == *pcP)))
+          {
+            pcP++;
+          }
+          pcSt = pcP;
+          while ((pcP < pcE) && (',' != *pcP) && ('"' != *pcP) && ('\'' != *pcP))
+          {
+            pcP++;
+          }
+          uN = (size_t)(pcP - pcSt);
+          while ((uN > 0u) && (' ' == pcSt[uN - 1u]))
+          {
+            uN--;
+          }
+          dao__ms_push_trimmed(pcSt, uN, pstOut);
+          if (pcP < pcE)
+          {
+            pcP++;
+          }
+        }
+      }
+      else
+      {
+        while ((uVL > 0u) && (('"' == *pcV) || ('\'' == *pcV)))
+        {
+          pcV++;
+          uVL--;
+        }
+        while ((uVL > 0u) && (('"' == pcV[uVL - 1u]) || ('\'' == pcV[uVL - 1u])))
+        {
+          uVL--;
+        }
+        dao__ms_push_trimmed(pcV, uVL, pstOut);
+      }
+    }
+    pcC = (NULL != pcNl) ? (pcNl + 1) : (pcC + strlen(pcC));
+  }
+}
+
+void dao_lib_check_modality_slots(dm_in const dao_lib_st *pstLib,
+                                  dm_io dao_check_report_st *pstOutRep)
+{
+  dao_sv_st stSlots;
+  dao_sv_st stCardSlots;
+  dao_sb_st stMsg;
+  size_t uRaw = 0u;
+
+  if ((NULL == pstLib) || (NULL == pstLib->pcRoot) || (NULL == pstOutRep))
+  {
+    return;
+  }
+  dao_sv_init(&stSlots);
+  dao_sv_init(&stCardSlots);
+  dao_sb_init(&stMsg);
+  (void)dao_lib_load_modality_slots(pstLib->pcRoot, pstLib->pcFlow, &stSlots, &uRaw, pstOutRep);
+  for (size_t uI = 0u; uI < pstLib->uLen; uI++)
+  {
+    const dao_card_st *pstC = &pstLib->pstCards[uI];
+    dao_sv_free(&stCardSlots);
+    dao_sv_init(&stCardSlots);
+    dao__ms_extract_card_slots(pstC->pcRawFrontmatter, &stCardSlots);
+    for (size_t uK = 0u; uK < stCardSlots.uLen; uK++)
+    {
+      const char *pcSl = stCardSlots.ppcItems[uK];
+      if ((0 != strcmp(pcSl, "all")) && (DM_FALSE == dao_sv_contains(&stSlots, pcSl)))
+      {
+        dao_sb_clear(&stMsg);
+        (void)dao_sb_appendf(
+            &stMsg,
+            "MODALITY_SLOT_INVALID: card modality_slot '%s' not in declared [gate].modality_slots",
+            pcSl);
+        dao__ms_push_issue(pstOutRep, pstC->pcId, pstC->pcRelPath, stMsg.pcData);
+      }
+    }
+  }
+  dao_sb_free(&stMsg);
+  dao_sv_free(&stCardSlots);
+  dao_sv_free(&stSlots);
+}

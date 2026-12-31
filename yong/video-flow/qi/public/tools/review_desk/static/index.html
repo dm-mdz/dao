@@ -1,0 +1,1397 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>纯白逐帧像素审片台 · Review Desk</title>
+<style>
+  :root {
+    --bg: #FFFFFF;
+    --panel: #F8FAFC;
+    --surface: #F1F5F9;
+    --border: #E2E8F0;
+    --border-strong: #CBD5E1;
+    --text: #0F172A;
+    --muted: #475569;
+    --accent: #2563EB;
+    --accent-soft: #EFF6FF;
+    --danger: #DC2626;
+    --danger-soft: #FEF2F2;
+    --warn: #D97706;
+    --warn-soft: #FFFBEB;
+    --ok: #059669;
+    --ok-soft: #ECFDF5;
+    --mono: "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
+    --sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", "Segoe UI", sans-serif;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    height: 100%;
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--sans);
+    font-size: 13px;
+    line-height: 1.45;
+    overflow: hidden;
+  }
+  .app {
+    display: flex;
+    flex-direction: column;
+    height: 100vh;
+    background: var(--bg);
+  }
+  .topbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 10px 16px;
+    background: var(--bg);
+    border-bottom: 1px solid var(--border);
+    flex-shrink: 0;
+  }
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+  }
+  .brand-badge {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 3px 8px;
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    color: var(--accent);
+    background: var(--accent-soft);
+    border: 1px solid #BFDBFE;
+    border-radius: 5px;
+    white-space: nowrap;
+  }
+  .project-title {
+    font-size: 15px;
+    font-weight: 700;
+    color: var(--text);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .meta-pill {
+    font-family: var(--mono);
+    font-size: 11px;
+    color: var(--muted);
+    background: var(--panel);
+    border: 1px solid var(--border);
+    padding: 2px 8px;
+    border-radius: 4px;
+    white-space: nowrap;
+  }
+  .top-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-shrink: 0;
+  }
+  button, select, input, textarea {
+    font-family: inherit;
+    font-size: 12px;
+    color: var(--text);
+  }
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    padding: 5px 10px;
+    border-radius: 6px;
+    border: 1px solid var(--border-strong);
+    background: var(--bg);
+    color: var(--text);
+    cursor: pointer;
+    font-weight: 500;
+    transition: background 0.12s, border-color 0.12s;
+  }
+  .btn:hover { background: var(--panel); border-color: #94A3B8; }
+  .btn.active {
+    background: var(--accent-soft);
+    color: var(--accent);
+    border-color: var(--accent);
+    font-weight: 600;
+  }
+  .btn.primary {
+    background: var(--accent);
+    color: #FFFFFF;
+    border-color: var(--accent);
+    font-weight: 600;
+  }
+  .btn.primary:hover { background: #1D4ED8; border-color: #1D4ED8; }
+  .btn.danger { color: var(--danger); border-color: #FECACA; background: var(--danger-soft); }
+  .btn.danger:hover { background: #FEE2E2; }
+  .btn.sm { padding: 3px 8px; font-size: 11px; }
+
+  .workspace {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 360px;
+    flex: 1;
+    min-height: 0;
+    background: var(--bg);
+  }
+  .left-pane {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+    border-right: 1px solid var(--border);
+    background: var(--bg);
+  }
+  .toolbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 8px 14px;
+    background: var(--panel);
+    border-bottom: 1px solid var(--border);
+    flex-shrink: 0;
+  }
+  .tool-group {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .tool-label {
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--muted);
+    margin-right: 2px;
+  }
+  .pixel-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 11px;
+    color: var(--muted);
+    cursor: pointer;
+    padding: 3px 6px;
+    border-radius: 5px;
+    border: 1px solid var(--border);
+    background: var(--bg);
+  }
+  .hud-coords {
+    font-family: var(--mono);
+    font-size: 11px;
+    color: var(--muted);
+    background: var(--bg);
+    border: 1px solid var(--border);
+    padding: 3px 8px;
+    border-radius: 5px;
+    min-width: 120px;
+    text-align: center;
+  }
+
+  .stage-viewport {
+    position: relative;
+    flex: 1;
+    min-height: 220px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    overflow: hidden;
+    background: var(--surface);
+    padding: 12px;
+    user-select: none;
+  }
+  .stage-canvas-shell {
+    position: relative;
+    overflow: hidden;
+    background: var(--bg);
+    border: 1px solid var(--border-strong);
+    border-radius: 6px;
+    box-shadow: 0 2px 10px rgba(15, 23, 42, 0.06);
+  }
+  .stage-transform {
+    position: absolute;
+    top: 0;
+    left: 0;
+    transform-origin: 0 0;
+  }
+  #reviewVideo {
+    display: block;
+    width: 100%;
+    height: 100%;
+    background: #FFFFFF;
+  }
+  #overlayCanvas {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+    cursor: crosshair;
+  }
+  .pixelated {
+    image-rendering: crisp-edges;
+    image-rendering: pixelated;
+  }
+
+  .transport {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 8px 14px;
+    background: var(--bg);
+    border-top: 1px solid var(--border);
+    border-bottom: 1px solid var(--border);
+    flex-shrink: 0;
+  }
+  .timecode-readout {
+    font-family: var(--mono);
+    font-size: 13px;
+    font-weight: 700;
+    color: var(--text);
+    background: var(--panel);
+    border: 1px solid var(--border);
+    padding: 4px 10px;
+    border-radius: 5px;
+  }
+  .frame-readout {
+    font-family: var(--mono);
+    font-size: 11px;
+    color: var(--muted);
+  }
+
+  .timeline-box {
+    padding: 8px 14px 10px;
+    background: var(--panel);
+    flex-shrink: 0;
+  }
+  .timeline-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 5px;
+    font-size: 11px;
+    color: var(--muted);
+  }
+  .timeline-track-wrap {
+    position: relative;
+    border: 1px solid var(--border-strong);
+    border-radius: 6px;
+    background: var(--bg);
+    overflow: hidden;
+    cursor: pointer;
+  }
+  .marker-lane {
+    position: relative;
+    height: 18px;
+    background: var(--panel);
+    border-bottom: 1px solid var(--border);
+  }
+  .marker-diamond {
+    position: absolute;
+    top: 4px;
+    width: 10px;
+    height: 10px;
+    margin-left: -5px;
+    transform: rotate(45deg);
+    background: var(--danger);
+    border: 1px solid #FFFFFF;
+    cursor: pointer;
+  }
+  .marker-diamond.addressed, .marker-diamond.verified { background: var(--ok); }
+  .marker-diamond.selected { background: var(--accent); transform: rotate(45deg) scale(1.2); }
+
+  .waveform-lane {
+    position: relative;
+    height: 36px;
+    background: var(--bg);
+    border-bottom: 1px solid var(--border);
+  }
+  #waveformCanvas {
+    display: block;
+    width: 100%;
+    height: 100%;
+  }
+  .waveform-empty {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 11px;
+    color: var(--muted);
+    pointer-events: none;
+  }
+  .filmstrip-lane {
+    display: flex;
+    height: 44px;
+    background: var(--surface);
+    overflow: hidden;
+  }
+  .filmstrip-lane img {
+    flex: 1 1 0;
+    min-width: 0;
+    height: 100%;
+    object-fit: cover;
+    border-right: 1px solid var(--border);
+    pointer-events: none;
+  }
+  .playhead-needle {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    width: 2px;
+    background: var(--danger);
+    pointer-events: none;
+    z-index: 5;
+  }
+
+  .right-pane {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    background: var(--bg);
+  }
+  .sidebar-head {
+    padding: 10px 14px;
+    border-bottom: 1px solid var(--border);
+    background: var(--panel);
+    flex-shrink: 0;
+  }
+  .sidebar-title-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 8px;
+  }
+  .sidebar-title { font-size: 14px; font-weight: 700; }
+  .filter-tabs {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 6px;
+  }
+  .status-banner {
+    display: none;
+    margin: 8px 14px 0;
+    padding: 7px 10px;
+    border-radius: 6px;
+    font-size: 12px;
+    border: 1px solid #BFDBFE;
+    background: var(--accent-soft);
+    color: #1E40AF;
+  }
+  .status-banner.error {
+    border-color: #FECACA;
+    background: var(--danger-soft);
+    color: #991B1B;
+  }
+  .status-banner.visible { display: block; }
+
+  .composer {
+    display: none;
+    padding: 10px 14px;
+    border-bottom: 1px solid var(--border);
+    background: #F8FAFC;
+    flex-shrink: 0;
+  }
+  .composer.visible { display: block; }
+  .composer-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 6px;
+    margin-bottom: 6px;
+  }
+  .composer select, .composer input, .composer textarea {
+    width: 100%;
+    padding: 5px 8px;
+    border: 1px solid var(--border-strong);
+    border-radius: 5px;
+    background: var(--bg);
+  }
+  .composer textarea { min-height: 58px; resize: vertical; }
+  .composer-meta {
+    font-family: var(--mono);
+    font-size: 11px;
+    color: var(--muted);
+    margin-bottom: 6px;
+  }
+  .composer-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 6px;
+    margin-top: 6px;
+  }
+
+  .ann-list {
+    flex: 1;
+    overflow-y: auto;
+    padding: 10px 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .ann-card {
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 10px;
+    background: var(--bg);
+    transition: border-color 0.12s, background 0.12s;
+  }
+  .ann-card.selected {
+    border-color: var(--accent);
+    background: var(--accent-soft);
+  }
+  .ann-card-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    margin-bottom: 6px;
+  }
+  .tc-badge {
+    font-family: var(--mono);
+    font-size: 11px;
+    font-weight: 700;
+    color: var(--accent);
+    background: var(--accent-soft);
+    border: 1px solid #BFDBFE;
+    padding: 2px 6px;
+    border-radius: 4px;
+    cursor: pointer;
+  }
+  .tag-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    margin-bottom: 6px;
+  }
+  .tag {
+    font-size: 10px;
+    font-weight: 600;
+    padding: 1px 6px;
+    border-radius: 4px;
+    border: 1px solid var(--border);
+    background: var(--panel);
+    color: var(--muted);
+  }
+  .tag.p0 { background: var(--danger-soft); color: var(--danger); border-color: #FECACA; }
+  .tag.p1 { background: var(--warn-soft); color: var(--warn); border-color: #FDE68A; }
+  .tag.p2 { background: var(--accent-soft); color: var(--accent); border-color: #BFDBFE; }
+  .tag.status-open { background: var(--warn-soft); color: var(--warn); border-color: #FDE68A; }
+  .tag.status-done { background: var(--ok-soft); color: var(--ok); border-color: #A7F3D0; }
+  .ann-px {
+    font-family: var(--mono);
+    font-size: 11px;
+    color: var(--muted);
+    margin-bottom: 5px;
+  }
+  .ann-text {
+    font-size: 12px;
+    color: var(--text);
+    white-space: pre-wrap;
+    word-break: break-word;
+    margin-bottom: 8px;
+  }
+  .ann-actions {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 6px;
+  }
+  .empty-state {
+    text-align: center;
+    color: var(--muted);
+    padding: 28px 12px;
+    border: 1px dashed var(--border-strong);
+    border-radius: 8px;
+    background: var(--panel);
+  }
+</style>
+</head>
+<body>
+<div class="app">
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-badge">REVIEW DESK</span>
+      <span class="project-title" id="projectTitle">加载中...</span>
+      <span class="meta-pill" id="videoMetaPill">--</span>
+      <span class="meta-pill" id="revisionPill">rev 1</span>
+    </div>
+    <div class="top-actions">
+      <button class="btn primary" id="btnExportManifest" type="button">导出批改包</button>
+      <button class="btn" id="btnCleanupCache" type="button">清缓存</button>
+    </div>
+  </header>
+
+  <main class="workspace">
+    <section class="left-pane">
+      <div class="toolbar">
+        <div class="tool-group" role="group" aria-label="标注模式">
+          <span class="tool-label">模式</span>
+          <button class="btn sm" data-mode="select" id="modeSelect" type="button">选择</button>
+          <button class="btn sm" data-mode="pin" id="modePin" type="button">点标</button>
+          <button class="btn sm active" data-mode="bbox" id="modeBbox" type="button">框选</button>
+          <button class="btn sm" data-mode="span" id="modeSpan" type="button">区间</button>
+        </div>
+        <div class="tool-group" role="group" aria-label="像素缩放">
+          <span class="tool-label">放大</span>
+          <button class="btn sm active" data-zoom="1" id="zoom1" type="button">1x</button>
+          <button class="btn sm" data-zoom="2" id="zoom2" type="button">2x</button>
+          <button class="btn sm" data-zoom="4" id="zoom4" type="button">4x</button>
+          <button class="btn sm" id="btnResetPan" type="button">复位</button>
+          <label class="pixel-toggle">
+            <input type="checkbox" id="chkPixelated" checked />
+            像素化
+          </label>
+        </div>
+        <div class="hud-coords" id="hudCoords">px: --, --</div>
+      </div>
+
+      <div class="stage-viewport" id="stageViewport">
+        <div class="stage-canvas-shell" id="stageShell">
+          <div class="stage-transform" id="stageTransform">
+            <video id="reviewVideo" preload="auto" playsinline src="/video"></video>
+            <canvas id="overlayCanvas"></canvas>
+          </div>
+        </div>
+      </div>
+
+      <div class="transport">
+        <div class="tool-group">
+          <button class="btn primary sm" id="btnPlayPause" type="button">播放</button>
+          <button class="btn sm" id="btnBack10" type="button">-10帧</button>
+          <button class="btn sm" id="btnBack1" type="button">-1帧</button>
+          <button class="btn sm" id="btnFwd1" type="button">+1帧</button>
+          <button class="btn sm" id="btnFwd10" type="button">+10帧</button>
+          <select id="speedSelect" class="btn sm" aria-label="播放倍速">
+            <option value="0.5">0.5x</option>
+            <option value="1" selected>1x</option>
+            <option value="2">2x</option>
+          </select>
+        </div>
+        <div class="tool-group">
+          <span class="timecode-readout" id="tcReadout">00:00:00:00</span>
+          <span class="frame-readout" id="frameReadout">第 0 帧</span>
+        </div>
+      </div>
+
+      <div class="timeline-box">
+        <div class="timeline-header">
+          <span>时间轴 · 音频波形峰值条 + 胶片缩略图轨</span>
+          <span id="timelineDuration">00:00:00:00</span>
+        </div>
+        <div class="timeline-track-wrap" id="timelineTrack">
+          <div class="playhead-needle" id="playheadNeedle" style="left: 0%;"></div>
+          <div class="marker-lane" id="markerLane"></div>
+          <div class="waveform-lane">
+            <canvas id="waveformCanvas"></canvas>
+            <div class="waveform-empty" id="waveformEmpty">加载音频波形...</div>
+          </div>
+          <div class="filmstrip-lane" id="filmstripLane"></div>
+        </div>
+      </div>
+    </section>
+
+    <aside class="right-pane">
+      <div class="sidebar-head">
+        <div class="sidebar-title-row">
+          <span class="sidebar-title" id="annCountTitle">修改清单 (0)</span>
+          <button class="btn sm primary" id="btnAddCurrent" type="button">+ 记录修改</button>
+        </div>
+        <div class="filter-tabs">
+          <button class="btn sm active" data-filter="all" type="button">全部</button>
+          <button class="btn sm" data-filter="open" type="button">待修改</button>
+          <button class="btn sm" data-filter="done" type="button">已完成</button>
+        </div>
+      </div>
+
+      <div class="status-banner" id="statusBanner"></div>
+
+      <form class="composer" id="annComposer">
+        <div class="composer-meta" id="composerMeta">--</div>
+        <div class="composer-grid">
+          <select id="inpCategory" aria-label="分类">
+            <option value="visual">画面 (visual)</option>
+            <option value="content">内容 (content)</option>
+            <option value="editing">剪辑 (editing)</option>
+            <option value="text">文字 (text)</option>
+            <option value="audio">音频 (audio)</option>
+            <option value="sync">对轨 (sync)</option>
+            <option value="technical">工程 (technical)</option>
+          </select>
+          <select id="inpSeverity" aria-label="严重度">
+            <option value="P0">P0 阻断</option>
+            <option value="P1" selected>P1 必改</option>
+            <option value="P2">P2 建议</option>
+          </select>
+        </div>
+        <div id="spanEndRow" style="display:none; margin-bottom:6px;">
+          <input type="number" step="0.05" min="0" id="inpEndSec" placeholder="区间结束秒数 (t_end_sec)" />
+        </div>
+        <textarea id="inpInstruction" placeholder="输入具体改法（保存后自动落盘 review_annotations.json）" required></textarea>
+        <div class="composer-actions">
+          <button class="btn sm" id="btnCancelComposer" type="button">取消</button>
+          <button class="btn sm primary" id="btnSaveComposer" type="submit">保存批注</button>
+        </div>
+      </form>
+
+      <div class="ann-list" id="annList"></div>
+    </aside>
+  </main>
+</div>
+
+<script>
+(() => {
+  "use strict";
+
+  const params = new URLSearchParams(window.location.search);
+  const reviewToken = params.get("token") || "";
+
+  const state = {
+    data: null,
+    mode: "bbox",
+    zoom: 1,
+    panX: 0,
+    panY: 0,
+    filter: "all",
+    selectedId: null,
+    draft: null,
+    editingId: null,
+    isDrawing: false,
+    isPanning: false,
+    drawStart: null,
+    panStart: null,
+    waveform: null,
+    baseW: 640,
+    baseH: 360,
+  };
+
+  const els = {
+    projectTitle: document.getElementById("projectTitle"),
+    videoMetaPill: document.getElementById("videoMetaPill"),
+    revisionPill: document.getElementById("revisionPill"),
+    btnExportManifest: document.getElementById("btnExportManifest"),
+    btnCleanupCache: document.getElementById("btnCleanupCache"),
+    stageViewport: document.getElementById("stageViewport"),
+    stageShell: document.getElementById("stageShell"),
+    stageTransform: document.getElementById("stageTransform"),
+    video: document.getElementById("reviewVideo"),
+    canvas: document.getElementById("overlayCanvas"),
+    hudCoords: document.getElementById("hudCoords"),
+    chkPixelated: document.getElementById("chkPixelated"),
+    btnResetPan: document.getElementById("btnResetPan"),
+    btnPlayPause: document.getElementById("btnPlayPause"),
+    btnBack10: document.getElementById("btnBack10"),
+    btnBack1: document.getElementById("btnBack1"),
+    btnFwd1: document.getElementById("btnFwd1"),
+    btnFwd10: document.getElementById("btnFwd10"),
+    speedSelect: document.getElementById("speedSelect"),
+    tcReadout: document.getElementById("tcReadout"),
+    frameReadout: document.getElementById("frameReadout"),
+    timelineDuration: document.getElementById("timelineDuration"),
+    timelineTrack: document.getElementById("timelineTrack"),
+    playheadNeedle: document.getElementById("playheadNeedle"),
+    markerLane: document.getElementById("markerLane"),
+    waveformCanvas: document.getElementById("waveformCanvas"),
+    waveformEmpty: document.getElementById("waveformEmpty"),
+    filmstripLane: document.getElementById("filmstripLane"),
+    annCountTitle: document.getElementById("annCountTitle"),
+    btnAddCurrent: document.getElementById("btnAddCurrent"),
+    statusBanner: document.getElementById("statusBanner"),
+    composer: document.getElementById("annComposer"),
+    composerMeta: document.getElementById("composerMeta"),
+    inpCategory: document.getElementById("inpCategory"),
+    inpSeverity: document.getElementById("inpSeverity"),
+    spanEndRow: document.getElementById("spanEndRow"),
+    inpEndSec: document.getElementById("inpEndSec"),
+    inpInstruction: document.getElementById("inpInstruction"),
+    btnCancelComposer: document.getElementById("btnCancelComposer"),
+    annList: document.getElementById("annList"),
+  };
+  const ctx = els.canvas.getContext("2d");
+
+  function authHeaders(extra) {
+    const h = Object.assign({ "Content-Type": "application/json" }, extra || {});
+    if (reviewToken) h["X-Review-Token"] = reviewToken;
+    return h;
+  }
+
+  function showBanner(msg, isError) {
+    els.statusBanner.textContent = msg;
+    els.statusBanner.classList.toggle("error", Boolean(isError));
+    els.statusBanner.classList.add("visible");
+  }
+
+  function getFps() {
+    return (state.data && state.data.video && state.data.video.fps) || 30;
+  }
+
+  function getVideoDims() {
+    const v = state.data && state.data.video;
+    const w = els.video.videoWidth || (v && v.width) || 1920;
+    const h = els.video.videoHeight || (v && v.height) || 1080;
+    return { w, h };
+  }
+
+  function formatTC(frameIdx, fps) {
+    const f = Math.max(1, Math.round(fps || 30));
+    const n = Math.max(0, Math.round(frameIdx));
+    const ff = n % f;
+    const tot = Math.floor(n / f);
+    const ss = tot % 60;
+    const mm = Math.floor(tot / 60) % 60;
+    const hh = Math.floor(tot / 3600);
+    const pad = (x) => String(x).padStart(2, "0");
+    return `${pad(hh)}:${pad(mm)}:${pad(ss)}:${pad(ff)}`;
+  }
+
+  function currentFrame() {
+    return Math.max(0, Math.round((els.video.currentTime || 0) * getFps()));
+  }
+
+  function layoutStage() {
+    const rect = els.stageViewport.getBoundingClientRect();
+    const availW = Math.max(240, rect.width - 24);
+    const availH = Math.max(180, rect.height - 24);
+    const { w, h } = getVideoDims();
+    const aspect = w / h;
+    let fitW = availW;
+    let fitH = fitW / aspect;
+    if (fitH > availH) {
+      fitH = availH;
+      fitW = fitH * aspect;
+    }
+    state.baseW = Math.max(120, Math.floor(fitW));
+    state.baseH = Math.max(120, Math.floor(fitH));
+    els.stageShell.style.width = `${state.baseW}px`;
+    els.stageShell.style.height = `${state.baseH}px`;
+    els.stageTransform.style.width = `${state.baseW}px`;
+    els.stageTransform.style.height = `${state.baseH}px`;
+    els.canvas.width = state.baseW;
+    els.canvas.height = state.baseH;
+    applyZoomPan();
+    drawOverlay();
+    drawWaveform();
+  }
+
+  function clampPan() {
+    const maxPanX = Math.max(0, state.baseW * (state.zoom - 1));
+    const maxPanY = Math.max(0, state.baseH * (state.zoom - 1));
+    state.panX = Math.min(0, Math.max(-maxPanX, state.panX));
+    state.panY = Math.min(0, Math.max(-maxPanY, state.panY));
+  }
+
+  function applyZoomPan() {
+    clampPan();
+    els.stageTransform.style.transform = `translate(${state.panX}px, ${state.panY}px) scale(${state.zoom})`;
+    const usePixelated = els.chkPixelated.checked && state.zoom > 1;
+    els.video.classList.toggle("pixelated", usePixelated);
+    els.canvas.classList.toggle("pixelated", usePixelated);
+    els.canvas.style.cursor = state.mode === "select" ? (state.zoom > 1 ? "grab" : "default") : "crosshair";
+  }
+
+  function setZoom(z) {
+    const prevZoom = state.zoom;
+    state.zoom = z;
+    if (z === 1) {
+      state.panX = 0;
+      state.panY = 0;
+    } else if (prevZoom !== z) {
+      const cx = state.baseW / 2;
+      const cy = state.baseH / 2;
+      const ratio = z / prevZoom;
+      state.panX = cx - (cx - state.panX) * ratio;
+      state.panY = cy - (cy - state.panY) * ratio;
+    }
+    document.querySelectorAll("[data-zoom]").forEach((btn) => {
+      btn.classList.toggle("active", Number(btn.dataset.zoom) === z);
+    });
+    applyZoomPan();
+  }
+
+  function setMode(mode) {
+    state.mode = mode;
+    document.querySelectorAll("[data-mode]").forEach((btn) => {
+      btn.classList.toggle("active", btn.dataset.mode === mode);
+    });
+    applyZoomPan();
+  }
+
+  function clientToNorm(clientX, clientY) {
+    const rect = els.stageShell.getBoundingClientRect();
+    const localX = (clientX - rect.left - state.panX) / state.zoom;
+    const localY = (clientY - rect.top - state.panY) / state.zoom;
+    const nx = Math.max(0, Math.min(1, localX / state.baseW));
+    const ny = Math.max(0, Math.min(1, localY / state.baseH));
+    return { nx, ny };
+  }
+
+  function drawOverlay() {
+    ctx.clearRect(0, 0, els.canvas.width, els.canvas.height);
+    const frame = currentFrame();
+    const anns = (state.data && state.data.annotations) || [];
+    for (const ann of anns) {
+      const isSelected = ann.id === state.selectedId;
+      const nearFrame = Math.abs(ann.frame - frame) <= 1;
+      if (!isSelected && !nearFrame) continue;
+      const color = isSelected ? "#2563EB" : (ann.status === "open" ? "#DC2626" : "#059669");
+      drawShape(ann, color, isSelected ? 2.5 : 2);
+    }
+    if (state.draft) {
+      drawShape(state.draft, "#2563EB", 2.5, true);
+    }
+  }
+
+  function drawShape(item, color, lineWidth, dashed) {
+    ctx.save();
+    ctx.strokeStyle = color;
+    ctx.fillStyle = color;
+    ctx.lineWidth = lineWidth;
+    if (dashed) ctx.setLineDash([6, 4]);
+    if (item.kind === "bbox" && item.bbox_norm) {
+      const [x, y, w, h] = item.bbox_norm;
+      const rx = x * els.canvas.width;
+      const ry = y * els.canvas.height;
+      const rw = w * els.canvas.width;
+      const rh = h * els.canvas.height;
+      ctx.strokeRect(rx, ry, rw, rh);
+      ctx.globalAlpha = 0.12;
+      ctx.fillRect(rx, ry, rw, rh);
+      ctx.globalAlpha = 1;
+      if (item.id) {
+        ctx.font = "bold 11px Menlo, monospace";
+        const label = item.id;
+        const tw = ctx.measureText(label).width + 8;
+        ctx.fillRect(rx, Math.max(0, ry - 16), tw, 16);
+        ctx.fillStyle = "#FFFFFF";
+        ctx.fillText(label, rx + 4, Math.max(12, ry - 4));
+      }
+    } else if (item.kind === "pin" && item.point_norm) {
+      const [px, py] = item.point_norm;
+      const cx = px * els.canvas.width;
+      const cy = py * els.canvas.height;
+      ctx.beginPath();
+      ctx.arc(cx, cy, 7, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(cx, cy, 2.5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  function updateReadouts() {
+    const fps = getFps();
+    const f = currentFrame();
+    els.tcReadout.textContent = formatTC(f, fps);
+    els.frameReadout.textContent = `第 ${f} 帧`;
+    const dur = els.video.duration || (state.data && state.data.video && state.data.video.duration_sec) || 0;
+    const pct = dur > 0 ? Math.max(0, Math.min(100, (els.video.currentTime / dur) * 100)) : 0;
+    els.playheadNeedle.style.left = `${pct}%`;
+    drawOverlay();
+  }
+
+  function seekToFrame(frameIdx) {
+    const fps = getFps();
+    const dur = els.video.duration || (state.data && state.data.video && state.data.video.duration_sec) || 0;
+    const t = Math.max(0, Math.min(dur || 1e9, frameIdx / fps));
+    els.video.pause();
+    els.video.currentTime = t;
+    els.btnPlayPause.textContent = "播放";
+    updateReadouts();
+  }
+
+  function openComposer(draftObj, existingAnn) {
+    state.draft = draftObj;
+    state.editingId = existingAnn ? existingAnn.id : null;
+    const fps = getFps();
+    const f = draftObj.frame;
+    let summary = `${formatTC(f, fps)} · 第 ${f} 帧 · ${draftObj.kind}`;
+    if (draftObj.kind === "bbox" && draftObj.bbox_px) {
+      const [x, y, w, h] = draftObj.bbox_px;
+      summary += ` · px[${x},${y} ${w}×${h}]`;
+    } else if (draftObj.kind === "pin" && draftObj.point_px) {
+      summary += ` · px[${draftObj.point_px[0]},${draftObj.point_px[1]}]`;
+    }
+    els.composerMeta.textContent = summary;
+    els.inpCategory.value = (existingAnn && existingAnn.category) || "visual";
+    els.inpSeverity.value = (existingAnn && existingAnn.severity) || "P1";
+    els.inpInstruction.value = (existingAnn && existingAnn.instruction) || "";
+    const isSpan = draftObj.kind === "span";
+    els.spanEndRow.style.display = isSpan ? "block" : "none";
+    if (isSpan) {
+      els.inpEndSec.value = String((existingAnn && existingAnn.t_end_sec) || (draftObj.t_sec + 1.0).toFixed(2));
+    }
+    els.composer.classList.add("visible");
+    els.inpInstruction.focus();
+    drawOverlay();
+  }
+
+  function closeComposer() {
+    state.draft = null;
+    state.editingId = null;
+    els.composer.classList.remove("visible");
+    drawOverlay();
+  }
+
+  function renderAnnotations() {
+    const anns = (state.data && state.data.annotations) || [];
+    const doneStatuses = new Set(["addressed", "verified"]);
+    const doneCount = anns.filter((a) => doneStatuses.has(a.status)).length;
+    els.annCountTitle.textContent = `修改清单 (${anns.length} · ${doneCount} 已完成)`;
+    els.revisionPill.textContent = `rev ${(state.data && state.data.revision) || 1}`;
+
+    const filtered = anns.filter((a) => {
+      if (state.filter === "open") return !doneStatuses.has(a.status);
+      if (state.filter === "done") return doneStatuses.has(a.status);
+      return true;
+    });
+
+    els.annList.innerHTML = "";
+    if (!filtered.length) {
+      const empty = document.createElement("div");
+      empty.className = "empty-state";
+      empty.textContent = "暂无符合筛选条件的批注。在画面上框选/点标或点击「+ 记录修改」自动保存。";
+      els.annList.appendChild(empty);
+    } else {
+      for (const ann of filtered) {
+        const card = document.createElement("div");
+        card.className = "ann-card" + (ann.id === state.selectedId ? " selected" : "");
+        card.dataset.annId = ann.id;
+
+        const isDone = doneStatuses.has(ann.status);
+        const statusLabel = ann.status === "open" ? "待修改" : (ann.status === "reopened" ? "重新打开" : "已完成");
+        let pxSummary = "";
+        if (ann.kind === "bbox" && ann.bbox_px) {
+          pxSummary = `bbox px[${ann.bbox_px[0]}, ${ann.bbox_px[1]}, ${ann.bbox_px[2]}×${ann.bbox_px[3]}]`;
+        } else if (ann.kind === "pin" && ann.point_px) {
+          pxSummary = `pin px[${ann.point_px[0]}, ${ann.point_px[1]}]`;
+        } else if (ann.kind === "span") {
+          pxSummary = `span ${ann.t_sec}s – ${ann.t_end_sec}s`;
+        }
+
+        card.innerHTML = `
+          <div class="ann-card-top">
+            <button type="button" class="tc-badge" data-jump-frame="${ann.frame}">${ann.timecode} · f${ann.frame}</button>
+            <span class="tag ${isDone ? "status-done" : "status-open"}">${statusLabel}</span>
+          </div>
+          <div class="tag-row">
+            <span class="tag">${ann.id}</span>
+            <span class="tag">${ann.category}</span>
+            <span class="tag ${ann.severity.toLowerCase()}">${ann.severity}</span>
+          </div>
+          <div class="ann-px">${pxSummary}</div>
+          <div class="ann-text"></div>
+          <div class="ann-actions">
+            <button type="button" class="btn sm" data-toggle-status="${ann.id}">${isDone ? "重开" : "标记完成"}</button>
+            <button type="button" class="btn sm" data-edit-id="${ann.id}">编辑</button>
+            <button type="button" class="btn sm danger" data-del-id="${ann.id}">删除</button>
+          </div>
+        `;
+        card.querySelector(".ann-text").textContent = ann.instruction;
+        els.annList.appendChild(card);
+      }
+    }
+    renderMarkers();
+    drawOverlay();
+  }
+
+  function renderMarkers() {
+    els.markerLane.innerHTML = "";
+    const anns = (state.data && state.data.annotations) || [];
+    const dur = els.video.duration || (state.data && state.data.video && state.data.video.duration_sec) || 1;
+    for (const ann of anns) {
+      const pct = Math.max(1, Math.min(99, (ann.t_sec / Math.max(0.01, dur)) * 100));
+      const dot = document.createElement("div");
+      dot.className = `marker-diamond ${ann.status}` + (ann.id === state.selectedId ? " selected" : "");
+      dot.style.left = `${pct}%`;
+      dot.title = `${ann.id} (${ann.timecode}) ${ann.instruction}`;
+      dot.addEventListener("click", (e) => {
+        e.stopPropagation();
+        state.selectedId = ann.id;
+        seekToFrame(ann.frame);
+        renderAnnotations();
+      });
+      els.markerLane.appendChild(dot);
+    }
+  }
+
+  function drawWaveform() {
+    const canvas = els.waveformCanvas;
+    const rect = canvas.getBoundingClientRect();
+    const w = Math.max(100, Math.floor(rect.width));
+    const h = Math.max(24, Math.floor(rect.height));
+    canvas.width = w;
+    canvas.height = h;
+    const wctx = canvas.getContext("2d");
+    wctx.clearRect(0, 0, w, h);
+
+    if (!state.waveform || !state.waveform.has_audio || !state.waveform.peaks.length) {
+      els.waveformEmpty.style.display = "flex";
+      els.waveformEmpty.textContent = state.waveform ? "静音轨道（无音频波形）" : "加载音频波形...";
+      return;
+    }
+    els.waveformEmpty.style.display = "none";
+    const peaks = state.waveform.peaks;
+    const barW = w / peaks.length;
+    const midY = h / 2;
+    wctx.fillStyle = "#2563EB";
+    for (let i = 0; i < peaks.length; i++) {
+      const amp = Math.max(0.04, peaks[i]);
+      const barH = Math.max(2, amp * (h - 6));
+      wctx.fillRect(i * barW, midY - barH / 2, Math.max(1, barW - 0.8), barH);
+    }
+  }
+
+  async function loadState(reloadVideo) {
+    const res = await fetch("/api/state", { cache: "no-store" });
+    if (!res.ok) throw new Error("无法加载审片状态");
+    state.data = await res.json();
+    const v = state.data.video || {};
+    els.projectTitle.textContent = state.data.project_id || "审片项目";
+    els.videoMetaPill.textContent = `${v.width || 0}×${v.height || 0} · ${v.fps || 30}fps`;
+    els.timelineDuration.textContent = formatTC(Math.round((v.duration_sec || 0) * (v.fps || 30)), v.fps || 30);
+    if (reloadVideo) {
+      els.video.src = `/video?rev=${state.data.revision || 1}`;
+      els.video.load();
+    }
+    renderAnnotations();
+    layoutStage();
+  }
+
+  async function loadTimelineAssets() {
+    try {
+      const [wfRes, thRes] = await Promise.all([
+        fetch("/api/waveform", { cache: "no-store" }),
+        fetch("/api/thumbs", { cache: "no-store" }),
+      ]);
+      if (wfRes.ok) {
+        state.waveform = await wfRes.json();
+        drawWaveform();
+      }
+      if (thRes.ok) {
+        const th = await thRes.json();
+        els.filmstripLane.innerHTML = "";
+        for (const item of th.thumbs || []) {
+          const img = document.createElement("img");
+          img.src = item.url;
+          img.alt = `t=${item.t_sec}s`;
+          els.filmstripLane.appendChild(img);
+        }
+      }
+    } catch (_) {
+      // Non-fatal timeline asset fallback
+    }
+  }
+
+  // Canvas pointer events (bbox draw, pin drop, zoom pan)
+  els.canvas.addEventListener("pointerdown", (e) => {
+    if (e.button === 1 || (state.mode === "select" && state.zoom > 1)) {
+      state.isPanning = true;
+      state.panStart = { x: e.clientX, y: e.clientY, panX: state.panX, panY: state.panY };
+      els.canvas.setPointerCapture(e.pointerId);
+      return;
+    }
+    const { nx, ny } = clientToNorm(e.clientX, e.clientY);
+    const { w, h } = getVideoDims();
+    const f = currentFrame();
+    const t = Number((f / getFps()).toFixed(4));
+
+    if (state.mode === "pin") {
+      els.video.pause();
+      openComposer({
+        kind: "pin",
+        frame: f,
+        t_sec: t,
+        point_norm: [Number(nx.toFixed(6)), Number(ny.toFixed(6))],
+        point_px: [Math.round(nx * w), Math.round(ny * h)],
+      });
+      return;
+    }
+    if (state.mode === "bbox") {
+      els.video.pause();
+      state.isDrawing = true;
+      state.drawStart = { nx, ny };
+      state.draft = {
+        kind: "bbox",
+        frame: f,
+        t_sec: t,
+        bbox_norm: [nx, ny, 0.001, 0.001],
+        bbox_px: [Math.round(nx * w), Math.round(ny * h), 1, 1],
+      };
+      els.canvas.setPointerCapture(e.pointerId);
+      drawOverlay();
+    }
+  });
+
+  els.canvas.addEventListener("pointermove", (e) => {
+    const { nx, ny } = clientToNorm(e.clientX, e.clientY);
+    const { w, h } = getVideoDims();
+    els.hudCoords.textContent = `px: ${Math.round(nx * w)}, ${Math.round(ny * h)}`;
+
+    if (state.isPanning && state.panStart) {
+      state.panX = state.panStart.panX + (e.clientX - state.panStart.x);
+      state.panY = state.panStart.panY + (e.clientY - state.panStart.y);
+      applyZoomPan();
+      return;
+    }
+    if (state.isDrawing && state.drawStart && state.draft) {
+      const x0 = Math.min(state.drawStart.nx, nx);
+      const y0 = Math.min(state.drawStart.ny, ny);
+      const bw = Math.max(0.005, Math.abs(nx - state.drawStart.nx));
+      const bh = Math.max(0.005, Math.abs(ny - state.drawStart.ny));
+      state.draft.bbox_norm = [
+        Number(x0.toFixed(6)),
+        Number(y0.toFixed(6)),
+        Number(Math.min(1 - x0, bw).toFixed(6)),
+        Number(Math.min(1 - y0, bh).toFixed(6)),
+      ];
+      state.draft.bbox_px = [
+        Math.round(state.draft.bbox_norm[0] * w),
+        Math.round(state.draft.bbox_norm[1] * h),
+        Math.max(1, Math.round(state.draft.bbox_norm[2] * w)),
+        Math.max(1, Math.round(state.draft.bbox_norm[3] * h)),
+      ];
+      drawOverlay();
+    }
+  });
+
+  els.canvas.addEventListener("pointerup", () => {
+    if (state.isPanning) {
+      state.isPanning = false;
+      state.panStart = null;
+      return;
+    }
+    if (state.isDrawing && state.draft) {
+      state.isDrawing = false;
+      state.drawStart = null;
+      openComposer(state.draft);
+    }
+  });
+
+  // Toolbar bindings
+  document.querySelectorAll("[data-mode]").forEach((btn) => {
+    btn.addEventListener("click", () => setMode(btn.dataset.mode));
+  });
+  document.querySelectorAll("[data-zoom]").forEach((btn) => {
+    btn.addEventListener("click", () => setZoom(Number(btn.dataset.zoom)));
+  });
+  els.chkPixelated.addEventListener("change", applyZoomPan);
+  els.btnResetPan.addEventListener("click", () => setZoom(1));
+
+  // Transport bindings
+  els.btnPlayPause.addEventListener("click", () => {
+    if (els.video.paused) {
+      els.video.play();
+      els.btnPlayPause.textContent = "暂停";
+    } else {
+      els.video.pause();
+      els.btnPlayPause.textContent = "播放";
+    }
+  });
+  els.btnBack10.addEventListener("click", () => seekToFrame(currentFrame() - 10));
+  els.btnBack1.addEventListener("click", () => seekToFrame(currentFrame() - 1));
+  els.btnFwd1.addEventListener("click", () => seekToFrame(currentFrame() + 1));
+  els.btnFwd10.addEventListener("click", () => seekToFrame(currentFrame() + 10));
+  els.speedSelect.addEventListener("change", () => {
+    els.video.playbackRate = Number(els.speedSelect.value) || 1;
+  });
+
+  els.video.addEventListener("loadedmetadata", () => {
+    layoutStage();
+    updateReadouts();
+    renderMarkers();
+  });
+  els.video.addEventListener("timeupdate", updateReadouts);
+  els.video.addEventListener("seeked", updateReadouts);
+  els.video.addEventListener("ended", () => { els.btnPlayPause.textContent = "播放"; });
+
+  els.timelineTrack.addEventListener("click", (e) => {
+    const rect = els.timelineTrack.getBoundingClientRect();
+    const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / Math.max(1, rect.width)));
+    const dur = els.video.duration || (state.data && state.data.video && state.data.video.duration_sec) || 0;
+    els.video.pause();
+    els.video.currentTime = ratio * dur;
+    els.btnPlayPause.textContent = "播放";
+    updateReadouts();
+  });
+
+  // Keyboard shortcuts
+  window.addEventListener("keydown", (e) => {
+    if (["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement.tagName)) return;
+    if (e.code === "Space") {
+      e.preventDefault();
+      els.btnPlayPause.click();
+    } else if (e.key === "ArrowLeft") {
+      e.preventDefault();
+      seekToFrame(currentFrame() - (e.shiftKey ? 10 : 1));
+    } else if (e.key === "ArrowRight") {
+      e.preventDefault();
+      seekToFrame(currentFrame() + (e.shiftKey ? 10 : 1));
+    }
+  });
+
+  // Filter tabs
+  document.querySelectorAll("[data-filter]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      state.filter = btn.dataset.filter;
+      document.querySelectorAll("[data-filter]").forEach((b) => {
+        b.classList.toggle("active", b.dataset.filter === state.filter);
+      });
+      renderAnnotations();
+    });
+  });
+
+  // Quick add current frame
+  els.btnAddCurrent.addEventListener("click", () => {
+    els.video.pause();
+    const f = currentFrame();
+    const t = Number((f / getFps()).toFixed(4));
+    const kind = state.mode === "span" ? "span" : (state.mode === "pin" ? "pin" : "bbox");
+    const { w, h } = getVideoDims();
+    if (kind === "span") {
+      openComposer({ kind: "span", frame: f, t_sec: t, t_end_sec: Number((t + 1.0).toFixed(2)) });
+    } else if (kind === "pin") {
+      openComposer({ kind: "pin", frame: f, t_sec: t, point_norm: [0.5, 0.5], point_px: [Math.round(w / 2), Math.round(h / 2)] });
+    } else {
+      openComposer({
+        kind: "bbox",
+        frame: f,
+        t_sec: t,
+        bbox_norm: [0.25, 0.25, 0.5, 0.5],
+        bbox_px: [Math.round(w * 0.25), Math.round(h * 0.25), Math.round(w * 0.5), Math.round(h * 0.5)],
+      });
+    }
+  });
+
+  els.btnCancelComposer.addEventListener("click", closeComposer);
+
+  els.composer.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    if (!state.draft) return;
+    const payload = {
+      kind: state.draft.kind,
+      frame: state.draft.frame,
+      t_sec: state.draft.t_sec,
+      category: els.inpCategory.value,
+      severity: els.inpSeverity.value,
+      instruction: els.inpInstruction.value.trim(),
+    };
+    if (state.draft.kind === "bbox") payload.bbox_norm = state.draft.bbox_norm;
+    if (state.draft.kind === "pin") payload.point_norm = state.draft.point_norm;
+    if (state.draft.kind === "span") payload.t_end_sec = Number(els.inpEndSec.value);
+    if (state.editingId) payload.id = state.editingId;
+
+    const url = state.editingId ? `/api/annotations/${encodeURIComponent(state.editingId)}` : "/api/annotations";
+    const method = state.editingId ? "PATCH" : "POST";
+    const res = await fetch(url, { method, headers: authHeaders(), body: JSON.stringify(payload) });
+    const body = await res.json();
+    if (!res.ok) {
+      showBanner(`保存失败：${body.detail || body.error}`, true);
+      return;
+    }
+    state.selectedId = body.annotation.id;
+    closeComposer();
+    await loadState(false);
+    showBanner(`已自动保存 ${body.annotation.id}（rev ${body.revision}）`, false);
+  });
+
+  // Annotation list delegation
+  els.annList.addEventListener("click", async (e) => {
+    const jumpBtn = e.target.closest("[data-jump-frame]");
+    if (jumpBtn) {
+      const card = jumpBtn.closest(".ann-card");
+      state.selectedId = card ? card.dataset.annId : null;
+      seekToFrame(Number(jumpBtn.dataset.jumpFrame));
+      renderAnnotations();
+      return;
+    }
+    const toggleBtn = e.target.closest("[data-toggle-status]");
+    if (toggleBtn) {
+      const id = toggleBtn.dataset.toggleStatus;
+      const ann = (state.data.annotations || []).find((a) => a.id === id);
+      if (!ann) return;
+      const nextStatus = ann.status === "open" || ann.status === "reopened" ? "addressed" : "reopened";
+      const res = await fetch(`/api/annotations/${encodeURIComponent(id)}`, {
+        method: "PATCH",
+        headers: authHeaders(),
+        body: JSON.stringify({ status: nextStatus }),
+      });
+      if (res.ok) {
+        await loadState(false);
+        showBanner(`${id} 状态已更新为 ${nextStatus}`, false);
+      }
+      return;
+    }
+    const editBtn = e.target.closest("[data-edit-id]");
+    if (editBtn) {
+      const id = editBtn.dataset.editId;
+      const ann = (state.data.annotations || []).find((a) => a.id === id);
+      if (!ann) return;
+      state.selectedId = id;
+      seekToFrame(ann.frame);
+      openComposer(Object.assign({}, ann), ann);
+      return;
+    }
+    const delBtn = e.target.closest("[data-del-id]");
+    if (delBtn) {
+      const id = delBtn.dataset.delId;
+      const res = await fetch(`/api/annotations/${encodeURIComponent(id)}`, {
+        method: "DELETE",
+        headers: authHeaders(),
+      });
+      if (res.ok) {
+        if (state.selectedId === id) state.selectedId = null;
+        await loadState(false);
+        showBanner(`已删除 ${id}`, false);
+      }
+    }
+  });
+
+  els.btnExportManifest.addEventListener("click", async () => {
+    showBanner("正在裁切 1:1 像素图并导出批改包...", false);
+    const res = await fetch("/api/export-manifest", {
+      method: "POST",
+      headers: authHeaders(),
+      body: JSON.stringify({}),
+    });
+    const body = await res.json();
+    if (!res.ok) {
+      showBanner(`导出失败：${body.detail || body.error}`, true);
+      return;
+    }
+    showBanner(`已导出 ${body.manifest_path}（${body.open_count} 条待修改 + 1:1 裁切图）`, false);
+    await loadState(false);
+  });
+
+  els.btnCleanupCache.addEventListener("click", async () => {
+    const res = await fetch("/api/cleanup-cache", {
+      method: "POST",
+      headers: authHeaders(),
+      body: JSON.stringify({}),
+    });
+    const body = await res.json();
+    if (!res.ok) {
+      showBanner(`清理失败：${body.detail || body.error}`, true);
+      return;
+    }
+    els.filmstripLane.innerHTML = "";
+    showBanner(`缓存已清零：thumbs=${body.thumbs_bytes}B, crops=${body.crops_bytes}B`, false);
+  });
+
+  const ro = new ResizeObserver(layoutStage);
+  ro.observe(els.stageViewport);
+
+  loadState(false).then(loadTimelineAssets).catch((err) => {
+    showBanner(String(err), true);
+  });
+})();
+</script>
+</body>
+</html>

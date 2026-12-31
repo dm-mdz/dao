@@ -1,6 +1,7 @@
 ---
 id: shu-music-arc-by-section
 layer: 术
+mode: 创新
 title: 配乐按段落设计情绪起伏，讲话时让路，有拍子的要对拍
 parent: [fa-sound-making]
 uses: [qi-asset-library, qi-audio-mix, shu-sound-design]

@@ -139,7 +139,8 @@ static bool_t dao__is_valid_dao_root(dm_in const char *pcDir, dm_in const char *
       ((0 == strcmp(pcSubcmd, "init-flow")) || (0 == strcmp(pcSubcmd, "oss-check")) ||
        (0 == strcmp(pcSubcmd, "oss-export")) || (0 == strcmp(pcSubcmd, "check")) ||
        (0 == strcmp(pcSubcmd, "vars")) || (0 == strcmp(pcSubcmd, "expand")) ||
-       (0 == strcmp(pcSubcmd, "check-vars"))) &&
+       (0 == strcmp(pcSubcmd, "check-vars")) || (0 == strcmp(pcSubcmd, "check-prose")) ||
+       (0 == strcmp(pcSubcmd, "major-gate-check")) || (0 == strcmp(pcSubcmd, "self-audit"))) &&
       (DAO_ERR_OK == dao_plat_path_join(&stPath, pcDir, "ti")) &&
       (DM_TRUE == dao_plat_path_is_dir(stPath.pcData)))
   {
@@ -2840,8 +2841,11 @@ static int dao__cmd_help(dm_in const char *pcSub)
        "dao queue  |  dao queue --all-flows  |  dao queue section=triggers include_quiet=true"},
       {"status", "dao_status", "dao status [episode=<ep>]", "dao status episode=ep01"},
       {"report", "dao_report",
-       "dao report kind=<变更|总账|漏填|不再过问|自动处理|体卡统计|交付体征|delivery_brief> [episode=<ep>]",
+       "dao report kind=<变更|总账|漏填|不再过问|自动处理|体卡统计|交付体征|delivery_brief|自查体检|self_audit> [episode=<ep>]",
        "dao --role 质检 report kind=交付体征 episode=ep01"},
+      {"self-audit", NULL,
+       "dao self-audit [--all-flows|--flow <f>] [--window-hours <N>] [--fail-on-p0] [--json]",
+       "dao --role 总监 self-audit --all-flows --json"},
       {"export", "dao_export",
        "dao export episode=<ep> [format=md|html] [role=<post>] [--out <file.md|.html>]",
        "dao export episode=ep01 format=html --out /tmp/ep01.html"},
@@ -2856,6 +2860,17 @@ static int dao__cmd_help(dm_in const char *pcSub)
        "dao couple-check [--repo <dir>] [--base <ref>] [--staged] [--config <path>] [--strict] "
        "[--diff-fidelity] [--allow-skip <reason>] [--json]",
        "dao couple-check --staged --strict  |  dao couple-check --base A..B --diff-fidelity --json"},
+      {"major-gate-check", NULL,
+       "dao major-gate-check --repo <dir> --mode <merge|install|push> [--policy-root <dir>] "
+       "[--target-branch <br>] [--source-branch <br>] [--boss-major-approval <S-ID>] [--host-prod] [--json]",
+       "dao major-gate-check --repo . --mode install --host-prod --json"},
+      {"check-prose", NULL,
+       "dao check-prose [--file <p>|--text <s>|--stdin|--templates] [--mode report|template] "
+       "[--release-context] [--strict] [--dict <toml>] [--json]",
+       "dao check-prose --templates --strict  |  dao check-prose --text \"...\" --strict --json"},
+      {"preflight", NULL,
+       "dao preflight [task=<T> [tier=...] [doubles=...] [outputs=...] [--neg-proof <s>] | --cards <csv>] [--json]",
+       "dao preflight task=T1230-... --neg-proof \"invalid input rejected\"  |  dao preflight --cards a,b"},
       {"init-flow", NULL,
        "dao [--root <dir>] init-flow <flow-name> [--title \"<中文名>\"] "
        "[--roles \"角色1,角色2,...\"] [--force] [--json]",
@@ -3870,6 +3885,47 @@ static int dao__dispatch_subcmd(dm_io dao__cli_opt_st *pstOpt, dm_in const char 
   {
     return dao__cmd_lock_status(pstOpt, pcRoot);
   }
+  if (0 == strcmp(pcSub, "preflight"))
+  {
+    return dao_lock_cli_preflight(pcRoot, pcFlow, pstOpt->bJson, iRest - 1, ppcRest + 1);
+  }
+  if (0 == strcmp(pcSub, "self-audit"))
+  {
+    const char *pcUseFlow = pcFlow;
+    uint32 u32WinH = 168u;
+    bool_t bAll = DM_FALSE;
+    bool_t bFailP0 = DM_FALSE;
+    bool_t bJson = pstOpt->bJson;
+    for (iIdx = 1; iIdx < iRest; iIdx++)
+    {
+      const char *pcA = ppcRest[iIdx];
+      if (0 == strcmp(pcA, "--all-flows"))
+      {
+        bAll = DM_TRUE;
+      }
+      else if ((0 == strcmp(pcA, "--flow")) && (iIdx + 1 < iRest))
+      {
+        pcUseFlow = ppcRest[++iIdx];
+      }
+      else if ((0 == strcmp(pcA, "--window-hours")) && (iIdx + 1 < iRest))
+      {
+        unsigned long uParsed = strtoul(ppcRest[++iIdx], NULL, 10);
+        if (uParsed >= 1ul)
+        {
+          u32WinH = (uint32)uParsed;
+        }
+      }
+      else if (0 == strcmp(pcA, "--fail-on-p0"))
+      {
+        bFailP0 = DM_TRUE;
+      }
+      else if (0 == strcmp(pcA, "--json"))
+      {
+        bJson = DM_TRUE;
+      }
+    }
+    return dao_self_audit_cli(pcRoot, pcUseFlow, u32WinH, bAll, bFailP0, bJson);
+  }
   if (0 == strcmp(pcSub, "inject-agents"))
   {
     return dao__cmd_inject_agents(pstOpt, iRest - 1, ppcRest + 1);
@@ -3895,6 +3951,39 @@ static int dao__dispatch_subcmd(dm_io dao__cli_opt_st *pstOpt, dm_in const char 
     return dao__cmd_view(pstOpt, pcRoot, pcFlow, iRest - 1, ppcRest + 1);
   }
   return dao__cmd_tool(pstOpt, pcRoot, pcFlow, iRest, ppcRest);
+}
+
+static int dao__cmd_major_gate_check(dm_in const dao__cli_opt_st *pstOpt, dm_in int iArgc,
+                                     dm_in char **ppcArgv)
+{
+  dao_major_gate_opt_st stO; dao_major_gate_res_st stR; dao_error_st stE;
+  bool_t bJson = pstOpt->bJson;
+  memset(&stO, 0, sizeof(stO)); stO.pcRepo = pstOpt->pcRoot;
+  for (int i = 0; i < iArgc; i++) {
+    const char *pcA = ppcArgv[i];
+    if ((0 == strcmp(pcA, "--repo")) && (i + 1 < iArgc)) stO.pcRepo = ppcArgv[++i];
+    else if ((0 == strcmp(pcA, "--policy-root")) && (i + 1 < iArgc)) stO.pcPolicyRoot = ppcArgv[++i];
+    else if ((0 == strcmp(pcA, "--mode")) && (i + 1 < iArgc)) { const char *m = ppcArgv[++i]; stO.eMode = (0 == strcmp(m, "install")) ? DAO_MAJOR_MODE_INSTALL : ((0 == strcmp(m, "push")) ? DAO_MAJOR_MODE_PUSH : DAO_MAJOR_MODE_MERGE); }
+    else if ((0 == strcmp(pcA, "--target-branch")) && (i + 1 < iArgc)) stO.pcTargetBranch = ppcArgv[++i];
+    else if ((0 == strcmp(pcA, "--source-branch")) && (i + 1 < iArgc)) stO.pcSourceBranch = ppcArgv[++i];
+    else if ((0 == strcmp(pcA, "--target-major")) && (i + 1 < iArgc)) stO.iTargetMajorHint = (int)strtol(ppcArgv[++i], NULL, 10);
+    else if ((0 == strcmp(pcA, "--source-major")) && (i + 1 < iArgc)) stO.iSourceMajorHint = (int)strtol(ppcArgv[++i], NULL, 10);
+    else if ((0 == strcmp(pcA, "--boss-major-approval")) && (i + 1 < iArgc)) stO.pcApprovalRef = ppcArgv[++i];
+    else if (0 == strcmp(pcA, "--host-prod")) stO.bTouchesHostProd = DM_TRUE;
+    else if (0 == strcmp(pcA, "--json")) bJson = DM_TRUE;
+  }
+  dao_err_clear(&stE);
+  if (DAO_ERR_OK != dao_major_gate_check(&stO, &stR, &stE)) { fprintf(stderr, "error: %s\n", stE.acMessage); return 2; }
+  if (DM_TRUE == bJson) {
+    dao_sb_st stOut; dao_json_st *pstJ = dao_json_new_obj(); dao_sb_init(&stOut);
+    dao_jset_bool(pstJ, "ok", stR.bAllowed); dao_jset_bool(pstJ, "cross_major", stR.bCrossMajor);
+    dao_jset_int(pstJ, "target_major", stR.iTargetMajor); dao_jset_int(pstJ, "source_major", stR.iSourceMajor);
+    dao_jset_str(pstJ, "error_code", stR.acErrorCode); dao_jset_str(pstJ, "detail", stR.acDetail); dao_jset_str(pstJ, "fix_hint", stR.acFixHint);
+    (void)dao_json_serialize(pstJ, DM_FALSE, &stOut); puts((NULL != stOut.pcData) ? stOut.pcData : "{}");
+    dao_json_free(pstJ); dao_sb_free(&stOut);
+  } else if (DM_TRUE == stR.bAllowed) printf("ALLOW v%d->v%d: %s\n", stR.iSourceMajor, stR.iTargetMajor, stR.acDetail);
+  else fprintf(stderr, "BLOCK %s: %s\nfix: %s\n", stR.acErrorCode, stR.acDetail, stR.acFixHint);
+  return (DM_TRUE == stR.bAllowed) ? 0 : 1;
 }
 
 static int dao__main_run(dm_in int iArgc, dm_in char **ppcArgv)
@@ -3956,6 +4045,18 @@ static int dao__main_run(dm_in int iArgc, dm_in char **ppcArgv)
   if (0 == strcmp(ppcRest[0], "oss-check"))
   {
     iRc = dao__cmd_oss_check_early(&stOpt, iRest - 1, ppcRest + 1);
+    dao_mem_free((void *)ppcRest);
+    return iRc;
+  }
+  if (0 == strcmp(ppcRest[0], "major-gate-check"))
+  {
+    iRc = dao__cmd_major_gate_check(&stOpt, iRest - 1, ppcRest + 1);
+    dao_mem_free((void *)ppcRest);
+    return iRc;
+  }
+  if (0 == strcmp(ppcRest[0], "check-prose"))
+  {
+    iRc = dao_lock_cli_check_prose(stOpt.pcRoot, stOpt.bJson, iRest - 1, ppcRest + 1);
     dao_mem_free((void *)ppcRest);
     return iRc;
   }

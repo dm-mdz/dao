@@ -1,6 +1,7 @@
 ---
 id: shu-classical-quote-package
 layer: 术
+mode: 固定
 title: 原文卡：引用原文用一套固定的引文包装，和现代案例一眼分开
 parent: [fa-picture-making]
 uses: [qi-cards-and-charts, qi-text-motion]

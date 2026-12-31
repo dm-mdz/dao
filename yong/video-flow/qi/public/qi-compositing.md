@@ -1,6 +1,7 @@
 ---
 id: qi-compositing
 layer: 器
+mode: 固定
 title: 抠像分层与视效：把字放到人物后面、多层合成、遮罩、跟踪、擦除
 parent: [shu-motion-compositing]
 uses: [qi-text-motion, qi-cards-and-charts, qi-qa]
@@ -14,8 +15,8 @@ preconditions:
   - gpu_python 环境和 SAM2.1 本地权重就绪；显卡空闲（配音没在跑）
   - 做视效时 AE 已装好
 lifecycle: 在用
-version: 4
-derived_from: qi-compositing v3；沉淀内容寻址持久遮罩缓存（source_sha256+model_id、SHA-256 回读与原子硬链复用）契约
+version: 5
+derived_from: qi-compositing v4；v5 补 mode: 固定、将 hfz45/kwsub.py C 做法下沉至做法·二并补做法·五 AI 绿幕/原生 RGBA 拆件核验，清单重构为 4 条全合成通用内核消除全卡 high_na
 ---
 # qi-compositing 抠像分层与视效
 
@@ -27,12 +28,10 @@ derived_from: qi-compositing v3；沉淀内容寻址持久遮罩缓存（source_
 
 ## 执行清单
 
-1. 用 `matte.py` 抠人物遮罩，面积跳变 `>0.02` 提示即抽帧看边缘
-2. `KW_LAYOUT=C` 跑 `kwsub.py` 把关键词放到人物后面
-3. 查每处 `hidden_max`，`>10%` 的按整段人物边缘重排或加 `kw_out`
-4. 日志出现 `kwc failed, fallback to A` 写入报告
-5. 抽帧查手有没有被丢掉、头发/帽子/衣服边缘是否闪烁
-6. 擦除后逐帧查纹理游动；查黑边（预乘）、跟踪漂移并用 `video_cadence.py` 查帧率
+1. 核遮罩/Alpha 通道主体内部 `alpha=255` 且面积无异常跳变闪烁（Track 1 主持人后置关键词按做法·二，AI 绿幕或原生 RGBA 透明拆件按做法·五）
+2. 抽帧核查手部、发丝、衣帽边缘有无丢手、绿溢残色或预乘黑边，透明合成层在双底色上复核
+3. 核查跟踪漂移、前景遮挡（如 `hidden_max` 越界或回退 A 做法写报告）及擦除区有无纹理游动
+4. 导出后用 `video_cadence.py` 验帧率与重复帧，共用遮罩优先命中内容寻址缓存
 
 ## AI 做不到的
 
@@ -51,7 +50,7 @@ derived_from: qi-compositing v3；沉淀内容寻址持久遮罩缓存（source_
 | 达芬奇魔术遮罩 / 跟踪器（自动 Roto，吃资源） | 界面 / 接口（待核实） | 少量镜头留主线 |
 | AE Roto 笔刷 | Higgsfield / 界面 | 个别难镜头精修 |
 
-### 二、主持人关键词抠像分层（C 做法）：`matte.py` + `kwsub.py`
+### 二、主持人后置关键词 Track 1 参考实现（C 做法：`matte.py` + `kwsub.py`）
 
 不加轨：将人物遮罩乘进关键词透明度（`字不透明度 × (1 − 人物遮罩)`），输出仍在 V2 一条叠层（字号/对称/字数差/离头距离属频道参数，见势层风格版本）。
 
@@ -88,6 +87,11 @@ KW_LAYOUT=C gpu_python tools_root/hfz45/kwsub.py <工程> <ver>
 - **视效**：默认 AE 做成片段进达芬奇；去原字幕/台标默认裁切，裁切丢主体才做擦除（如内容识别填充），擦除后逐帧查纹理游动。
 - **检查**：边缘/预乘黑边（AE 导 ProRes 4444 核直通/预乘）/跟踪漂移；C 做法看 `hidden_max`（`subcheck` 报 `>10%`）；头发/帽子/衣服边缘是否闪；`engine_root/tools/qa/video_cadence.py` 查帧率与重复帧；人物层抽 3 时刻叠原画面验无错位。
 - **已知坑**：抠像占显卡不与配音并行（`qi-voice`）；预乘设置错出黑边。
+
+### 五、AI 绿幕 `#00FF00` 抠像色溢与原生 RGBA 透明拆件核验
+
+- **原生 RGBA 透明拆件/像素精灵优先**：像素风与 2D 拆件直接消费原生 4 通道 RGBA 资产，**严禁强转 `#00FF00` 绿幕再做去绿溢**（会损毁 1px 像素边缘与绿色道具）；核查主体内部 `alpha=255`、背景 `alpha=0`、无半透明黑边。
+- **AI 绿幕 `#00FF00` 抠像核验**：非像素 AI 视频绿幕循环素材去绿溢转 RGBA 后，须在深浅双底色上逐帧抽查主体 `alpha=255`、发丝/肢体边缘 0 绿溢残色与 0 闪烁，24fps AI 源先去重再 conform 至 30fps（协同代码编排见 `qi-code-mg`）。
 
 ## 做到什么算好
 

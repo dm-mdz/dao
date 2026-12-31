@@ -1,6 +1,7 @@
 ---
 id: qi-listening-proxy
 layer: 器
+mode: 固定
 title: 读音检查与听检代理：原生直听为主，ASR、拼音与声学手段作为精确辅助门禁与纯文本模型降级代理
 parent: [shu-pronunciation-erhua]
 uses: [qi-qa, qi-voice-edit, fa-pronunciation-review]
@@ -14,20 +15,17 @@ preconditions:
   - 具备分段 .m4a 原生直听能力，且读音环境 pron_python 可用（FunASR、parselmouth）
   - 交用户的条数上限已按 fa-pronunciation-review 定
 lifecycle: 在用
-version: 3
-derived_from: qi-listening-proxy v1；v2（DAO-067）升级为全模态分段直听为主+客观硬门禁辅助兜底；v3（DAO-077）挂载 script_reading.py 6 项机械门禁
+version: 4
+derived_from: qi-listening-proxy v3；v4 补 mode: 固定、将 S3 script_reading.py 归入做法阶段表消除 high_na，并补读工具 >5MB 原片 MP4 禁直读防内置盘临时缓存膨胀硬规
 ---
 # qi-listening-proxy 读音检查与听检代理
 
 ## 执行清单
 
-1. 写稿阶段用 `pron_python` 跑 `script_reading.py` 列读音候选，交审前跑 `--verify-table --strict` 过 6 项门禁
-2. 旁白/成片音轨转轻量 `.m4a` 按 `1.5–2` 分钟切段 100% 原生直听（纯文本模型降级跳过此步并明标）
-3. 跑 `asr.py` 出逐字时间和 `check_<ver>.json`
-4. 每类疑点用「原生直听 + 客观手段」（或纯文本降级用两种独立客观手段）交叉，都判没问题才由 AI 定
-5. 返工候选用 `pickredo.py` 比较；插值字不当精确锚点，卡在上面的先直听核对
-6. 每条疑点写结论：改了 / 误报（写所用手段）/ 交用户
-7. 在证据记录记本期命中率
+1. 按当前阶段执行做法阶段表（S3 写稿走 `script_reading.py` + `--verify-table --strict`；S5/S7 听检将音轨转 `≤1.5 MB` `64k` `.m4a` 按 `1.5–2` 分钟切段落 `${LOCAL_WORK_ROOT}` 100% 原生直听，严禁对 `>5 MB` 原片 `.mp4` 直接调视觉读工具）
+2. S5/S7 听检跑 `asr.py` 出逐字时间与 `check_<ver>.json`（插值字不当精确锚点，卡在上面先直听核对；返工候选按做法用 `pickredo.py` 比较）
+3. 每类疑点用「原生直听 + 客观手段」（或纯文本降级用两种独立客观手段）交叉验证，均判没问题才由 AI 定
+4. 每条疑点写清结论（改了 / 误报及手段 / 交用户）并在证据记录记本期命中率
 
 ## 做法
 
@@ -59,8 +57,19 @@ derived_from: qi-listening-proxy v1；v2（DAO-067）升级为全模态分段直
 
 `check_<ver>.json` 的四类：**P** 拼音不同（按上下文取原稿拼音对转写字拼音，同音字不报；含漏读、多读）；**A** 转写多出原稿没有的“儿”；**A2** 原稿写了“儿”没听到；**C** 同字 F3 比较（风险字“对会头事门货点块边样玩活花味好空”，出现 ≥3 次时，字段后 60% 的 F3 低谷比该字中位数低 15% 以上且 <2100 Hz）。
 
+**阶段路由表**
+
+| 阶段 | 必做工序 |
+| --- | --- |
+| **S3 写稿定读音** | 用 `pron_python` 跑 `script_reading.py` 列读音候选，交审前跑 `--verify-table --strict` 过 6 项门禁 |
+| **S5/S7 配音与成片听检** | 音轨切 `≤1.5 MB` `64k` `.m4a`（每 `1.5–2` 分钟）落 `${LOCAL_WORK_ROOT}` 100% 原生直听（纯文本降级标明）+ `asr.py` 客观交叉；返工走 `pickredo.py` |
+
+**媒体直读体积硬红线**：严禁直接对 `>5 MB` 原始 `.mp4` 调用视觉/文件读工具（防止内置盘临时媒体缓存失控膨胀）；视频抽看一律改用 `${LOCAL_WORK_ROOT}` 下 `≤2–3 MB` 的 `360p/480p` 代理窗或 JPG 关键帧/联系表，听检一律用 `≤1.5 MB` `64k` `.m4a` 分段。
+
 **引擎工具（engine_root/tools/qa）**
-- `script_reading.py --script 稿.md [--verify-table 读音表.md] [--table-section 正则] [--prev-json 上版.json | --expect-script-sha 指纹] [--allow-latin 词表] [--fail-on all|...] [--strict] [--no-pypinyin] [--md 报告.md] [--json 报告.json]`（需 `pron_python` 的 `pypinyin`；缺失默认 `exit 2` 防静默漏查，离线表校验可显式 `--no-pypinyin`）：写稿候选扫描（含同稿双读提升与高危多音构式）+ 6 项确定性门禁（`GHOST_TERM`/`WRONG_PARAGRAPH`/`MISSING_PARAGRAPH`/`UNCOVERED_MULTI_READING`/`NON_ZH_TTS_LEAK`/`STALE_SCRIPT_HASH`，违规 `exit 1`）。
+- `script_reading.py`（需 `pron_python` 的 `pypinyin`；缺失默认 `exit 2` 防静默漏查，离线表校验可显式 `--no-pypinyin`）：
+  `script_reading.py --script 稿.md [--verify-table 读音表.md] [--table-section 正则] [--prev-json 上版.json | --expect-script-sha 指纹] [--allow-latin 词表] [--fail-on all|...] [--strict] [--md 报告.md] [--json 报告.json]`
+  覆盖写稿候选扫描（含同稿双读提升与高危多音构式）+ 6 项确定性门禁（`GHOST_TERM`/`WRONG_PARAGRAPH`/`MISSING_PARAGRAPH`/`UNCOVERED_MULTI_READING`/`NON_ZH_TTS_LEAK`/`STALE_SCRIPT_HASH`，违规 `exit 1`）。
 - `pronunciation_check.py --script 稿.txt --audio 旁白.wav`（用 `pron_python`）：FunASR 逐字转写对原稿、按上下文比拼音；儿化用转写多出的“儿”加 F3 声学；文本风险组合；读音候选再用 Whisper 第二次转写交叉。首次约 2 分钟（含下载模型 1.1 GB），之后约 40 秒 / 15 秒旁白。
 
 **已知坑**
@@ -94,7 +103,7 @@ derived_from: qi-listening-proxy v1；v2（DAO-067）升级为全模态分段直
 
 ## 原则
 
-优先全模态分段 `.m4a` 原生直听并叠加独立客观手段交叉（纯文本模型降级用两种客观手段），都判“没问题”才由 AI 定；一种手段漏判过就降分并补一种手段；转写结果和原稿相同，不能单独当读音正确的证据。
+优先全模态分段 `.m4a` 原生直听并叠加独立客观手段交叉（纯文本模型降级用两种客观手段），都判“没问题”才由 AI 定；一种手段漏判过就降分并补一种手段；转写结果和原稿相同，不能单独当读音正确的证据；严禁对 `>5 MB` 原始 `.mp4` 直接调视觉读工具，一律使用 `${LOCAL_WORK_ROOT}` 下轻量代理窗/JPG 联系表与 `≤1.5 MB` `64k` `.m4a` 分段。
 
 ## AI 做不到的
 

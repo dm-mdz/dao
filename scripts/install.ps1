@@ -17,6 +17,8 @@ param(
   [switch]$SkipDaoVideoTests,
   [switch]$NoDoctor,
   [switch]$NoVars,
+  [switch]$SkipHostSync,
+  [string]$BossMajorApproval = "",
   [string]$BinDir = (Join-Path $env:USERPROFILE ".local\bin"),
   [string]$BuildDir = "",
   [string]$DaoCodeBuildDir = "",
@@ -57,6 +59,267 @@ if (-not (Test-Path (Join-Path $CodeFlowDir "config.toml")) -or
   throw "[dao install] Missing baseline flow yong/code-flow (config.toml or skill/code-flow/SKILL.md)."
 }
 Write-Host "[dao install] Baseline flow ready: $CodeFlowDir"
+
+# 0a. DAO-189 Gate 1b: Major-version main-line protection (MUST run BEFORE Step 0b -PrebuiltBin!)
+function Get-DaoMajorFromBranch {
+  param([string]$BranchName)
+  if ([string]::IsNullOrWhiteSpace($BranchName)) { return 0 }
+  $clean = $BranchName -replace '^(refs/heads/|refs/remotes/origin/|origin/)', ''
+  if ($clean -match '(?:^|[-/._])v([0-9]+)(?:$|[-/._])') {
+    return [int]$Matches[1]
+  }
+  return 0
+}
+
+function Get-DaoMajorFromConfig {
+  param([string]$CfgPath)
+  if (-not (Test-Path -LiteralPath $CfgPath -PathType Leaf)) { return 0 }
+  $maj = 0
+  $inRel = $false
+  foreach ($rawLine in (Get-Content -LiteralPath $CfgPath -Encoding UTF8)) {
+    $line = ($rawLine -replace '#.*$', '').Trim()
+    if ([string]::IsNullOrWhiteSpace($line)) { continue }
+    if ($line -match '^\[([^\]]+)\]$') {
+      $inRel = ($Matches[1].Trim() -eq 'release')
+      continue
+    }
+    if ($line -match '^card_format\s*=\s*["'']json["'']$') {
+      if ($maj -lt 6) { $maj = 6 }
+    }
+    if ($inRel -and ($line -match '^major_line\s*=\s*([0-9]+)$')) {
+      $val = [int]$Matches[1]
+      if ($val -gt $maj) { $maj = $val }
+    }
+  }
+  return $maj
+}
+
+function Get-DaoCmakeMajor {
+  param([string]$CmakePath)
+  if (-not (Test-Path -LiteralPath $CmakePath -PathType Leaf)) { return -1 }
+  $txt = Get-Content -LiteralPath $CmakePath -Raw -Encoding UTF8
+  if ($txt -match '(?s)project\s*\(\s*dao\b[^)]*\bVERSION\s+([0-9]+)\.') {
+    return [int]$Matches[1]
+  }
+  return -1
+}
+
+function Get-DaoVersionFileMajor {
+  param([string]$VerPath)
+  if (-not (Test-Path -LiteralPath $VerPath -PathType Leaf)) { return -1 }
+  $txt = (Get-Content -LiteralPath $VerPath -Raw -Encoding UTF8).Trim()
+  if ($txt -match '^v?([0-9]+)\.') {
+    return [int]$Matches[1]
+  }
+  return -1
+}
+
+function Resolve-PrimaryPolicyRoot {
+  param([string]$FallbackRoot)
+  if (Get-Command git -ErrorAction SilentlyContinue) {
+    $wtLines = @(& git -C $FallbackRoot worktree list --porcelain 2>$null)
+    if ($LASTEXITCODE -eq 0) {
+      foreach ($ln in $wtLines) {
+        if ($ln -match '^worktree\s+(.+)$') {
+          return $Matches[1].Trim()
+        }
+      }
+    }
+  }
+  return $FallbackRoot
+}
+
+function Read-HostBaseline {
+  param([string]$Path)
+  $res = @{ Major = 0; PolicyRoot = "" }
+  if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return $res }
+  foreach ($rawLine in (Get-Content -LiteralPath $Path -Encoding UTF8)) {
+    $line = ($rawLine -replace '#.*$', '').Trim()
+    if ($line -match '^HOST_MAJOR=([0-9]+)$') {
+      $res.Major = [int]$Matches[1]
+    } elseif ($line -match '^HOST_POLICY_ROOT=(.+)$') {
+      $res.PolicyRoot = $Matches[1].Trim()
+    }
+  }
+  return $res
+}
+
+function Get-HostInstalledMajorFromBin {
+  param([string]$DaoBin)
+  if (-not (Test-Path -LiteralPath $DaoBin -PathType Leaf)) { return 0 }
+  $PrevEap = $ErrorActionPreference
+  try {
+    $ErrorActionPreference = "Continue"
+    & $DaoBin help route-render *> $null
+    if ($LASTEXITCODE -eq 0) { return 6 }
+    return 5
+  } finally {
+    $ErrorActionPreference = $PrevEap
+  }
+}
+
+$TrustedDao = Join-Path $env:USERPROFILE ".local\bin\dao.exe"
+$HasTrustedDao = Test-Path -LiteralPath $TrustedDao -PathType Leaf
+$HostBaselineFile = Join-Path $env:USERPROFILE ".local\share\dao\host_baseline.env"
+$HostBaseline = Read-HostBaseline -Path $HostBaselineFile
+
+$PrimaryWt = Resolve-PrimaryPolicyRoot -FallbackRoot $RepoRoot
+$NormRepoRoot = [System.IO.Path]::GetFullPath($RepoRoot).TrimEnd('\', '/')
+$NormPrimaryWt = [System.IO.Path]::GetFullPath($PrimaryWt).TrimEnd('\', '/')
+$IsLinkedWorktree = -not [string]::Equals($NormPrimaryWt, $NormRepoRoot, [System.StringComparison]::OrdinalIgnoreCase)
+
+$CurBranch = ""
+if (Get-Command git -ErrorAction SilentlyContinue) {
+  $brOut = (& git -C $RepoRoot symbolic-ref --short HEAD 2>$null)
+  if ($LASTEXITCODE -eq 0 -and -not [string]::IsNullOrWhiteSpace($brOut)) {
+    $CurBranch = ([string]$brOut).Trim()
+  }
+}
+
+$PolicyRoot = ""
+$HasIndependentPolicyRoot = $false
+$TargetMajor = 0
+
+if ($IsLinkedWorktree) {
+  $PolicyRoot = $PrimaryWt
+  $HasIndependentPolicyRoot = $true
+  $PolicyBranch = ""
+  if (Get-Command git -ErrorAction SilentlyContinue) {
+    $pBrOut = (& git -C $PolicyRoot symbolic-ref --short HEAD 2>$null)
+    if ($LASTEXITCODE -eq 0 -and -not [string]::IsNullOrWhiteSpace($pBrOut)) {
+      $PolicyBranch = ([string]$pBrOut).Trim()
+    }
+  }
+  $TargetMajor = Get-DaoMajorFromConfig -CfgPath (Join-Path $PolicyRoot "ti\config.toml")
+  if ($TargetMajor -le 0) { $TargetMajor = Get-DaoMajorFromBranch -BranchName $PolicyBranch }
+  if ($TargetMajor -le 0) { $TargetMajor = 5 }
+  if ($HasTrustedDao -and ($HostBaseline.Major -gt 0) -and ($HostBaseline.Major -lt $TargetMajor)) {
+    $TargetMajor = $HostBaseline.Major
+  }
+} else {
+  # Standalone non-worktree checkout: NEVER self-bootstrap target major from candidate repo!
+  $CandPolicyRoots = @()
+  if (-not [string]::IsNullOrWhiteSpace($env:DAO_HOST_POLICY_ROOT)) {
+    $CandPolicyRoots += $env:DAO_HOST_POLICY_ROOT.Trim()
+  }
+  if (-not [string]::IsNullOrWhiteSpace($HostBaseline.PolicyRoot)) {
+    $CandPolicyRoots += $HostBaseline.PolicyRoot
+  }
+  foreach ($cpr in $CandPolicyRoots) {
+    if ((Test-Path -LiteralPath (Join-Path $cpr "ti\config.toml") -PathType Leaf)) {
+      $normCpr = [System.IO.Path]::GetFullPath($cpr).TrimEnd('\', '/')
+      if (-not [string]::Equals($normCpr, $NormRepoRoot, [System.StringComparison]::OrdinalIgnoreCase)) {
+        $PolicyRoot = $cpr
+        $HasIndependentPolicyRoot = $true
+        break
+      }
+    }
+  }
+  if ($HostBaseline.Major -gt 0) {
+    $TargetMajor = $HostBaseline.Major
+  } elseif ($HasIndependentPolicyRoot) {
+    $PolicyBranch = ""
+    if (Get-Command git -ErrorAction SilentlyContinue) {
+      $pBrOut = (& git -C $PolicyRoot symbolic-ref --short HEAD 2>$null)
+      if ($LASTEXITCODE -eq 0 -and -not [string]::IsNullOrWhiteSpace($pBrOut)) {
+        $PolicyBranch = ([string]$pBrOut).Trim()
+      }
+    }
+    $TargetMajor = Get-DaoMajorFromConfig -CfgPath (Join-Path $PolicyRoot "ti\config.toml")
+    if ($TargetMajor -le 0) { $TargetMajor = Get-DaoMajorFromBranch -BranchName $PolicyBranch }
+    if ($TargetMajor -le 0) { $TargetMajor = 5 }
+  } elseif ($HasTrustedDao) {
+    $TargetMajor = Get-HostInstalledMajorFromBin -DaoBin $TrustedDao
+  } else {
+    $TargetMajor = 5
+  }
+}
+
+$SrcMajor = Get-DaoMajorFromBranch -BranchName $CurBranch
+$SrcCfgMajor = Get-DaoMajorFromConfig -CfgPath (Join-Path $RepoRoot "ti\config.toml")
+if ($SrcCfgMajor -gt $SrcMajor) { $SrcMajor = $SrcCfgMajor }
+
+$SrcCmakeMaj = Get-DaoCmakeMajor -CmakePath (Join-Path $RepoRoot "ti\qi\public\dao-c\CMakeLists.txt")
+$SrcVerMaj = Get-DaoVersionFileMajor -VerPath (Join-Path $RepoRoot "VERSION")
+if ($HasIndependentPolicyRoot) {
+  $PolCmakeMaj = Get-DaoCmakeMajor -CmakePath (Join-Path $PolicyRoot "ti\qi\public\dao-c\CMakeLists.txt")
+  if (($PolCmakeMaj -ge 0) -and ($SrcCmakeMaj -gt $PolCmakeMaj) -and ($SrcMajor -le $TargetMajor)) {
+    $SrcMajor = $TargetMajor + 1
+  }
+  $PolVerMaj = Get-DaoVersionFileMajor -VerPath (Join-Path $PolicyRoot "VERSION")
+  if (($PolVerMaj -ge 0) -and ($SrcVerMaj -gt $PolVerMaj) -and ($SrcMajor -le $TargetMajor)) {
+    $SrcMajor = $TargetMajor + 1
+  }
+} else {
+  if ((($SrcCmakeMaj -gt 0) -or ($SrcVerMaj -gt 0)) -and ($TargetMajor -le 5) -and ($SrcMajor -le $TargetMajor)) {
+    $SrcMajor = $TargetMajor + 1
+  }
+}
+
+$CandidateMajor = if ($SrcMajor -gt 0) { $SrcMajor } else { 5 }
+
+$NormBinDir = [System.IO.Path]::GetFullPath($BinDir).TrimEnd('\', '/')
+$IsDefaultHostBin = $false
+$HostBinRoots = @((Join-Path $env:USERPROFILE ".local\bin"))
+if (-not [string]::IsNullOrWhiteSpace($env:HOME)) {
+  $HostBinRoots += (Join-Path $env:HOME ".local\bin")
+}
+foreach ($hbr in $HostBinRoots) {
+  $normHbr = [System.IO.Path]::GetFullPath($hbr).TrimEnd('\', '/')
+  if ([string]::Equals($NormBinDir, $normHbr, [System.StringComparison]::OrdinalIgnoreCase) -or
+      $NormBinDir.StartsWith("$normHbr\", [System.StringComparison]::OrdinalIgnoreCase)) {
+    $IsDefaultHostBin = $true
+    break
+  }
+}
+
+$IsHostProd = $IsDefaultHostBin -or (-not $SkipHostSync)
+$IsNonMainMajor = ($SrcMajor -gt $TargetMajor)
+if ($IsHostProd -and $IsNonMainMajor) {
+  # Pin host-trusted binary ONLY; NEVER fall back to candidate repo/worktree or -PrebuiltBin!
+  $ApprovalRef = if (-not [string]::IsNullOrWhiteSpace($BossMajorApproval)) {
+    $BossMajorApproval.Trim()
+  } elseif (-not [string]::IsNullOrWhiteSpace($env:DAO_BOSS_MAJOR_APPROVAL)) {
+    $env:DAO_BOSS_MAJOR_APPROVAL.Trim()
+  } else {
+    ""
+  }
+  $DisplayPolicyRoot = if ($HasIndependentPolicyRoot) { $PolicyRoot } else { "<primary_v${TargetMajor}_repo>" }
+  $FixHint = "Record Boss settled S-ID containing MAJOR_PROMOTE_APPROVAL:v$TargetMajor->v$SrcMajor in primary repo ($DisplayPolicyRoot) and pass -BossMajorApproval <S-ID> (with DAO_HOST_POLICY_ROOT set for standalone clones), or stage isolated with -BinDir <tmp> -SkipHostSync -NoVars -NoDoctor."
+  if (-not $HasTrustedDao) {
+    throw "[dao install] ERR_MAJOR_PROMOTION_UNAPPROVED: host-trusted binary missing at $TrustedDao (fail-closed; candidate/prebuilt binaries are untrusted for major v$SrcMajor -> v$TargetMajor host install).`n[dao install] fix_hint: $FixHint"
+  }
+  if (-not $HasIndependentPolicyRoot) {
+    throw "[dao install] ERR_MAJOR_PROMOTION_UNAPPROVED: standalone cross-major clone (v$SrcMajor -> host v$TargetMajor) has no independent host policy-root (cannot self-verify Boss approval against candidate repo $RepoRoot).`n[dao install] fix_hint: $FixHint"
+  }
+  & $TrustedDao help major-gate-check *> $null
+  if ($LASTEXITCODE -ne 0) {
+    throw "[dao install] ERR_MAJOR_PROMOTION_UNAPPROVED: host-trusted binary $TrustedDao lacks 'major-gate-check' (fail-closed for major v$SrcMajor -> v$TargetMajor host install).`n[dao install] fix_hint: $FixHint"
+  }
+  $GateArgs = @(
+    "major-gate-check",
+    "--repo", $RepoRoot,
+    "--policy-root", $PolicyRoot,
+    "--mode", "install",
+    "--target-branch", "dao-v$TargetMajor",
+    "--target-major", "$TargetMajor",
+    "--source-major", "$SrcMajor",
+    "--host-prod"
+  )
+  if (-not [string]::IsNullOrWhiteSpace($CurBranch)) {
+    $GateArgs += @("--source-branch", $CurBranch)
+  }
+  if (-not [string]::IsNullOrWhiteSpace($ApprovalRef)) {
+    $GateArgs += @("--boss-major-approval", $ApprovalRef)
+  }
+  & $TrustedDao @GateArgs
+  if ($LASTEXITCODE -ne 0) {
+    throw "[dao install] ERR_MAJOR_PROMOTION_UNAPPROVED: blocked unapproved major-line host install (source v$SrcMajor -> target v$TargetMajor, policy_root=$PolicyRoot).`n[dao install] fix_hint: $FixHint"
+  }
+  Write-Host "[dao install] Major-version promotion gate PASSED (v$TargetMajor -> v$SrcMajor, approval=$ApprovalRef)."
+} elseif ($IsNonMainMajor) {
+  Write-Host "[dao install] Isolated staging mode (-BinDir=$BinDir, -SkipHostSync): skipping host-production major gate (0 host files will be modified)."
+}
 
 # 0b. Optional build-once SHA-256 verified prebuilt binary reuse
 $HasPrebuiltBin = -not [string]::IsNullOrWhiteSpace($PrebuiltBin)
@@ -329,64 +592,68 @@ if ($HasDaoVideo) {
 }
 
 # 3. Raw-byte sync of all skill sets & all 5 SG4 host SKILL.md targets BEFORE CTest (prevents SG4 deadlock)
-$SkillSources = @(
-  @{ Name = "dao";        Src = (Join-Path $RepoRoot "ti\skill\dao\SKILL.md") },
-  @{ Name = "code-flow";  Src = (Join-Path $RepoRoot "yong\code-flow\skill\code-flow\SKILL.md") },
-  @{ Name = "video-flow"; Src = (Join-Path $RepoRoot "yong\video-flow\skill\video-flow\SKILL.md") },
-  @{ Name = "novel-flow"; Src = (Join-Path $RepoRoot "yong\novel-flow\skill\novel-flow\SKILL.md") },
-  @{ Name = "theme-flow"; Src = (Join-Path $RepoRoot "yong\theme-flow\skill\theme-flow\SKILL.md") },
-  @{ Name = "ops-flow";   Src = (Join-Path $RepoRoot "yong\ops-flow\skill\ops-flow\SKILL.md") }
-)
+if ($SkipHostSync) {
+  Write-Host "[dao install] Skipped host SKILL.md sync (-SkipHostSync)."
+} else {
+  $SkillSources = @(
+    @{ Name = "dao";        Src = (Join-Path $RepoRoot "ti\skill\dao\SKILL.md") },
+    @{ Name = "code-flow";  Src = (Join-Path $RepoRoot "yong\code-flow\skill\code-flow\SKILL.md") },
+    @{ Name = "video-flow"; Src = (Join-Path $RepoRoot "yong\video-flow\skill\video-flow\SKILL.md") },
+    @{ Name = "novel-flow"; Src = (Join-Path $RepoRoot "yong\novel-flow\skill\novel-flow\SKILL.md") },
+    @{ Name = "theme-flow"; Src = (Join-Path $RepoRoot "yong\theme-flow\skill\theme-flow\SKILL.md") },
+    @{ Name = "ops-flow";   Src = (Join-Path $RepoRoot "yong\ops-flow\skill\ops-flow\SKILL.md") }
+  )
 
-$HomeBases = @($env:USERPROFILE)
-if (-not [string]::IsNullOrWhiteSpace($env:HOME)) {
-  $normUserProfile = [System.IO.Path]::GetFullPath($env:USERPROFILE).TrimEnd('\', '/')
-  $normHome = [System.IO.Path]::GetFullPath($env:HOME).TrimEnd('\', '/')
-  if (-not [string]::Equals($normHome, $normUserProfile, [System.StringComparison]::OrdinalIgnoreCase)) {
-    $HomeBases += $normHome
-  }
-}
-
-$PrimarySkillRoots = @()
-foreach ($hb in $HomeBases) {
-  $PrimarySkillRoots += (Join-Path $hb ".gemini\config\plugins\dao\skills")
-  $PrimarySkillRoots += (Join-Path $hb ".codex\skills")
-  $PrimarySkillRoots += (Join-Path $hb ".claude\skills")
-}
-
-foreach ($root in $PrimarySkillRoots) {
-  foreach ($sk in $SkillSources) {
-    if (Test-Path -LiteralPath $sk.Src) {
-      $dstDir = Join-Path $root $sk.Name
-      if (-not (Test-Path -LiteralPath $dstDir)) {
-        New-Item -ItemType Directory -Path $dstDir -Force | Out-Null
-      }
-      Sync-SkillRaw -SourcePath $sk.Src -DestPath (Join-Path $dstDir "SKILL.md")
+  $HomeBases = @($env:USERPROFILE)
+  if (-not [string]::IsNullOrWhiteSpace($env:HOME)) {
+    $normUserProfile = [System.IO.Path]::GetFullPath($env:USERPROFILE).TrimEnd('\', '/')
+    $normHome = [System.IO.Path]::GetFullPath($env:HOME).TrimEnd('\', '/')
+    if (-not [string]::Equals($normHome, $normUserProfile, [System.StringComparison]::OrdinalIgnoreCase)) {
+      $HomeBases += $normHome
     }
   }
-}
 
-$DaoSkillSrc = Join-Path $RepoRoot "ti\skill\dao\SKILL.md"
-if (Test-Path -LiteralPath $DaoSkillSrc) {
-  $OptionalDaoSkillDirs = @()
+  $PrimarySkillRoots = @()
   foreach ($hb in $HomeBases) {
-    $OptionalDaoSkillDirs += (Join-Path $hb ".gemini\antigravity\skills")
-    $OptionalDaoSkillDirs += (Join-Path $hb ".config\opencode\skills")
-    $OptionalDaoSkillDirs += (Join-Path $hb ".agents\skills")
+    $PrimarySkillRoots += (Join-Path $hb ".gemini\config\plugins\dao\skills")
+    $PrimarySkillRoots += (Join-Path $hb ".codex\skills")
+    $PrimarySkillRoots += (Join-Path $hb ".claude\skills")
   }
-  $OptionalDaoSkillDirs += (Join-Path $RepoRoot ".agents\skills")
-  foreach ($optRoot in $OptionalDaoSkillDirs) {
-    $existingFile = Join-Path (Join-Path $optRoot "dao") "SKILL.md"
-    if ((Test-Path -LiteralPath $optRoot) -or (Test-Path -LiteralPath $existingFile)) {
-      $dstDir = Join-Path $optRoot "dao"
-      if (-not (Test-Path -LiteralPath $dstDir)) {
-        New-Item -ItemType Directory -Path $dstDir -Force | Out-Null
+
+  foreach ($root in $PrimarySkillRoots) {
+    foreach ($sk in $SkillSources) {
+      if (Test-Path -LiteralPath $sk.Src) {
+        $dstDir = Join-Path $root $sk.Name
+        if (-not (Test-Path -LiteralPath $dstDir)) {
+          New-Item -ItemType Directory -Path $dstDir -Force | Out-Null
+        }
+        Sync-SkillRaw -SourcePath $sk.Src -DestPath (Join-Path $dstDir "SKILL.md")
       }
-      Sync-SkillRaw -SourcePath $DaoSkillSrc -DestPath (Join-Path $dstDir "SKILL.md")
     }
   }
+
+  $DaoSkillSrc = Join-Path $RepoRoot "ti\skill\dao\SKILL.md"
+  if (Test-Path -LiteralPath $DaoSkillSrc) {
+    $OptionalDaoSkillDirs = @()
+    foreach ($hb in $HomeBases) {
+      $OptionalDaoSkillDirs += (Join-Path $hb ".gemini\antigravity\skills")
+      $OptionalDaoSkillDirs += (Join-Path $hb ".config\opencode\skills")
+      $OptionalDaoSkillDirs += (Join-Path $hb ".agents\skills")
+    }
+    $OptionalDaoSkillDirs += (Join-Path $RepoRoot ".agents\skills")
+    foreach ($optRoot in $OptionalDaoSkillDirs) {
+      $existingFile = Join-Path (Join-Path $optRoot "dao") "SKILL.md"
+      if ((Test-Path -LiteralPath $optRoot) -or (Test-Path -LiteralPath $existingFile)) {
+        $dstDir = Join-Path $optRoot "dao"
+        if (-not (Test-Path -LiteralPath $dstDir)) {
+          New-Item -ItemType Directory -Path $dstDir -Force | Out-Null
+        }
+        Sync-SkillRaw -SourcePath $DaoSkillSrc -DestPath (Join-Path $dstDir "SKILL.md")
+      }
+    }
+  }
+  Write-Host "[dao install] Synced SKILL.md (raw bytes) to all active host skill roots."
 }
-Write-Host "[dao install] Synced SKILL.md (raw bytes) to all active host skill roots."
 
 # 4. Run CTest gate AFTER syncing SKILL.md (SG4 safe) and BEFORE replacing installed binaries
 # Isolate CTest & dao check from caller agent-host session probe / flow / BotFlow env vars
@@ -498,6 +765,19 @@ if (Test-Path -LiteralPath $CuaBatchSrc) {
   Write-Host "[dao install] Atomically installed: $InstalledCuaBatch"
 }
 
+$HealthToolsDir = Join-Path (Split-Path -Parent $BinDir) "tools"
+foreach ($htName in @("project_health_audit.py", "project_health_checks.py")) {
+  $htSrc = Join-Path $RepoRoot "yong\code-flow\qi\public\tools\$htName"
+  if (Test-Path -LiteralPath $htSrc) {
+    if (-not (Test-Path -LiteralPath $HealthToolsDir)) {
+      New-Item -ItemType Directory -Path $HealthToolsDir -Force | Out-Null
+    }
+    $htDst = Join-Path $HealthToolsDir $htName
+    Install-FileAtomic -SourcePath $htSrc -DestPath $htDst
+    Write-Host "[dao install] Atomically installed: $htDst"
+  }
+}
+
 # 6. Check or bootstrap minimal host vars.json (never overwrites existing)
 $RawHost = if ($env:COMPUTERNAME) { $env:COMPUTERNAME } else { "LOCAL" }
 $UpperHost = ($RawHost.ToUpperInvariant() -replace '[^A-Z0-9_-]', '_').Trim('_')
@@ -547,39 +827,43 @@ Invoke-WithCleanDaoEnv {
   if ($LASTEXITCODE -ne 0) {
     throw "[dao install] dao check --all-flows failed (exit=$LASTEXITCODE)."
   }
-  $SyncJsonLines = @(& $InstalledDao inject-agents --sync-hosts --json)
-  if ($LASTEXITCODE -ne 0) {
-    $SyncRawErr = ($SyncJsonLines -join "`n")
-    if (-not [string]::IsNullOrWhiteSpace($SyncRawErr)) {
-      Write-Host $SyncRawErr
+  if ($SkipHostSync) {
+    Write-Host "[dao install] Skipped host AGENTS.md sync/audit (-SkipHostSync)."
+  } else {
+    $SyncJsonLines = @(& $InstalledDao inject-agents --sync-hosts --json)
+    if ($LASTEXITCODE -ne 0) {
+      $SyncRawErr = ($SyncJsonLines -join "`n")
+      if (-not [string]::IsNullOrWhiteSpace($SyncRawErr)) {
+        Write-Host $SyncRawErr
+      }
+      throw "[dao install] dao inject-agents --sync-hosts failed (exit=$LASTEXITCODE). Fix host rule conflicts or outside-block drift and rerun install."
     }
-    throw "[dao install] dao inject-agents --sync-hosts failed (exit=$LASTEXITCODE). Fix host rule conflicts or outside-block drift and rerun install."
-  }
-  $SyncJsonRaw = ($SyncJsonLines -join "`n").Trim()
-  $SyncObj = $null
-  try {
-    $SyncObj = $SyncJsonRaw | ConvertFrom-Json
-  } catch {
-    throw "[dao install] Failed to parse dao inject-agents --sync-hosts --json output: $SyncJsonRaw"
-  }
-  $SyncUpdated = if ($null -ne $SyncObj.updated) { [int]$SyncObj.updated } else { 0 }
-  $SyncBlkSha = if ($null -ne $SyncObj.block_sha12) { [string]$SyncObj.block_sha12 } else { "" }
-  $SyncOutSha = if ($null -ne $SyncObj.outside_sha12) { [string]$SyncObj.outside_sha12 } else { "" }
-  $SyncDetail = if ($null -ne $SyncObj.detail) { [string]$SyncObj.detail } else { "ok" }
-  Write-Host "OK  sync-hosts ($SyncDetail, block_sha12=$SyncBlkSha, outside_sha12=$SyncOutSha)"
-  if (($SyncUpdated -gt 0) -and (-not [string]::IsNullOrWhiteSpace($SyncOutSha)) -and ($SyncOutSha.ToLowerInvariant() -ne "e3b0c44298fc")) {
-    Write-Host "========================================================================"
-    Write-Host "[ACTION_REQUIRED: AGENTS_RECONCILE]"
-    Write-Host "Host AGENTS.md managed dao block updated (updated=$SyncUpdated, block_sha12=$SyncBlkSha, outside_sha12=$SyncOutSha)."
-    Write-Host "User custom rules exist outside the dao block; never silently delete them,"
-    Write-Host "and do not leave duplicate or conflicting instructions across the boundary."
-    Write-Host "Next step: ask your AI agent to reconcile & merge outside-block user rules"
-    Write-Host "with the updated dao block, and confirm any ambiguous conflicts with the user."
-    Write-Host "========================================================================"
-  }
-  & $InstalledDao inject-agents --host-audit
-  if ($LASTEXITCODE -ne 0) {
-    throw "[dao install] dao inject-agents --host-audit failed (exit=$LASTEXITCODE). Resolve conflicting rule files or three-host parity drift before completing install."
+    $SyncJsonRaw = ($SyncJsonLines -join "`n").Trim()
+    $SyncObj = $null
+    try {
+      $SyncObj = $SyncJsonRaw | ConvertFrom-Json
+    } catch {
+      throw "[dao install] Failed to parse dao inject-agents --sync-hosts --json output: $SyncJsonRaw"
+    }
+    $SyncUpdated = if ($null -ne $SyncObj.updated) { [int]$SyncObj.updated } else { 0 }
+    $SyncBlkSha = if ($null -ne $SyncObj.block_sha12) { [string]$SyncObj.block_sha12 } else { "" }
+    $SyncOutSha = if ($null -ne $SyncObj.outside_sha12) { [string]$SyncObj.outside_sha12 } else { "" }
+    $SyncDetail = if ($null -ne $SyncObj.detail) { [string]$SyncObj.detail } else { "ok" }
+    Write-Host "OK  sync-hosts ($SyncDetail, block_sha12=$SyncBlkSha, outside_sha12=$SyncOutSha)"
+    if (($SyncUpdated -gt 0) -and (-not [string]::IsNullOrWhiteSpace($SyncOutSha)) -and ($SyncOutSha.ToLowerInvariant() -ne "e3b0c44298fc")) {
+      Write-Host "========================================================================"
+      Write-Host "[ACTION_REQUIRED: AGENTS_RECONCILE]"
+      Write-Host "Host AGENTS.md managed dao block updated (updated=$SyncUpdated, block_sha12=$SyncBlkSha, outside_sha12=$SyncOutSha)."
+      Write-Host "User custom rules exist outside the dao block; never silently delete them,"
+      Write-Host "and do not leave duplicate or conflicting instructions across the boundary."
+      Write-Host "Next step: ask your AI agent to reconcile & merge outside-block user rules"
+      Write-Host "with the updated dao block, and confirm any ambiguous conflicts with the user."
+      Write-Host "========================================================================"
+    }
+    & $InstalledDao inject-agents --host-audit
+    if ($LASTEXITCODE -ne 0) {
+      throw "[dao install] dao inject-agents --host-audit failed (exit=$LASTEXITCODE). Resolve conflicting rule files or three-host parity drift before completing install."
+    }
   }
 }
 
@@ -592,9 +876,22 @@ if (-not $NoDoctor) {
   }
 }
 
+if ($IsHostProd -and (-not $SkipHostSync)) {
+  $BaselineDir = Split-Path -Parent $HostBaselineFile
+  if (-not (Test-Path -LiteralPath $BaselineDir)) {
+    New-Item -ItemType Directory -Path $BaselineDir -Force | Out-Null
+  }
+  $BaselineContent = "HOST_MAJOR=$CandidateMajor`nHOST_POLICY_ROOT=$($RepoRoot.Replace('\', '/'))`n"
+  [System.IO.File]::WriteAllText($HostBaselineFile, $BaselineContent, (New-Object System.Text.UTF8Encoding($false)))
+  Write-Host "[dao install] Recorded host baseline: $HostBaselineFile (HOST_MAJOR=$CandidateMajor)"
+}
+
 Write-Host ""
 if (($env:PATH -split ";") -notcontains $BinDir) {
   Write-Host "[dao install] Tip: add $BinDir to your user PATH to invoke 'dao' directly."
+}
+if ($IsHostProd -and (-not $SkipHostSync)) {
+  Write-Host "[UPGRADE_NOTIFY_REMINDER] After multi-host upgrade push, run 'git diff --name-only <prev>..<new>' and notify affected Level-1 project directors (ti/ -> all active external projects; yong/<flow>/ -> matching flow projects; see shi-ti-update-flow U5)."
 }
 Write-Host "[dao install] Done."
 exit 0

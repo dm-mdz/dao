@@ -1,6 +1,7 @@
 ---
 id: shu-hook-and-payoff
 layer: 术
+mode: 创新
 title: 开场 3–5 秒专门设计：声音、画面一上来就抓人，结尾留出收束
 parent: [fa-direction-design]
 uses: [qi-audio-mix, dao-10]

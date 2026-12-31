@@ -1,6 +1,7 @@
 ---
 id: shu-audio-fine-edit
 layer: 术
+mode: 固定
 title: 旁白精剪：先内容、后气口、最后听感；接缝用短淡化加同场底噪；对实际新导出复核
 parent: [fa-sound-making]
 uses: [qi-voice-edit, qi-listening-proxy, qi-qa, dao-15]

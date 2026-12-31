@@ -1,6 +1,7 @@
 ---
 id: dao-11
 layer: 道
+mode: 固定
 title: 资料与事实：每个论点要站得住、查得到
 parent: []
 uses: [fa-research-sources]

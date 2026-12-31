@@ -923,6 +923,157 @@ dao_err_code_et dao_model_stats_build_json(dm_io dao_call_ctx_st *pstC,
 dao_err_code_et dao_eng_model_stats(dm_io dao_call_ctx_st *pstC, dm_in const dao_json_st *pstArgs,
                                     dm_out dao_json_st **ppstOut, dm_out dao_error_st *pstErr);
 
+/* ==========================================================================
+ * 9. DAO-189: 重大版本主线门禁、人话反黑话门禁与交卷前零写入预检（dao_lock.c）
+ * ========================================================================== */
+
+typedef enum dao_major_gate_mode
+{
+  DAO_MAJOR_MODE_MERGE = 0,
+  DAO_MAJOR_MODE_INSTALL = 1,
+  DAO_MAJOR_MODE_PUSH = 2
+} dao_major_gate_mode_et;
+
+typedef struct dao_major_gate_opt
+{
+  const char *pcRepo;
+  const char *pcPolicyRoot;
+  dao_major_gate_mode_et eMode;
+  const char *pcTargetBranch;
+  const char *pcSourceBranch;
+  int iTargetMajorHint;
+  int iSourceMajorHint;
+  const char *pcApprovalRef;
+  bool_t bTouchesHostProd;
+} dao_major_gate_opt_st;
+
+typedef struct dao_major_gate_res
+{
+  bool_t bAllowed;
+  bool_t bCrossMajor;
+  int iTargetMajor;
+  int iSourceMajor;
+  char acErrorCode[64];
+  char acDetail[256];
+  char acFixHint[256];
+} dao_major_gate_res_st;
+
+dao_err_code_et dao_major_gate_check(dm_in const dao_major_gate_opt_st *pstOpt,
+                                     dm_out dao_major_gate_res_st *pstOut,
+                                     dm_out dao_error_st *pstErr);
+
+typedef enum dao_prose_mode
+{
+  DAO_PROSE_MODE_REPORT = 0,
+  DAO_PROSE_MODE_TEMPLATE = 1
+} dao_prose_mode_et;
+
+typedef struct dao_prose_finding
+{
+  char acErrorCode[32];
+  char acRuleId[32];
+  char acSeverity[8];
+  size_t uLine;
+  char acToken[64];
+  char acFixHint[192];
+} dao_prose_finding_st;
+
+typedef struct dao_prose_opt
+{
+  dao_prose_mode_et eMode;
+  bool_t bReleaseContext;
+  bool_t bStrict;
+  const char *pcDictPath;
+} dao_prose_opt_st;
+
+typedef struct dao_prose_report
+{
+  bool_t bSkippedBotWire;
+  size_t uErrors;
+  size_t uWarns;
+  dao_prose_finding_st *pstItems;
+  size_t uLen;
+  size_t uCap;
+} dao_prose_report_st;
+
+dao_err_code_et dao_prose_gate_scan(dm_in const char *pcText, dm_in size_t uTextLen,
+                                    dm_in const dao_prose_opt_st *pstOpt,
+                                    dm_out dao_prose_report_st *pstOut,
+                                    dm_out dao_error_st *pstErr);
+void dao_prose_report_free(dm_io dao_prose_report_st *pstRep);
+
+typedef struct dao_preflight_opt
+{
+  const char *pcRoot;
+  const char *pcFlow;
+  const char *pcWorkCwd;
+  const char *pcTaskId;
+  const char *pcCardsCsv;
+  const char *pcTier;
+  const char *pcDoubles;
+  const char *pcNegProof;
+  bool_t bQuick;
+  const dao_json_st *pstArgs;
+} dao_preflight_opt_st;
+
+dao_err_code_et dao_preflight_eval(dm_in const dao_preflight_opt_st *pstOpt,
+                                   dm_out dao_sb_st *pstOutJson, dm_out bool_t *pbReady,
+                                   dm_out dao_error_st *pstErr);
+
+int dao_lock_cli_check_prose(dm_in const char *pcDefRoot, dm_in bool_t bJson, dm_in int iArgc,
+                             dm_in char **ppcArgv);
+int dao_lock_cli_preflight(dm_in const char *pcRoot, dm_in const char *pcFlow, dm_in bool_t bJson,
+                           dm_in int iArgc, dm_in char **ppcArgv);
+
+/* ==========================================================================
+ * 10. DAO-190: 开工/选链前置间接提示词注入（<=500B）与门禁撞击上游收敛告警
+ * ========================================================================== */
+
+#define DAO_UPFRONT_MAX_BYTES 500u
+#define DAO_COLLISION_ALERT_THRESHOLD 10u
+#define DAO_COLLISION_WINDOW_MS ((int64)168 * 3600 * 1000)
+
+void dao_upfront_attach_start_hint(dm_in const dao_call_ctx_st *pstC,
+                                   dm_in dao_task_kind_et eKind,
+                                   dm_in const dao_task_st *pstReuseFrom,
+                                   dm_in const char *pcStage,
+                                   dm_in const char *pcWorkClass,
+                                   dm_io dao_json_st *pstOut);
+
+void dao_upfront_attach_select_hint(dm_in const dao_call_ctx_st *pstC,
+                                    dm_in const dao_task_st *pstT,
+                                    dm_in const dao_sv_st *pstSelected,
+                                    dm_io dao_json_st *pstOut);
+
+void dao_upfront_attach_collision_alerts(dm_in const dao_call_ctx_st *pstC,
+                                         dm_io dao_json_st *pstAlertsArrOrNull,
+                                         dm_io dao_json_st *pstOut);
+
+/* ==========================================================================
+ * 11. DAO-191: 一键自查体检（8 雷达 + 左右偏诊断 + 主矛盾 + 麻雀样本）与反过度拟合闸门
+ * ========================================================================== */
+
+dao_err_code_et dao_self_audit_report(dm_io dao_call_ctx_st *pstC, dm_in const char *pcEp,
+                                      dm_in const dao_json_st *pstArgs,
+                                      dm_out dao_json_st **ppstOut, dm_out dao_error_st *pstErr);
+
+int dao_self_audit_cli(dm_in const char *pcRoot, dm_in const char *pcFlow,
+                       dm_in uint32 u32WindowHours, dm_in bool_t bAllFlows,
+                       dm_in bool_t bFailOnP0, dm_in bool_t bJson);
+
+dao_err_code_et dao_anti_overfit_check_gap(dm_in const dao_call_ctx_st *pstC,
+                                           dm_in const dao_json_st *pstArgs,
+                                           dm_in const char *pcKind,
+                                           dm_out dao_json_st **ppstAdvisory,
+                                           dm_out dao_error_st *pstErr);
+
+dao_err_code_et dao_anti_overfit_check_draft(dm_in const dao_call_ctx_st *pstC,
+                                             dm_in const dao_json_st *pstArgs,
+                                             dm_in const char *pcKind, dm_in const char *pcCard,
+                                             dm_in const char *pcLayer, dm_in const char *pcVis,
+                                             dm_out dao_json_st **ppstAdvisory,
+                                             dm_out dao_error_st *pstErr);
+
 #ifdef __cplusplus
 }
 #endif

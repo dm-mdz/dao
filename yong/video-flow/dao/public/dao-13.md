@@ -1,6 +1,7 @@
 ---
 id: dao-13
 layer: 道
+mode: 固定
 title: 编导设计：每个元素都从目标推出来
 parent: []
 uses: [fa-tool-route, fa-direction-design, fa-rough-cut-review]

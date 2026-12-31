@@ -12,8 +12,8 @@ preconditions:
   - 已读 shi-code-team-common、已锁协议 Schema 与项目既定事实卡（真机角色）
   - Android 侧具备 Flutter SDK/NDK/ADB；iOS 侧已派至绑定 Mac 宿主机（Xcode）
 lifecycle: 在用
-version: 6
-derived_from: 继承自 shi-code-team-common（v5）；v6（DAO-131）清零自造黑话、统一第X车次与A/B/C车厢命名、对齐三层分支与按分级裁决
+version: 7
+derived_from: 继承自 shi-code-team-common（v5–v6）；v7（DAO-151）对齐共享工作树 Event A 路径隔离命名 stash 与精确 'stash@{n}' 恢复
 ---
 # shi-code-team-mobile 移动岗任务表
 
@@ -52,7 +52,7 @@ flowchart TD
 ## 原则
 
 1. **宿主机物理隔离，绝不越界编 iOS**：iOS 编译、签名与真机部署一律在绑定 Mac 宿主机完成；Android APK 在具备 NDK 与 Flutter SDK 的宿主机执行。
-2. **协议与 FFI 静态强检先行 + 守行数红线 + 不可变快照交接**：动过 `mobile/` 或 FFI 胶水必跑 `check-mobile`、`dart analyze --fatal-infos`（0 告警）与 `flutter test`（全绿）；跨端声明式 UI 单文件/单函数行数红线与存量棘轮统一守 `qi-code-build-gates`（禁硬劈碎文件）；按 `shu-code-worktree-merge` 在固定工作区用 `feat/t<N>-<单号>` 或 `fix/<单号>` 导出不可变快照交测，返修抢占用单槽命名 `git stash push -u -m "wip/<branch>/<task>"`（禁裸 `wip:` 提交）；严禁私自删改或弱化既有单测与 lint。
+2. **协议与 FFI 静态强检先行 + 守行数红线 + 不可变快照交接**：动过 `mobile/` 或 FFI 胶水必跑 `check-mobile`、`dart analyze --fatal-infos`（0 告警）与 `flutter test`（全绿）；跨端声明式 UI 单文件/单函数行数红线与存量棘轮统一守 `qi-code-build-gates`（禁硬劈碎文件）；按 `shu-code-worktree-merge` 在固定工作区用 `feat/t<N>-<单号>` 或 `fix/<单号>` 导出不可变快照交测，返修抢占用路径隔离命名 `git stash push -m "wip/<branch>/<task>" -- <独占路径>` 并按精确 `'stash@{n}'` 恢复（含未跟踪文件走仓外临时 patch，禁裸 `-u`/`stash pop`/`wip:` 提交）；严禁私自删改或弱化既有单测与 lint。
 3. **跨网建连铁序防透明代理假接通**：遵循 `shu-code-cross-device-net`——`LAN SPKI TLS → 内嵌组网通道 → LAN UDP 重发现 → 系统组网兜底`，短握手超时、清旧缓存与并发重连去重。
 4. **移动专属裁剪 + 真机 3 连冷启实证**：禁用默认 Flutter 蓝标，移除移动端无效桌面按钮；涉网络、FFI 或原生交互必须在实体 Android/iOS 真机完成 3 连杀进程冷启 5 秒内在线与实图留证（系统安装弹窗请用户点击，绝不绕过）。
 

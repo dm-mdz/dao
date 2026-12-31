@@ -1,6 +1,6 @@
 # Code-Flow Reusable Templates (`yong/code-flow/qi/public/templates/`)
 
-This directory separates two independent open-source-neutral template sets: (1) executable GUI 3-Mirror E2E harnesses at the directory root, and (2) concise `<=40L` on-demand IPD Markdown document skeletons under `docs/`.
+This directory separates three independent open-source-neutral template sets: (1) executable GUI 3-Mirror E2E harnesses at the directory root, (2) concise `<=40L` on-demand IPD Markdown document skeletons under `docs/`, and (3) the zero-dependency offline decision-evidence structural checker (`check_decision_evidence.py`).
 
 ## Part A — GUI 3-Mirror E2E Templates
 
@@ -61,7 +61,33 @@ Concise `<= 40`-line Markdown templates referenced by `fa-code-stage-doc.md` for
 | `docs/STP.md` | S3 / Lockpoint ③ | 5 black-box test methods plan, `>= 40%` negative/boundary/fault floor, TR5/S5b Go/No-Go exit |
 | `docs/STR.md` | S5b | Execution summary, `test_kind` ratio, P0/P1 `injected_stage` escape attribution, real-device evidence |
 | `docs/RELEASE_NOTES.md` | S6 (GA `main` tag) | Highlights, breaking changes/known limits, artifact `sha256` manifest, opt-in `N-1 -> N` upgrade/rollback |
-| `docs/PROJECT_GOALS.md` | S0–S1 (Project Goal) | `<= 40`L north-star outcomes, golden user journeys, anti-goals/out-of-scope & milestone pointers |
+| `docs/PROJECT_GOALS.md` | S0–S1 (Project Goal) | `<= 40`L ordered principles, 5-field goals, golden journeys & single pointer to `docs/decision-registry.json` (`schema: dao-decision-v1`, zero parallel `GOALS.md`) |
 | `docs/FEATURE_MAP.md` | S3 / S5b (QC Map) | 4-H2 living behavior verification map (`Sub-features`/`User POV`/`Driving & Side-Effects`/`Gotchas`) |
 
 > **Opt-In Compatibility & Rollback Rule**: All `N-1 -> N` compatibility, migration, and rollback sections (`HLD.md` DFU, `ICD.md`, `RELEASE_NOTES.md`) are **strictly per-project opt-in** — activated ONLY when Boss or a project explicitly declares an existing released/live baseline; early/greenfield/unlaunched projects explicitly mark them `N/A`.
+
+---
+
+## Part C — Offline Decision Evidence Structural Checker (`check_decision_evidence.py`)
+
+Zero-dependency Python 3 stdlib deterministic checker for `"schema": "dao-decision-v1"` decision ledgers (`medium`/`large` on-demand; `small`/`micro`/`[tiny-hotfix]` 100% exempt).
+
+```bash
+# Pick ONE mutually-exclusive registry source mode (never combine --registry, --doc, and --bundle/--record):
+# Mode A (standalone JSON registry + pre-task/evidence snapshots):
+python3 -I -B yong/code-flow/qi/public/templates/check_decision_evidence.py \
+  --registry docs/decision-registry.json --pre-task <pre_task.json> --evidence <evidence.json>
+# Mode B (single-file Markdown with one fenced dao-decision-v1 block):
+python3 -I -B yong/code-flow/qi/public/templates/check_decision_evidence.py \
+  --doc docs/project-goals.md
+# Mode C (self-contained bundle/record JSON; --record is an exact CLI alias for --bundle):
+python3 -I -B yong/code-flow/qi/public/templates/check_decision_evidence.py \
+  --bundle <bundle.json>
+# Alias: `--record <research_record.json>` == `--bundle`; optional flags: `--as-of YYYY-MM-DD`, `--strict`, `--require-decided`, `--allow-external-ref`, `--json`.
+python3 -I -B -m unittest yong/code-flow/qi/public/templates/test_check_decision_evidence.py
+```
+
+- **Single Machine SSOT & Typed IDs**: `PROJECT_GOALS.md` points to `docs/decision-registry.json` (or optional single fenced `dao-decision-v1` JSON block; multi-source/conflict -> `exit 1`). IDs match `(?<![A-Za-z0-9_])(principle:PR-[0-9]{2,4}|goal:O-[0-9]{2,4}|journey:GJ-[0-9]{2,4})(?![A-Za-z0-9_-])`, unique per `(project, entity_type, id)`, never recycled, and never scraped from bare `P1`/`G1` prose.
+- **Frozen Enums & Hierarchy**: `principle.status` (`active | retired | superseded`), `goal.status` (`active | baseline_pending | met | retired | superseded`), `journey.status` (`active | retired_approved`, where `retired_approved` requires `approved_by` + `retirement_reason`), `parent_goal_id` (`null | "goal:O-XX"`, broken link/cycle -> `exit 1`), `direction` (`up | down`), `exemption_mode` (`none | greenfield_fact_only | desk_principle_reject | reversible_cleanup_no_direct_goal`).
+- **Pre-Task Freeze, 3-Branch Thresholds & Paired Re-Measurement**: Checks `registry_version` / `registry_sha256` / `task_start_seq` against pre-task frozen snapshots (same-commit self-added/edited `principle:PR-*` or post-hoc threshold/denominator swap -> `exit 1`), `thresholds: {adopt, adapt, reject}` (`reject` requires `reopening_criterion`), single `verdict: adopt|adapt|reject|ask` (`ask` is never `PASS`), paired before/after `target` + `guardrail` under same `method_version` + `dataset_id` + old `journey:GJ-*` retest, and baseline freshness (`<=90d` OK, `>90d` warn, invalid date or future date supporting `adopt` -> `exit 1`).
+- **Exit Codes & Hard Safety Bans**: **`0 = PASS`** (structural only; never replaces QC real-device tests or QA/human trade-off judgment), **`1 = VIOLATION`** (`{project, file, record_id, field, expected, actual}`), **`2 = UNVERIFIABLE`** (missing input/snapshot/bad CLI/unavailable tool; never fake `PASS`). **Strictly banned**: `VAGUE` word-list semantic guessing, `1–3` principle hard caps, parallel scoring, and executing embedded `Method` commands (read-only pointers only).

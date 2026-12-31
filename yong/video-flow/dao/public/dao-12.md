@@ -1,6 +1,7 @@
 ---
 id: dao-12
 layer: 道
+mode: 固定
 title: 文案：用户必审，读音写稿时定，只查逻辑不管写法
 parent: []
 uses: [fa-pronunciation-review, shu-narrative-structure, shu-narrative-techniques, shu-reference-analysis, shu-script-logic-check, shu-pronunciation-erhua]
@@ -28,10 +29,8 @@ derived_from: 3.0 dao-12 v1
 
 1. 不加文案写法规则，写法按用户和栏目对标走
 2. 逻辑自查：故事撑得住观点、因果接得上、原意和评论分开
-3. 写稿时定读音：多音字标注，儿化只去读错的
-4. 稿件交用户审，审定后锁稿
-5. 锁稿后再改写原因，标出影响到哪些下游
-6. 配音和字幕都以主稿为唯一依据
+3. （有对白/旁白时）写稿定读音并送用户审定锁稿；配音和字幕以主稿为唯一依据
+4. 命中锁稿后变更时，按 `## 做法` 写明变更原因与受影响下游
 
 ## AI 做不到的
 
@@ -39,7 +38,9 @@ derived_from: 3.0 dao-12 v1
 
 ## 做法
 
-逻辑核对见 shu-script-logic-check；读音标注见 shu-pronunciation-erhua；结构和叙事见 shu-narrative-structure、shu-narrative-techniques；学参考见 shu-reference-analysis；稿件交用户审（审稿处按频道约定）；配音后核读音见 fa-pronunciation-review。
+- 逻辑核对见 `shu-script-logic-check`；结构和叙事见 `shu-narrative-structure`、`shu-narrative-techniques`；学参考见 `shu-reference-analysis`。
+- **条件项（有对白/旁白时）**：写稿时标注多音字，儿化只去读错的（见 `shu-pronunciation-erhua`）；稿件交用户审（审稿处按频道约定）并审定锁稿；配音后核读音见 `fa-pronunciation-review`。无对白/无旁白短剧免读音标注与口播锁稿步骤。
+- **条件项（锁稿后再改）**：必须写清改动原因并标出受影响的下游环节（配音、字幕、编导脚本、时间线）。
 
 ## 做到什么算好
 

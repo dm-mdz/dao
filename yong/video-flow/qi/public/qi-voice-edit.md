@@ -1,6 +1,7 @@
 ---
 id: qi-voice-edit
 layer: 器
+mode: 固定
 title: 旁白精剪：返工段挑候选并压回原长，精剪证据门槛，接缝检查
 parent: [shu-audio-fine-edit]
 uses: [qi-listening-proxy, qi-voice, qi-qa]
@@ -12,8 +13,8 @@ preconditions:
   - narr_timing、tts_lines、check_<ver>.json 与返工候选遍就绪
   - pron_python（FunASR）可用，关注.json 已写好（段、关注字、期望拼音）
 lifecycle: 在用
-version: 3
-derived_from: qi-voice-edit v2；v3（DAO-069）升级全模态分段 .m4a 原生直听+客观测量双证，并修复 review/v1/ 路径控制字符
+version: 4
+derived_from: qi-voice-edit v3；v4 补 mode: 固定，做法补外录闷声对标棚录参考句 EQ/去混响修复提示并保净增 <= 0 B
 ---
 # qi-voice-edit 旁白精剪
 
@@ -33,7 +34,7 @@ derived_from: qi-voice-edit v2；v3（DAO-069）升级全模态分段 .m4a 原�
 
 ## AI 做不到的
 
-最终情绪、语气审美与版本接受归用户：具备全模态能力须先完成分段 `.m4a`（`1.5–2` 分钟）100% 原生直听叠加 FunASR/F3/`audio_seams.py` 客观测量双证；纯文本模型降级走客观测量代理并标「待人工听审」（没听过禁写“已听过”）；门槛 `ready_for_listening` 须经用户确认才算 `accepted`。
+最终情绪、语气审美与版本接受归用户：全模态须完成分段 `.m4a`（`1.5–2` 分钟）100% 直听叠 FunASR/F3/`audio_seams.py` 双证；纯文本降级走测量代理并标「待人工听审」；`ready_for_listening` 须用户确认才算 `accepted`。
 
 ## 做法
 
@@ -42,8 +43,7 @@ derived_from: qi-voice-edit v2；v3（DAO-069）升级全模态分段 .m4a 原�
 | 工具 | 入口 | 什么时候选 |
 | --- | --- | --- |
 | 本库语音工具（`pickredo`/`narr`/精剪门槛/对齐） | 自建脚本（默认） | 常规返工与精剪 |
-| PR 音频剪辑 | Higgsfield | 本库不支持的个别修补 |
-| 达芬奇 Fairlight | 界面 | 一般不用 |
+| 外部 DAW / 音频剪辑（按需） | 界面 | 本库不支持的个别修补 |
 
 ### 1. 返工段挑候选：`tools_root/hfz45/pickredo.py`
 
@@ -62,7 +62,7 @@ pron_python tools_root/hfz45/splice.py <旧遍.wav> <新遍.wav> <输出.wav> <�
 ```
 
 - `head` 换段首、`tail` 换段尾；FunASR（`paraformer-zh`）找分界短语末字，在“字尾 `−0.08 s` 至下字头 `+0.08 s`”最低能量处下刀、`10 ms` 交叉；按 `narr_core.py` 封顶停顿后 `atempo` 保音高对齐旧截长（加 `free` 不变速，仅本段及后续无对字图形时用）。输出 24 bit `<输出.wav>` 与 `<输出>.json`（变速比超 `0.9–1.1` 打印提示）。
-- 换上后重跑 `narr.py` 复核转写/F3、量段长并查对字图形（注意输出为旧遍封顶长，可能差 0.1–0.2 s）；分界短语须两遍皆能转写且在明显停顿处；依赖 `narr_core.py` 与系统 `ffmpeg`；接缝跑 `audio_seams.py` 并分段 `.m4a` 原生直听复核自然度（纯文本模型降级标待人工听审），最终语气接受归用户。
+- 换上后重跑 `narr.py` 复核转写/F3、量段长并查对字图形（输出按旧遍封顶长可能差 0.1–0.2 s）；分界短语须两遍皆能转写且在停顿处；接缝跑 `audio_seams.py` 并分段 `.m4a` 直听复核（纯文本降级标待听）。
 
 ### 3. 精剪证据门槛（引擎 AUDIO-FINE-EDIT-GATE v2）与证据落点
 
@@ -78,6 +78,7 @@ pron_python tools_root/hfz45/splice.py <旧遍.wav> <新遍.wav> <输出.wav> <�
 ### 4. 接缝检查、交接与已知坑
 
 - **接缝检查**：`python engine_root/tools/qa/audio_seams.py <旁白.wav> --fail-on audible`。
+- **外录闷声参考均衡修复**：外录人声发闷或混响偏重时，对标同人棚录参考句做轻度去混响与低中频削减/高频补偿，再入接缝与响度链，防整段音色断层。
 - **交接主线**：`narration.wav`（`48 kHz / 24 bit`）+ 对齐映射；改稿先核对齐与时长再进达芬奇。
 - **已知坑**：
   - **收紧停顿切字头**：禁用旧公式 `c0=a+(L−tgt)/2`；正确公式 **`c0=a+tgt/2`、`c1=b−tgt/2`**，仅在**底噪 `+8 dB` 以内**下刀且**离下字 `≥0.06 s`**（`narr.py` 从空隙正中切，自写脚本须守此式）。
@@ -97,4 +98,4 @@ pron_python tools_root/hfz45/splice.py <旧遍.wav> <新遍.wav> <输出.wav> <�
 
 ## 来源与继承
 
-- 挂 `shu-audio-fine-edit` 下；承 2.0 `voice-edit`、`AUDIO-FINE-EDIT-GATE`、`TOOL-GAPS` 与 `pickredo.py`/`splice.py`；v2 精炼历史回放并排齐 8 段顺序；v3（`DAO-069`）升级全模态分段 `.m4a` 原生直听+测量双证并清除 `review/v1/` 路径控制字符。
+- 挂 `shu-audio-fine-edit` 下；承 `pickredo`/`splice` 与 `AUDIO-FINE-EDIT-GATE`；v3（`DAO-069`）升级全模态分段直听+测量双证；v4 补 `mode: 固定` 与外录闷声参考句 EQ/去混响修复提示。

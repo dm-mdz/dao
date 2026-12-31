@@ -31,15 +31,15 @@ derived_from: shu-ti-blind-review v24（DAO-143 两级 QA 与实证探针）
    - 先查《真实执行轨迹卡》（`trace_snapshot` `coverage`/`tier`/`doubles`）与 `claim_vs_actual`；
    - **P0 否决①（`DAO-110`）**：核 `coverage`/`tier`/`doubles` 与 `shu-ti-acceptance-terms`。合 `trunk` 缺真数/真机图（后端/CLI/文档免图须真数）、挂 `BLOCKED_HW` 强合、`L2b`/`L3-script`/`L3-live` 造桩伪过、残留桩未审/自豁免/漏报、或虚报 L1/L2/`doubles != none`，**P0 判 `FAIL`**；
    - **反一刀切边界**：兼容/避繁设计桩经 `fa-ti-test-double-boundary` 独立审查（禁自豁免）标因报人不一刀切打回；如实待验（`achieved=部分`）达标 `PASS`；
-   - **P0 否决②（主路阻断禁淡化）**：未解主路阻断（装启失败、主链断、交互瘫痪、静默丢数据/资产、产出不可读/静默降级）却称清零、淡化或甩用户绕过，**P0 判 `FAIL`**；
-   - **审文档/设计/卡（双段复述 + 空心丢魂 P1）**：先 2–5 句复述目标与现运转，偏离直拦；再过**空心丢魂 P1**——① 去术语独立可读：0 上下文新 AI 只看卡能否干内行活，空壳或压没步骤判 **P1**；② 原话灵魂核销：对照原话核真机制落地，不放口号；
+   - **P0 否决②（主路阻断与大版本锁禁越权）**：未解主路阻断称清零/淡化/甩绕过，或未经独立多项目实测与当轮老板 `settled`（`MAJOR_PROMOTE_APPROVAL:v<from>->v<to>`）切主线大版本（`ERR_MAJOR_PROMOTION_UNAPPROVED`），**P0 判 `FAIL`**；
+   - **审文档/汇报/卡（双段复述 + 空心丢魂与反黑话 P1）**：先复述目标与现运转，偏离直拦；再过**空心丢魂 P1**（0 上下文可读 + 原话灵魂核销）与 **Gate 2 反黑话 P1**（对人草稿过 `dao check-prose --strict`，命中黑话/歧义判 `JARGON_OR_AMBIGUOUS_REPORT`）；非只读编码单缺负向/边界自测证据（仅测正常路径）判 **P1**；
    - **审实现双轴**：① 规范底线（安全、稳定、回收、堆积、破封装，跳过机检）；② 规格契约（漏做、越界、偏离）。
-   - **前后双关与降档**：① 前关：中大与列车开测前审用例/矩阵（禁追认）；② 后关：核矩阵覆盖（`done/total`、`N/A` 硬因、非 diff 桩）、多次重复稳定实证（纯静态免循环），及 `dao trace` `scale_downgrade`/`scale_downgrade_alert` 5 重凭证与 diff 一致。
+   - **前后双关与降档**：① 前关：中大与列车开测前审用例矩阵（禁追认）；② 后关：核矩阵覆盖（`done/total`、`N/A` 硬因）、多次稳定实证（纯静态免）及 `scale_downgrade` 5 重凭证与 diff 一致。
 4. **双侧护栏与收益成本尺（反放任 + 反过激）**：
    - **只拦真阻断**：仅命中 **99% 主路可复现真阻断**（含两项 P0、安全、丢数据/资产、稳定雷、绕锁）及客观偏离/空心丢魂 P1 打回，**单轮 `≤ 5` 条**；
    - **低级不卡停**：**P2 必 `PASS` 记账**；`< 1%` 假想边角可接受（最多补 `≤ 3` 行提示）；
    - **收益/成本尺**：每条 P0/P1 填「`预计改行数 vs 发生频次`」；改 `> 100` 行且月均 `< 1` 次（安全/丢数据除外），**强制降级记账禁打回**；
-   - **双侧追责**：漏放 P0、虚报/淡化或空心丢魂记放任失职；拿 P2、1% 特例、改审美或误卡待验记过激失职，主控驳回记 `dao review`。
+   - **双侧追责**：漏放 P0、虚报/淡化或空心丢魂记放任；拿 P2、1% 特例、改审美或误卡待验记过激，主控驳回记 `dao review`。
 5. **实证与按等级分轨裁决（体层正本覆盖全流旧 `≤ 2` 轮表述）**：
    - 打回附位置/事实/核验法，报错重试 1 次再败标未跑完；退回走做法·一 P0 槽位①填 `problems[]`（禁裸 `note`）。`P2/小` 必 `PASS` 记账（`P2_SHOULD_PASS_AND_LOG`）。
    - **`P0/严重` 双分流（禁容忍 `P0_TOLERANCE_FORBIDDEN`）**：① **同根因/无鉴证/取舍豁免/达硬顶 4 轮**守 1 轮初审+1 轮复核（`≤ 2` 轮）直升 `BOSS_ESCALATION_REQUIRED`；② **前 P0 已由独立质检实证闭环且新 P0 属不同根因**（0 架构取舍、清晰必修），仅独立质检传 `prior_p0_closed=true` 且每条 P0 附规范非占位 `root_cause_key`（与前序 P0 键 0 交集）触发修补专用 `DIRECTOR_TRIAGE_REQUIRED`，总监凭 `[director_p0_new_root_unlock]` 解锁补修（`director_max_p0_new_root_unlocks=2`、总轮硬顶 `p0_hard_ceiling_rounds=4`，禁容忍与 `[director_r3_unlock]` 混用，复测须全量 QC+原 QA）。
@@ -76,9 +76,9 @@ derived_from: shu-ti-blind-review v24（DAO-143 两级 QA 与实证探针）
 
 | 级别 / 轮次 | 执行人与动作 | 放行与裁决出口 |
 | --- | --- | --- |
-| **P2 / 小** | 常驻 QA Clean（忙时弹性） | 必 `PASS` 在 `problems[]` 记账（禁退回） |
-| **P0 / 严重（R1→R2/硬顶 R4）** | 原方修 → **原 QA 复核（禁二次 Clean）** | 同根因/无鉴证/达 R4 → `BOSS_ESCALATION_REQUIRED`（禁容忍）；质检鉴证前 P0 闭环+新 `root_cause_key` → `DIRECTOR_TRIAGE_REQUIRED` 仅 `[director_p0_new_root_unlock]` 补修 |
-| **P1 / 中（R1→R3→R4）** | 原 QA 续审；R2 败 `rework_advisory` | R3 败 → `DIRECTOR_TRIAGE_REQUIRED`（`[director_r3_unlock]`/`[tolerate_and_proceed]`）；R4 败 → 报人 `A/B/C` |
+| **P2 / 小** | 常驻 QA Clean（忙弹性） | 必 `PASS` 记 `problems[]`（禁退回） |
+| **P0 / 严重（R1→R2/顶 R4）** | 原方修 → **原 QA 复核（禁重清）** | 同根因/无鉴证/达 R4 → `BOSS_ESCALATION_REQUIRED`（禁容忍）；质检鉴证前 P0 闭环+新 `root_cause_key` → `[director_p0_new_root_unlock]` 补修 |
+| **P1 / 中（R1→R3→R4）** | 原 QA 续审；R2 `rework_advisory` | R3 败 → `DIRECTOR_TRIAGE_REQUIRED`（`[director_r3_unlock]`/`[tolerate_and_proceed]`）；R4 败 → 报人 `A/B/C` |
 
 ### 二、精确打回 7 列格式（`G-blind-review-evidence`）
 
@@ -106,13 +106,13 @@ derived_from: shu-ti-blind-review v24（DAO-143 两级 QA 与实证探针）
 
 ## 为什么成立
 
-双侧护栏 + 4 类清单 + QC 包抽验 + 分级分流（P0 同根因 2 轮报人/新不同根因质检鉴证总监解锁补修硬顶 4 轮、P1 R3 总监裁决、P2 放行），防放水也防误卡停。
+双侧护栏 + 4 类清单 + QC 包抽验 + 分级分流（P0 同根因 2 轮报人/新根因鉴证解锁顶 4 轮、P1 R3 总监裁决、P2 放行），防放水亦防误卡停。
 
 ## 什么现象说明它可能错了
 
 - 中途/草图拉审、改审美或一刀切打回已报人兼容桩：过激立驳；放行基准缩水/空心卡属漏拦 P1。
-- 漏 P0、放行伪造/黑盒桩、虚报/淡化、报错当 0 发现或跳过 SHA 盲信签名包：放任失职，重审记归因。
-- 如实待验判 `FAIL` 属过激；P0 同根因超 2 轮/达 4 轮或 P1 R4 未决立报人；裸 `note` 或非质检自证新根因属失职。
+- 漏 P0、放行伪造桩、虚报/淡化、报错当 0 发现或跳过 SHA 盲信包：放任失职，重审记归因。
+- 误卡待验属过激；P0 同根超 2 轮/达 4 轮或 P1 R4 未决报人；裸 `note`/非质检自证新根因属失职。
 
 ## 来源与继承
 

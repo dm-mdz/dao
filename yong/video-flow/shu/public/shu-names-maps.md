@@ -1,6 +1,7 @@
 ---
 id: shu-names-maps
 layer: 术
+mode: 固定
 title: 人名条、地图和年表动画：人物第一次出场标是谁，讲“在哪、什么时候”时给图
 parent: [fa-picture-making]
 uses: [qi-text-motion, qi-cards-and-charts, dao-14]

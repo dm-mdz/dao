@@ -159,7 +159,7 @@ targets = [
 ]
 
 [couple.code_flow_concurrency_sync]
-name = "code-flow 并发与批次列车法卡 -> 固定工作区/总路由/技能指针同步"
+name = "code-flow 并发与车次列车法卡 -> 固定工作区/总路由/技能指针同步"
 trigger = [
   "yong/code-flow/fa/public/fa-code-wbs-concurrency.md",
   "yong/code-flow/fa/public/fa-code-batch-train.md",
@@ -268,3 +268,8 @@ targets = [
   "ti/shi/public/harness/shi-ti-harness-botflow.md",
   "ti/qi/public/qi-ti-dao-engine.md",
 ]
+
+[couple.code_device_lease_sync]
+name = "code-flow 设备租借 -> 测试与技能同步"
+trigger = ["yong/code-flow/shu/public/shu-code-device-lease.md"]
+targets = ["yong/code-flow/shi/public/workflow/roles/shi-code-team-test.md", "yong/code-flow/skill/code-flow/SKILL.md"]

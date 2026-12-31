@@ -13,8 +13,8 @@ preconditions:
   - 已备齐既有源码、历史问题单池（如有）与公共底座头文件
   - 薄主控已为当前议题建立持久化项目专属白板（记事本）
 lifecycle: 在用
-version: 15
-derived_from: shi-code-workflow；v14（DAO-119/130）；v15（DAO-150/S1228-212536/S1228-220843）接入 3D 甜点 4 行客观设计表 QA 逆向门禁与动态调度排班指针
+version: 16
+derived_from: shi-code-workflow；v14–v15（DAO-119/130/150）；v16（DAO-151）同步 Mermaid 流程图补齐先审旧账与4行客观设计表
 ---
 # shi-code-think-flow 软件研发「想的环节」流程卡（T1–T6）
 
@@ -57,13 +57,13 @@ sequenceDiagram
 
 ```mermaid
 flowchart TD
-    T0["建项目专属白板，薄主控直连架构（草稿与画原型半截严禁拉审计）【阴】"] --> T1["T1 盘存与能力发现：2m盘家底(≤5行资产清单) + fa-code-deep-analysis + Parity Matrix【阳】"]
+    T0["建项目专属白板，薄主控直连架构（草稿与画原型半截严禁拉审计）【阴】"] --> T1["T1 先审旧账+能力发现：2m盘家底(≤5行资产清单) + 先只读审旧方案 + fa-code-deep-analysis + Parity Matrix【阳】"]
     T1 --> T2["T2 分层减法与 ADR：fa-code-deep-analysis（词表/ADR/Deferred 清单）【阳】"]
     T2 --> T3["T3 总参照/封版白板(HLD)：跨端对等表 + 4 表 shu-code-four-tables-parity + 白底原型（纯架构以封版白板代原型）【阳】"]
-    T3 --> A1["锁点①前互斥审计：shi-code-team-qa 审封版白板(HLD)与 T1–T3 定稿自洽性（合一不重审，禁翻盘方向与无基准审美，分级裁决）【阴】"]
+    T3 --> A1["锁点①前互斥审计：shi-code-team-qa 审封版白板(HLD)/4行客观设计表（小单免）与 T1–T3 定稿自洽性（合一不重审，禁翻盘方向与无基准审美，分级裁决）【阴】"]
     A1 --> L1{"停回合：用户签收锁点①？"}
     L1 -->|"未签收"| T2
-    L1 -->|"已签收"| T4["T4 分册详设与装配表：实读源码落反浅表4锚点 + Schema/DDL + 《业务链路装配表》 + fa-ti-adversarial-doubt【阴】"]
+    L1 -->|"已签收"| T4["T4 分册详设与装配表：实读源码落反浅表4锚点 + 4行客观设计表（小单免） + Schema/DDL + 《业务链路装配表》 + fa-ti-adversarial-doubt【阴】"]
     T4 --> A2["锁点②前互斥审计：shi-code-team-qa 审契约矛盾与断链（绝不重审①，分级裁决）【阴】"]
     A2 --> L2{"停回合：用户签收锁点②？"}
     L2 -->|"有矛盾"| T4

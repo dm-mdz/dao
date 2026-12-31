@@ -15,6 +15,7 @@ synonyms = [
 [gate]
 strict_no_waive = ["G-no-stub", "G-core-path", "G-live-seam", "G-idle-cpu-1pct", "G-doubt-reconciled"]
 require_artifacts_stages = ["做", "S4"]
+modality_slots = ["ui_visible", "backend_cli", "docs_rules", "device_hw"]
 # DAO-142: 4 项机械硬拦截 + 节拍耦合 5|7 工作区硬上限（仅 code-flow 启用；ti 与其他流默认 0/false）
 max_active_carriages = 5
 max_active_carriages_sprint = 9

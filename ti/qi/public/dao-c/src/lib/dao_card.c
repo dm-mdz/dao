@@ -256,7 +256,7 @@ static bool_t dao__is_known_key(dm_in const char *pcKey)
       "uses",      "use_when",    "not_when", "problem_types",  "preconditions", "gates",
       "roles",     "pin_cards",   "must_read", "size_exempt",   "lifecycle",     "version",
       "skip_reason", "scope",     "derived_from", "status",     "checked",       "supports",
-      "inherits"};
+      "inherits",    "modality_slot"};
   size_t uIdx = 0u;
 
   for (uIdx = 0u; uIdx < (sizeof(s_apcKeys) / sizeof(s_apcKeys[0])); uIdx++)

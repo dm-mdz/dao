@@ -1,6 +1,7 @@
 ---
 id: dao-15
 layer: 道
+mode: 固定
 title: 声音：人声清楚，谁领谁让逐段定
 parent: []
 uses: [fa-pronunciation-review, shu-audio-fine-edit, shu-narration, shu-sound-design]

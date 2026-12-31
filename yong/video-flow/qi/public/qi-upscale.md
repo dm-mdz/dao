@@ -1,6 +1,7 @@
 ---
 id: qi-upscale
 layer: 器
+mode: 固定
 title: 低清素材超分（待选型）：候选方案、风险、抽查规则
 parent: [shu-material-selection]
 uses: [qi-source-conform, qi-qa]

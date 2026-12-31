@@ -14,8 +14,8 @@ preconditions:
   - 已收到派活单与本岗出片链正确执行顺序
   - S7 包装前已完成 S6 粗剪自审、1×原速带音粗剪连看关与锁剪 ②
 lifecycle: 在用
-version: 8
-derived_from: shi-team-edit v7；对齐 shi-team-common 粗粒度任务/交付边界哈希/2 次停工升级与抢槽前复核，复用 vtools_v1 工具契约及已调色母片快速重对时路径
+version: 9
+derived_from: shi-team-edit v8；v9（G1228-223510）对接 Track 2 代码 MG 中间产物（qi-code-mg）与本地纯白审片台 fix_manifest_v<N>.json 批量回修闭环
 ---
 # shi-team-edit 剪辑包装任务表（S6/S7 剪辑包装岗）
 
@@ -38,7 +38,8 @@ flowchart TD
 2. **逐刀 4 问（冲突时前者优先；事实/观点拆解段先保前提、限定词与看懂，再调情绪节拍）**：① 情绪对不对？② 看得懂吗？③ 快慢踩拍了吗？④ 眼睛跟得上、方向顺不顺？每处改动写一句理由并产切点对照图；上游交接写死的数字严格照做，对不上回报不擅改口径。
 3. **改前必备份、规则自动套不手跑**：改 EDL/plan 前必备份，严禁盲目重跑初始化脚本冲掉后加的转场（`bridges`）与调色规则（`grade_rules`）；逐镜调色写进规则文件由出片链自动套用。
 4. **S6 1× 原速无包装粗剪连看关（锁剪 ② 前硬关）**：凡新剪成片（含 `≤ 30s` 短剧/3 镜笑点）在 S6 锁剪 ② 前，必须导出 1 条无包装无调色的 **1× 原速带音粗剪连片**（含对白/剧情音效）交总导演/工头（重大新风格/新片呈用户）按普通观众视角盲看 1 遍，只核 3 问——① 镜头串得顺不顺（焦点接力、动作方向与内容承接）；② 节奏拖不拖（无动机静帧与张力起伏）；③ 有无明显可见开口假口型或 PPT 硬切感。未通过严禁进入 S7；**豁免边界**：仅纯文档任务与 **`≤ 3` 镜纯错字替换且不改时长、切点与音轨时序**免重看（改了时长、源画面或笑点节拍均须重看 1×）。
-5. **S7 两样必交、复用底座工具与反内耗止损**：交付成片候选必附① 调色分组对比图、② 编导设计落实对照表，且 `qi-subtitles` 与 `qi-qa` 门禁全绿（不刷指标削平情绪，见 `shu-cutting`、`qi-qa`）；调色/封装复用 `${RUNTIME_ROOT}/tools/vtools_v1/` 单画幅隔离与 BT.709 编码契约（`qi-color`、`qi-render-and-review`），**纯声音/时序返修直接复用已调色 ProRes 母片（零重启 Resolve）**；严守 `shi-team-common` 粗粒度任务、仅对终交付哈希及同卡点 2 次停工立即升级（重拉 Resolve 前必核未撤槽）。
+5. **S7 两样必交、双轨与审片台回修及反内耗**：交付候选必附① 调色分组对比图、② 编导落实对照表且 `qi-subtitles`/`qi-qa` 全绿（禁刷指标削平情绪）；
+   - 兼容接管 Track 2 `qi-code-mg` 输出（PNG 序列/ProRes 4444/CRF 16 BT.709 MP4），按纯白审片台 `fix_manifest_v<N>.json`（含 `1:1` 框选裁切图）一次批量回修并原地换片 `revision++`；复用 `vtools_v1` 契约，**纯声音/时序返修复用已调色母片（零重启 Resolve）**；守 `shi-team-common` 粗粒度与 2 次停工升级（重拉前核未撤槽）。
 
 ## 执行清单
 
@@ -93,4 +94,4 @@ flowchart TD
 
 - 继承自 `shi-team`，通用做法见 `shi-team-common`；核心阴类引 `fa-rough-cut-review`、`qi-timeline-assembly`、`qi-subtitles`、`qi-color`、`qi-render-and-review`、`qi-qa`、`shu-quality-floor`。
 - v6（`dao 0.2.1`）：去掉重复跨岗时序图，保留本岗精简流程图、阴阳锚点表与两样必交/机器门禁前置规矩。
-- v7（`DAO-135`）：守 `dao-ti-03` 势库解耦（阴类锁 `shu-cut-continuity` / `fa-rough-cut-review` / `qi-color`，阳类审美技法经入口道卡与 `shi-video-pack-default` `pin_cards` 精准检索），新增 S6 1× 原速无包装粗剪连看关；v8：对齐 `shi-team-common` 反内耗/2 次停工升级与抢槽前复核，补 `vtools_v1` 复用及已调色母片快速重对时路径。
+- v7–v8（`DAO-135`）：守势库解耦、S6 1× 原速连看关、反内耗/2 次停工与 `vtools_v1` 复用；v9（`G1228-223510`）：对接 Track 2 `qi-code-mg` 输出与纯白审片台 `fix_manifest_v<N>.json` 批量回修。

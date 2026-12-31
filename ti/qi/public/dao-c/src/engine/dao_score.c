@@ -753,7 +753,8 @@ static bool_t dao__cost_ratio(dm_in const dao_state_st *pstSt, dm_in const dao_t
       continue;
     }
     dao_norm_subtask_name(pstO->pcSubtask, &stOtherSub);
-    if (0 != strcmp(stOtherSub.pcData, stWantSub.pcData))
+    if (0 != strcmp((NULL != stOtherSub.pcData) ? stOtherSub.pcData : "",
+                    (NULL != stWantSub.pcData) ? stWantSub.pcData : ""))
     {
       dao_sb_free(&stOtherSub);
       continue;
@@ -1675,8 +1676,14 @@ dao_err_code_et dao_score_compute(dm_in const dao_lib_st *pstLib,
         if (DM_TRUE == bEligible)
         {
           uint32 uTaskWin = pstUseCfg->stScore.u32LongUnusedTaskWindow;
+          int64 i64AntiBurstFloor = i64Horizon / 3LL;
+          if (i64AntiBurstFloor > (7LL * 86400000LL))
+          {
+            i64AntiBurstFloor = 7LL * 86400000LL;
+          }
           if (DM_TRUE == pstCs->bHasLastUsed)
           {
+            int64 i64Elapsed = i64Now - pstCs->i64LastUsed;
             size_t uSince = 0u;
             if (uTaskWin > 0u)
             {
@@ -1690,8 +1697,9 @@ dao_err_code_et dao_score_compute(dm_in const dao_lib_st *pstLib,
               }
             }
             pstCs->bLongUnused =
-                (((i64Now - pstCs->i64LastUsed) > i64Horizon) ||
-                 ((uTaskWin > 0u) && (uSince >= (size_t)uTaskWin)))
+                ((i64Elapsed > i64Horizon) ||
+                 ((uTaskWin > 0u) && (uSince >= (size_t)uTaskWin) &&
+                  (i64Elapsed >= i64AntiBurstFloor)))
                     ? DM_TRUE
                     : DM_FALSE;
           }
@@ -1699,7 +1707,8 @@ dao_err_code_et dao_score_compute(dm_in const dao_lib_st *pstLib,
           {
             pstCs->bLongUnused =
                 ((i64Span > i64Horizon) ||
-                 ((uTaskWin > 0u) && (uFinishedTasks >= (size_t)uTaskWin)))
+                 ((uTaskWin > 0u) && (uFinishedTasks >= (size_t)uTaskWin) &&
+                  (i64Span >= i64AntiBurstFloor)))
                     ? DM_TRUE
                     : DM_FALSE;
           }

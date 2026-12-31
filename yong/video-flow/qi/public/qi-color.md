@@ -13,8 +13,8 @@ preconditions:
   - 已完成 S6 锁剪，剪辑表与取源补帧素材就绪
   - 本机 DaVinci Resolve Studio 与脚本接口（resolve_modules/resolve_dll）及风格 LUT 可用
 lifecycle: 在用
-version: 8
-derived_from: qi-color v7；沉淀单画幅隔离 Resolve 项目、局部缓存回读、外部 .drp 备份与已调色母片快速重对时复用契约
+version: 9
+derived_from: qi-color v8；v9 做法补日夜异光实拍参考帧生成 .cube 匹配 LUT 提示并精简冗余保净增 <= 0 B
 ---
 # qi-color 达芬奇调色（真 GPU 4 节点与跨源桥接）
 
@@ -68,6 +68,7 @@ gpu_python tools_root/hfz45/xmlgrade.py <工程> <ver> <序列名>   # 输出 re
 2. **Node 1（逐镜 RGB 归中）**：按分组目标锚点（历史暖中性、现代洁净中性、主机锚点）经等亮度加权 RGB Slope 拉回 `65%–82%` 偏差（Slope 限 `0.78–1.24`，绿通道限 `0.86–1.14`，超饱和压回目标上限）。
 3. **Node 2（相邻实拍切点 2 轮双向靠拢）**：模拟过 Node 1 后的前镜尾帧与后镜首帧差值，跳过闪白转场与 EDL 显式 `color_bridge_note` 豁免切点，对 `|dWB| > 8 / |dTint| > 3.5 / |dSat| > 12%` 施加 2 轮双向收敛（普通实拍权重 `0.45`、主机锚点轻权 `0.18` 保稳），收敛至 G4 硬线（`dWB ≤ 22 / dTint ≤ 10 / dSat ≤ 30%`，`> 22%` 复核）以内。
 4. **反一刀切豁免**：全序列相邻配对，自动排除宣纸卡/标题卡/动漫 A-roll/闪白转场；有意古今时空冷暖对比在 EDL 入镜写 `color_bridge_note`（≥ 4 字）留痕豁免。
+5. **日夜异光实拍参考帧匹配 LUT**：同一主体跨日夜或异光环境实拍时，先以基准参考帧计算色彩映射生成 `.cube` 匹配 LUT 作为底色起跳，再走 N1/N2 逐镜微调，避免手工硬拉偏色。
 
 ### 四、脚本自动化基线 vs 二级局部动态跟踪界线
 
@@ -90,5 +91,4 @@ gpu_python tools_root/hfz45/xmlgrade.py <工程> <ver> <序列名>   # 输出 re
 
 ## 来源与继承
 
-- 挂在 `shu-color` 下，引用 `qi-timeline-assembly`、`qi-qa`。
-- v5（`dao 0.2.1`）：压缩重复段落并规范 8 段顺序至 `< 8.5 KB`，补 `roles: [剪辑包装]`，完整保留 4 节点、DCTL 与 B2/B3 精确参数；v6（`DAO-072`）：补多片源两阶段 CDL 解算与 G4 四维跳色门禁；v7（`DAO-135`）：明晰自动脚本基线与真实二级局部动态跟踪（Power Window + Tracker + Qualifier）执行界线；v8：沉淀 `resolve_single_format.py` 单画幅隔离、局部缓存回读、外部 `.drp` 备份与已调色母片快速重对时复用契约。
+- 挂 `shu-color` 下，引用 `qi-timeline-assembly`、`qi-qa`；v5–v8 固化 4 节点 GPU 链、DCTL、两阶段 CDL、二级动态跟踪界线与单画幅隔离；v9 补日夜异光实拍参考帧生成 `.cube` 匹配 LUT。

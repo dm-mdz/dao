@@ -1,6 +1,7 @@
 ---
 id: qi-text-motion
 layer: 器
+mode: 固定
 title: 关键词、标题、人名条：主持人两侧关键词、B-roll 顶部关键词、文字动效
 parent: [shu-text-hierarchy]
 uses: [qi-cards-and-charts, qi-compositing, qi-qa]
@@ -14,8 +15,8 @@ preconditions:
   - 主持人取源补帧素材已就绪（找头位置要用）
   - 字体 fonts_dir 已配置；用 AE 时 AE 已装好
 lifecycle: 在用
-version: 3
-derived_from: qi-text-motion v2；v3 清理已弃用的 Remotion / HyperFrames、PR 基本图形与 Higgsfield 路线及 2.0 迁卡流水账，归位标准 8 段顺序
+version: 4
+derived_from: qi-text-motion v3；v4 补 mode: 固定，将 hfz45/kwsub.py 专属项下沉至做法 Track 1 参考，清单收敛为 4 条全文字动效通用核
 ---
 # qi-text-motion 关键词、标题、人名条
 
@@ -25,12 +26,10 @@ derived_from: qi-text-motion v2；v3 清理已弃用的 Remotion / HyperFrames�
 
 ## 执行清单
 
-1. 跑 `kwsub.py` 出关键词叠层和 `kw.json`
-2. 看日志提示（近景跳过、`bkw not on broll`）
-3. 核对留读时间按 `shu-text-hierarchy` 的规则
-4. 每个关键词停留期间抽 5 个时刻查压脸、贴脸
-5. 同一种文字效果全片一个模板，改字只换文本
-6. 导出后用 `video_cadence.py` 确认帧率 30
+1. 同一种文字效果全片做成统一模板复用，改字只换文本不重做动画（Track 1 跑 `kwsub.py` 细则与日志告警核对见做法）
+2. 核对每条关键词、标题与人名条留读时长不短于 `shu-text-hierarchy` 规则
+3. 每个文字停留期间抽多时刻（`≥5` 帧）核查无压脸、贴边或侵入字幕区
+4. 验收透明叠层边缘干净、无裁字，并用 `video_cadence.py` 确认帧率符合交付规范（`30fps`）
 
 ## AI 做不到的
 
@@ -48,7 +47,7 @@ derived_from: qi-text-motion v2；v3 清理已弃用的 Remotion / HyperFrames�
 
 同一种文字效果全片做成一个模板复用；模板跟着风格版本走、可替换，不写死在单期脚本里。
 
-**关键词：`tools_root/hfz45/kwsub.py`（关键词部分）**
+**Track 1 参考实现：`tools_root/hfz45/kwsub.py`（关键词部分）**
 ```
 gpu_python tools_root/hfz45/kwsub.py <工程> <ver>
 ```

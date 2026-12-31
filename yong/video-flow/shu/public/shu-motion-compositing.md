@@ -4,7 +4,7 @@ layer: 术
 mode: 创新
 title: 分层合成与关键帧运动：层序定遮挡、事件定运动与 AE 父子层级绑骨架
 parent: [fa-picture-making]
-uses: [shu-ai-gen-consistency, qi-compositing, qi-parallax-camera, qi-cards-and-charts, qi-camera-move, dao-14]
+uses: [shu-ai-gen-consistency, qi-compositing, qi-cards-and-charts, qi-camera-move, dao-14]
 roles: [画面, 剪辑包装]
 use_when: 抠像分层（字在人后）、主体分离/定格强调、可改图形动画、分屏/屏幕替换、变速/二次构图、或 AE 父子层级绑骨架动画时
 not_when: 静图已够用；字幕排版（shu-text-hierarchy）；调色（shu-color）；AI 生成入库与跨镜一致性（shu-ai-gen-consistency）
@@ -13,8 +13,8 @@ preconditions:
   - 镜头采用区间、画幅帧率与观看阅读时机已定
   - 有可编辑分层源与对应事件时刻；用 AE 已排到独占时段
 lifecycle: 在用
-version: 8
-derived_from: shu-motion-compositing v7；DAO-135 补齐实拍暖调切产品界面/终端时的视觉桥接防硬切边界
+version: 9
+derived_from: shu-motion-compositing v8；v9 清理已合并退役视差旧卡引用统一指向 qi-camera-move
 ---
 # shu-motion-compositing 分层合成与关键帧运动
 
@@ -48,7 +48,7 @@ derived_from: shu-motion-compositing v7；DAO-135 补齐实拍暖调切产品界
 1. **姿态点与坐标系**：区分局部变形、整层位移缩放与镜头运动（整图放大不能替角色演动作）；出画起点须完全出画；换素材尺寸/留边重核锚点；按到达/显现/接触/停稳真实事件排时（曲线服务动作不一律缓动），裁切/嵌套/定格/变速后重算时间映射。
 2. **有接触动作强制分层可核验**（打马、授印、套车、人在器物内、扶物、天平放物等）：
    - **做法**：拼贴/人偶类动画一律用 AE 按部件分层（如身/上臂/前臂/手/器物；马身/马腿/轭/车辕/车厢），父子层级挂接、锚点落真实关节、姿态点打帧、接触点逐帧对齐、遮挡按真实空间排；**手绘/像素逐帧精灵动画（Sprite Sequence）**允许保留可编辑逐帧序列替代人偶绑骨，但须同样逐帧核接触、遮挡与零滑步。
-   - **红线**：严禁用代码切块整图平移/旋转演接触；严禁叠两个自带道具图层（出两印四手）。无接触整体运动（推镜/视差/飘动）可用代码或 `qi-parallax-camera`。
+   - **红线**：严禁用代码切块整图平移/旋转演接触；严禁叠两个自带道具图层（出两印四手）。无接触整体运动（推镜/视差/飘动）可用代码或 `qi-camera-move`。
    - **验证**：按 `shu-ai-gen-consistency` 逐帧原尺寸查穿插/悬空/残影/白边；生图阶段即分层（`qi-image-gen`）。
 
 ### 三、可改工程、图形关系与条件分支
@@ -76,5 +76,5 @@ derived_from: shu-motion-compositing v7；DAO-135 补齐实拍暖调切产品界
 
 ## 来源与继承
 
-- 挂在 `fa-picture-making` 下，引用 `shu-ai-gen-consistency`、`qi-compositing`、`qi-parallax-camera`、`qi-cards-and-charts`、`qi-camera-move`、`dao-14`。
+- 挂在 `fa-picture-making` 下，引用 `shu-ai-gen-consistency`、`qi-compositing`、`qi-cards-and-charts`、`qi-camera-move`、`dao-14`。
 - v7（`DAO-035`）：在 `< 8.5 KB` 线内精准回补 5 条高价值视觉合成反例边界；v8（`DAO-135`）：补齐实拍切入软件界面/终端的设备承接与防硬切白屏 PPT 边界。

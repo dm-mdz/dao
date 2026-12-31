@@ -1,6 +1,7 @@
 ---
 id: qi-netdisk
 layer: 器
+mode: 固定
 title: 网盘取素材：百度网盘官方接口查找、多连接下载、只取用到的一段
 parent: [shu-material-selection]
 uses: []

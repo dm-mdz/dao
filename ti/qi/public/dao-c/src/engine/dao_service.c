@@ -195,7 +195,11 @@ static const dao_tool_param_st s_astPGap[] = {
     {"evidence", "string", DM_FALSE, "first-hand field evidence"},
     {"boundary", "string", DM_FALSE, "non-applicable boundary (anti one-size-fits-all)"},
     {"user_quotes", "string", DM_FALSE,
-     "verbatim user quotes (<=1500 UTF-8 chars, [REDACTED]) or N/A for pure technical discovery"}};
+     "verbatim user quotes (<=1500 UTF-8 chars, [REDACTED]) or N/A for pure technical discovery"},
+    {"anti_overfit", "object", DM_FALSE,
+     "structured anti-overfit check for new hard gates (problem_class/applicable_slots/invariant_vs_adaptation/false_positive_and_evasion_pair)"},
+    {"strict_gate_proposal", "boolean", DM_FALSE,
+     "opt-in hard block when anti_overfit fields are missing"}};
 
 static const dao_tool_param_st s_astPResolveGap[] = {
     {"gap", "string", DM_TRUE, "gap id (e.g. G0418-123456-HOST)"},
@@ -351,7 +355,11 @@ static const dao_tool_param_st s_astPDraft[] = {
     {"visibility", "string", DM_FALSE, "public/protected/private（加锁期仅放行 private）"},
     {"evidence_moment", "string", DM_FALSE, "本次改卡对应的真实执行轨迹步骤/时刻举证"},
     {"attribution_clarity", "string", DM_FALSE,
-     "归因清晰度：isolated（单变量清晰）/ confounded（多变量混杂不可归因，道/法层硬拦截）"}};
+     "归因清晰度：isolated（单变量清晰）/ confounded（多变量混杂不可归因，道/法层硬拦截）"},
+    {"anti_overfit", "object", DM_FALSE,
+     "structured anti-overfit check for dao/fa rules or gate-adding drafts"},
+    {"strict_gate_proposal", "boolean", DM_FALSE,
+     "opt-in hard block when anti_overfit fields are missing"}};
 
 static const dao_tool_param_st s_astPVoidDraft[] = {{"draft", "string", DM_TRUE, "draft id"},
                                                     {"reason", "string", DM_TRUE, "void reason"}};
@@ -395,8 +403,10 @@ static const dao_tool_param_st s_astPRequestCard[] = {
 
 static const dao_tool_param_st s_astPReport[] = {
     {"kind", "string", DM_TRUE,
-     "变更/总账/漏填/不再过问/自动处理/体卡统计/交付体征(delivery_brief)/卡库体检(card_health)"},
-    {"episode", "string", DM_FALSE, "episode"}};
+     "变更/总账/漏填/不再过问/自动处理/体卡统计/交付体征(delivery_brief)/卡库体检(card_health)/自查体检(self_audit)"},
+    {"episode", "string", DM_FALSE, "episode"},
+    {"window_hours", "integer", DM_FALSE, "self_audit rolling window hours (default 168)"},
+    {"all_flows", "boolean", DM_FALSE, "scan ti + all yong/* flows for self_audit"}};
 
 static const dao_tool_param_st s_astPExport[] = {{"episode", "string", DM_TRUE, "episode"},
                                                  {"role", "string", DM_FALSE, "role"},

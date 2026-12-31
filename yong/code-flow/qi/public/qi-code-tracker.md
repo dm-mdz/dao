@@ -13,7 +13,7 @@ preconditions:
   - 多机协作时已按本机配置备妥 mTLS 证书（--cert / --key / --ca）用于 dao-code sync
 lifecycle: 在用
 version: 5
-derived_from: 统一 C11 器层应用 dao-code（tracker/sync/http）；v3（DAO-061）；v4（DAO-105）齐口批次术语；v5（DAO-145）补齐 Bug 7 要素、kind=cr 必填门禁与 injected_stage/pce_summary
+derived_from: 统一 C11 器层应用 dao-code（tracker/sync/http）；v3（DAO-061）；v4（DAO-105）/v6（DAO-191）齐口车次术语；v5（DAO-145）补齐 Bug 7 要素、kind=cr 必填门禁与 injected_stage/pce_summary
 ---
 # qi-code-tracker 项目分期问题单流转与双机同步工具（dao-code tracker / sync）
 
@@ -43,7 +43,7 @@ derived_from: 统一 C11 器层应用 dao-code（tracker/sync/http）；v3（DAO
 | 入口 | 适用场景 | 核心门禁与暗坑 |
 | --- | --- | --- |
 | `dao-code tracker`（默认 CLI） | 查重、建新单/CR/复发单、改元数据、推四态状态机 | `create`/`patch`/`list` 走 `key=value` 语法，支持 `kind`（`bug|cr|feature|task`）、Bug 7 要素（`strict_bug_fields=true` 强检）、`kind=cr` 必填 `capability_scope`+`compat_impact`（`N/A` 按需豁免、`patch` 禁清空）、`branch`/`parent_issue_key`、关单可选 `injected_stage`（`S1|S2|S4|S5a|ENV`）与 `list` 纯整数 `pce_summary`；四态禁跳级；`CLOSED` 禁 `patch`；复发单硬检四要素 409 拦回 |
-| `dao-code sync` / `sync-serve` | 多机双向 mTLS 增量对账同步全部三账本 | 每批开工前与合入前先同步；证书与密钥存仓外绝不入 Git |
+| `dao-code sync` / `sync-serve` | 多机双向 mTLS 增量对账同步全部三账本 | 每车次开工前与合入前先同步；证书与密钥存仓外绝不入 Git |
 | `dao-code serve` | 桌面端 Web UI 看板筛选与 HTTP `/api/issues` 流转 | 与 CLI 共用 `dc_call()` 校验逻辑；HTTP `/api/issues` 同样支持 `branch`（老单默认 `legacy`）和 `parent_issue_key` 的建单、修改与 query 过滤（`?branch=...&parent_issue_key=...`） |
 
 ```bash
@@ -62,7 +62,7 @@ dao-code tracker -h && dao-code sync -h   # 查全量子动作、必填字段与
 
 ## 什么现象说明它可能错了
 
-- 不同机器各自读写本地台账却长期不跑 `dao-code sync` 导致视角割裂：应在每批开工前与合入前纳入固定同步步骤。
+- 不同机器各自读写本地台账却长期不跑 `dao-code sync` 导致视角割裂：应在每车次开工前与合入前纳入固定同步步骤。
 - 开发者只把修复结果发在聊天里而不调用 `tracker transition action=submit_dev`：总控与 QA 合入前以 `dao-code tracker list` 状态为准，未走流转不予接收。
 
 ## 来源与继承

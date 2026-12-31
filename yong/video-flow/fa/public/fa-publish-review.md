@@ -1,6 +1,7 @@
 ---
 id: fa-publish-review
 layer: 法
+mode: 固定
 title: 发布与复盘：备齐发布包，按固定口径记数据，评论和经验带进下一期
 parent: [dao-17]
 uses: []

@@ -1,6 +1,7 @@
 ---
 id: qi-source-conform
 layer: 器
+mode: 固定
 title: 取源、补帧、去字：按剪辑表把镜头裁成 1920×1080、补帧到 30p、裁掉台标和原片字，再整帧 OCR 复查
 parent: [shu-material-selection]
 uses: [qi-netdisk, qi-upscale, qi-qa]
@@ -15,8 +16,8 @@ preconditions:
   - gpu_python 和 RIFE（rife_script）可用
   - 显卡空闲：配音没在跑
 lifecycle: 在用
-version: 6
-derived_from: qi-source-conform v5；v6 精简 2.0 迁卡流水账，保留全部取源/OCR/复帧/RIFE/A-roll 规则
+version: 7
+derived_from: qi-source-conform v6；v7 补 mode: 固定，将 RIFE 预检/4:1 AI 复帧/硬切鬼影/暗场 ymean 收归做法条件表，清单留 4 条通用取源核
 ---
 # qi-source-conform 取源、补帧、去字
 
@@ -26,20 +27,25 @@ derived_from: qi-source-conform v5；v6 精简 2.0 迁卡流水账，保留全�
 
 ## 执行清单
 
-1. RIFE 前预检源片逐帧 MAD，命中抽帧慢放（`rough > 0.65` / `zig > 3.0%`）或镜内硬切即换源，禁硬塞 RIFE（艺术慢镜在 EDL 登 `motion_exempt_note`）
-2. 首尾帧双锁 A-roll 跳过首尾静帧（`MAD < 0.12`）只裁活跃动作段，确保 `frz ≤ 12%`
-3. `gpu_python` 跑 `conform.py` 出统一规格素材
-4. 核对 `conform` 日志（耗时与 RIFE 失败原因）及每镜 `1920×1080`、`30p`、帧数一致且 `start_pts = 0`
-5. 跑 `ocr.py` 整帧查原片字，每条命中必判加 `xcrop` 补裁或换镜头
-6. 硬切处查补帧有没有混帧鬼影
-7. 对规律 4:1 复帧 AI 源先去重还原真 24fps 再光流/无鬼影插帧至 30fps（变形回退平滑混合并记录，禁无视复帧硬叠变速）
-8. 用 `ymean.py` 查暗，过暗的交调色
+1. 核对目标帧率与分辨率规范（默认 `1920×1080`、`30p`），按做法核查片源裁切表与额外裁切配置
+2. 预检源片异常复帧、抽帧慢放、镜内硬切或双锁 A-roll 首尾静帧，命中即按做法条件表分流（4:1 复帧 AI 源先去重再插帧，抽帧源直接换源禁硬塞 RIFE）
+3. 执行取源规范化（如 `gpu_python` 跑 `conform.py`）输出统一固定帧率素材（无 VFR、帧数对齐剪辑表、`start_pts = 0`），按需跑 `ocr.py` 整帧清除原片字与台标
+4. 抽帧核查色域、亮度（过暗用 `ymean.py` 标交调色）及硬切处补帧无混帧鬼影
 
 ## AI 做不到的
 
 补帧后的动作看着顺不顺（有没有混帧鬼影、拖影）、裁切后构图好不好，以用户看片为准；OCR 和 `ymean` 只能报警，不证明没有字、不暗；拿不准的换不换镜头进 S8 交付报告「要你定的」。
 
 ## 做法
+
+**按源片类型条件触发必做表**（细则见下文）
+
+| 触发条件 | 必做门禁 |
+| --- | --- |
+| **进 RIFE 补帧前** | 预检逐帧 MAD，命中抽帧慢放（`rough > 0.65` / `zig > 3.0%`）或段内硬切直接换源（艺术慢镜登 `motion_exempt_note`） |
+| **4:1 规律复帧 AI 视频源** | 先去重还原真 24fps 再光流/无鬼影插帧至 30fps（变形回退平滑混合并记录，禁硬叠变速） |
+| **首尾帧双锁 A-roll** | 跳过 `MAD < 0.12` 首尾静帧，只裁活跃动作段保 `frz ≤ 12%` |
+| **硬切处补帧 / 暗场镜头** | 硬切处抽帧查混帧鬼影；过暗镜头用 `ymean.py` 测均亮交 `qi-color` |
 
 **落地：`tools_root/hfz45/conform.py`**
 ```bash

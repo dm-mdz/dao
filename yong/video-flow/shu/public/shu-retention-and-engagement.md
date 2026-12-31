@@ -1,6 +1,7 @@
 ---
 id: shu-retention-and-engagement
 layer: 术
+mode: 创新
 title: 知识口播持续吸引力与六维互动结构：忠实原典论证、单链因果、前 30 秒立靶与自然互动
 parent: [fa-script]
 uses: [dao-12]

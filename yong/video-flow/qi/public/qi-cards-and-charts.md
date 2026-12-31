@@ -1,6 +1,7 @@
 ---
 id: qi-cards-and-charts
 layer: 器
+mode: 固定
 title: 全屏图形（AE）：卡牌、原文卡、关系图、地图年表；AE 电影工艺底线、脚本建工程、aerender 出片、避崩规矩
 parent: [shu-packaging]
 uses: [qi-text-motion, qi-timeline-assembly, qi-qa]

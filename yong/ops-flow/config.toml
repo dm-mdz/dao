@@ -24,6 +24,7 @@ strict_no_waive = [
 ]
 # 引擎一进 O2 实机核验前须落盘 O1 原始线索池/调研白板；引擎二进 O5 执行前须落盘 O4 增长白板（小活遵体层 scale="small"+brief_design 放行）
 require_artifacts_stages = ["做", "O2", "O5"]
+modality_slots = ["intel_probe", "content_copy", "micro_tool", "review_pricing"]
 
 [problems]
 bottom_line = [

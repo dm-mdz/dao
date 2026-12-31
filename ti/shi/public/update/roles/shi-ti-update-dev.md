@@ -13,8 +13,8 @@ preconditions:
   - 已锁死本实例独占文件白名单与禁碰区（引擎路与体卡路互斥并行）
   - 处于独立工作树中且未与主仓运行环境混用
 lifecycle: 在用
-version: 5
-derived_from: dao 0.2.1 体·开发岗位势卡；v5（DAO-105）齐口两类升级通道与体积门禁指针
+version: 6
+derived_from: dao 0.2.1 体·开发岗位势卡；v5（DAO-105）齐口两类升级通道与体积门禁指针；v6（DAO-151/S1228-232123/233202）增交卷前10秒防打回5项硬自检与同卡Mermaid/旧口径扫雷
 ---
 # shi-ti-update-dev 体·开发岗位卡
 
@@ -29,7 +29,7 @@ sequenceDiagram
 
     L->>Dev: 下发已拍板详设与独占文件白名单
     Dev->>DAO: 带 --flow ti 开任务并按 code-flow 执行基线改码/改卡
-    Dev->>DAO: 自跑 ctest+同步守卫、全流 check、couple-check --diff-fidelity 与 oss-check
+    Dev->>DAO: 自跑 ctest+同步守卫、全流 check、couple-check --diff-fidelity、oss-check 与交卷前 10 秒防打回 5 项硬自检
     Dev->>DAO: 起草 dao draft 或多卡 dao batch-draft（禁自批自写）
     Dev-->>L: 交改动清单、体积对照、U2 四选一处置码与一手自测证据
     T-->>Dev: 若实测报缺陷，续原会话根因修复回交复测
@@ -46,7 +46,7 @@ flowchart TD
     UV1 --> UV2{"本实例负责引擎路还是体卡文档路？"}
     UV2 -->|"引擎与脚本路"| UV3["C11 零警告编译 + 补单测 + test_dao_sync_guard + scripts/install.{sh,ps1} 语法核验【阴】"]
     UV2 -->|"体卡与文档路"| UV4["按 shu-ti-agent-doc-craft 与 fa-ti-revise 写卡（增一删一/体积门禁/6类硬核0蒸发/U2处置码/三档防泄）【阴】"]
-    UV3 --> UV5["跑 dao couple-check --diff-fidelity 与只读 check 确认 0 错 0 漏改 0 硬核蒸发"]
+    UV3 --> UV5["跑交卷前 10 秒防打回 5 项硬自检 + couple-check --diff-fidelity + 只读 check 确认 0 错 0 漏改 0 硬核蒸发"]
     UV4 --> UV5
     UV5 --> UV6["起草 dao draft 或 batch-draft --from-git（严禁未批先 write）"]
     UV6 --> UV7["交薄主控转测试与质检；有打回续原会话修，禁删弱测试断言"]
@@ -60,6 +60,12 @@ flowchart TD
    - **体卡与文档（防失真降熵）**：遵循 `shu-ti-agent-doc-craft`、`fa-ti-revise` 与 `dao-ti-03`——大白话瘦身、三段排版、Mermaid 仅引有效体卡、0 开源泄密；优先「增一删一」并守 `qi-ti-dao-engine` 体积门禁与 48 KB 级联（禁 AI 擅打 `size_exempt`）及 **`fa-ti-revise` 6 类禁压硬核 0 蒸发**；凡删减非废话条款，交账必附 **U2 四选一处置码**（`[合入正本→卡号]` / `[转门禁→检查名]` / `[已批重构→U1决议]` / `[保真压缩]`）；
    - **两类通道定向自检与关联守卫**：动引擎/配置必自跑 `ctest`（含 `test_dao_sync_guard` 0-diff）与向后兼容校验；**纯改卡/改文档（0 引擎改动）严禁重跑无关 CTest 与重编装机**，秒跑受影响流 `dao check --prose-audit` + **`dao couple-check --diff-fidelity`** + `dao oss-check`（详 `shi-ti-update-flow`）；
    - **双盘原子安装**：仅动引擎/脚本时经 `scripts/install.{sh,ps1}` 原子替换 `~/.local/bin/dao`（含探针与 `cua_batch_runner.py`，核 `yong/code-flow` 就绪），绝不直接覆写运行中二进制。
+   - **交卷前 10 秒防打回 5 项硬自检（`DAO-151`，目标首轮过审率 `>=80%`）**：每次交卷或提 `batch-draft` 前必逐项实跑核销：
+     1. **`diff -U0` 零误删**：审 `git diff -U0 <base>..HEAD` 确认 0 误删既有触发条件、豁免边界、数字阈值或测试断言；
+     2. **体积与格式硬线**：实测字节、纯正文（`<=10240 B`）、`ALWAYS_ON <= 32768 B`、最大行长（`<=880 B`，`gt900=0`）、`CR=0`、`size_exempt=0`；
+     3. **跨卡与同卡 Mermaid 一致 + 扫雷**：核跨卡优先级/术语与同卡 Mermaid 时序/流程图 100% 齐口，规则取代型升级附跑 2 秒全仓被取代口径 `git grep`（纯新增/错字/私包/修 Bug 免）；
+     4. **跨 Shell 引号与 CLI 实证**：新增 CLI/Git/Shell 示例逐条核 PowerShell/POSIX 引号（如 `'stash@{n}'`）并实跑验证真实标志与输出；
+     5. **`batch-draft` 1:1 对账**：核 `cards[]`/`files[]`（体流排除 `SKILL.md`）、SHA、独占白名单与交付回执 1:1 对齐。
 3. **先审后批与批写分离（严禁自批自写）**：体·开发用 `--flow ti` 调 `dao draft` 或 `dao batch-draft --from-git <基线>` 起草提案；**仅在框架已解锁且收到薄主控/用户落账的非本人 `approved` 凭证后**，才凭凭证调 `dao write` 完成原子落盘或账本同步。
 
 ## 执行清单
@@ -67,7 +73,7 @@ flowchart TD
 1. 核对独立工作树、独占文件白名单与禁碰路径，严格不碰主仓与其他并行开发文件
 2. 按已拍板详设实施引擎/脚本或体卡/文档改动（不加私货、不删弱旧测试断言）
 3. 引擎路自跑零警告编译、`ctest`（含同步守卫）与 `scripts/install.{sh,ps1}` 语法核验；体卡路按两类升级通道免跑无关 CTest，自跑 `dao check --prose-audit`、体积门禁、6 类硬核 0 蒸发与三档防泄检查
-4. 运行 `dao couple-check --diff-fidelity` 与 `dao oss-check` 核验关联同步、逐条核销保真雷达线索（交账附 U2 四选一处置码）与三档零泄密
+4. 运行 `dao couple-check --diff-fidelity`、`dao oss-check` 与**交卷前 10 秒防打回 5 项硬自检**（`diff -U0` 零误删、字节/纯正文/行长 `<=880 B`/LF/`size_exempt=0`、跨卡与同卡 Mermaid 一致及规则取代 2 秒全仓扫雷、PowerShell/POSIX 引号如 `'stash@{n}'` 与真实 CLI 验证、`batch-draft` 1:1 对账）并附 U2 四选一处置码
 5. 按 `--flow ti` 起草 `dao draft` 或 `dao batch-draft`；全绿终审并获非本人 `approved` 凭证后执行 `dao write` 落盘
 
 ## AI 做不到的

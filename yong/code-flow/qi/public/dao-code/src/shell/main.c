@@ -9,6 +9,8 @@
 
 #include "dc_internal.h"
 
+#include <dm/adapter.h>
+
 #include <stdio.h>  /* printf / fprintf */
 #include <stdlib.h> /* strtol / strtoll */
 #include <string.h> /* strcmp / strncmp / strlen / strchr */
@@ -211,6 +213,10 @@ static const dc__cmd_help_st s_astCmdHelps[] = {
      "  --json               Print compact JSON report\n"
      "  -h, --help           Print help\n\n"
      "Exit codes: 0 audit completed, 2 args/path/IO error.\n"},
+    {"project-audit",
+     "Usage: dao-code [--json] project-audit --repo <dir> [--modality <list>] [--seams-budget 5..10] "
+     "[--spot-check-mode plan-only|sandbox] [--allow-dirty-baseline] [--strict] [--json-out <p>] [--md-out <p>]\n"
+     "Exit codes: 0 clean, 1 Act on found, 2 tool/args/dirty-WT error.\n"},
     {"serve",
      "Usage: dao-code --data-dir <dir> serve --port <p> [--exit-on-stdin-eof]\n\n"
      "Options:\n"
@@ -291,6 +297,8 @@ static void dc__print_usage(void)
                "  drift-check --doc <file|dir>... [--repo <dir>] [--json]\n"
                "  prose-audit --root <dao-root> --flow <flow> [--records-dir <dir>] "
                "[--large-bytes <N>] [--json]\n"
+               "  project-audit --repo <dir> [--modality auto|all|...] [--spot-check-mode "
+               "plan-only|sandbox] [--json]\n"
                "  sync-serve --port <p> --cert <pem> --key <pem> --ca <pem> [--host <ip>] "
                "[--exit-on-stdin-eof]\n"
                "  sync --host <ip> --port <p> --cert <pem> --key <pem> --ca <pem> [--sni <name>] "
@@ -1266,6 +1274,148 @@ static int dc__cmd_serve(dm_in const dc__cli_global_st *pstG, dm_in bool_t bToke
   return dc__err_to_exit(eRc);
 }
 
+static bool_t dc__find_project_audit_script(dm_in const char *pcArgv0, dm_out dc_sb_st *pstOut)
+{
+  static const char *const s_apcRel[] = {
+      "../tools/project_health_audit.py",
+      "../../tools/project_health_audit.py",
+      "../../yong/code-flow/qi/public/tools/project_health_audit.py",
+  };
+  char acBuf[1024];
+  size_t uLen = sizeof(acBuf);
+  const char *pcExe = NULL;
+
+  dc_sb_clear(pstOut);
+  if ((0 == dc_plat_getenv("DAO_ROOT", acBuf, sizeof(acBuf))) && ('\0' != acBuf[0]))
+  {
+    (void)dc_plat_path_join(pstOut, acBuf,
+                            "yong/code-flow/qi/public/tools/project_health_audit.py");
+    if (DM_TRUE == dc_plat_path_is_file(pstOut->pcData))
+    {
+      return DM_TRUE;
+    }
+  }
+  if ((0 == dm_exepath(acBuf, &uLen)) && ('\0' != acBuf[0]))
+  {
+    pcExe = acBuf;
+  }
+  else if ((NULL != pcArgv0) && ('\0' != pcArgv0[0]))
+  {
+    pcExe = pcArgv0;
+  }
+  if (NULL != pcExe)
+  {
+    const char *pcSlash = strrchr(pcExe, '/');
+    const char *pcBack = strrchr(pcExe, '\\');
+    const char *pcSep = (NULL == pcSlash)
+                            ? pcBack
+                            : ((NULL == pcBack) ? pcSlash : ((pcSlash > pcBack) ? pcSlash : pcBack));
+    if (NULL != pcSep)
+    {
+      dc_sb_st stDir;
+      size_t uK = 0u;
+      dc_sb_init(&stDir);
+      (void)dc_sb_append_n(&stDir, pcExe, (size_t)(pcSep - pcExe));
+      for (uK = 0u; uK < (sizeof(s_apcRel) / sizeof(s_apcRel[0])); uK++)
+      {
+        (void)dc_plat_path_join(pstOut, stDir.pcData, s_apcRel[uK]);
+        if (DM_TRUE == dc_plat_path_is_file(pstOut->pcData))
+        {
+          dc_sb_free(&stDir);
+          return DM_TRUE;
+        }
+      }
+      dc_sb_free(&stDir);
+    }
+  }
+  dc_sb_clear(pstOut);
+  (void)dc_sb_append(pstOut, "yong/code-flow/qi/public/tools/project_health_audit.py");
+  return dc_plat_path_is_file(pstOut->pcData);
+}
+
+static int dc__cmd_project_audit(dm_in const dc__cli_global_st *pstG, dm_in int argc,
+                                 dm_in char **argv)
+{
+  static const char *const s_apcPy[2] = {
+#if defined(_WIN32)
+      "python", "python3"
+#else
+      "python3", "python"
+#endif
+  };
+  const char *apcArgs[96] = {s_apcPy[0], "-I", "-B", NULL};
+  dc_sb_st stScript;
+  dc_spawn_cfg_st stCfg;
+  dc_spawn_res_st stRes;
+  bool_t bHasJson = DM_FALSE;
+  int iIdx = pstG->iCmdIdx + 1;
+  int iArgc = 4;
+  int iRc = 2;
+
+  memset(&stCfg, 0, sizeof(stCfg));
+  for (; iIdx < argc; iIdx++)
+  {
+    if (DM_TRUE == dc__is_help_flag(argv[iIdx]))
+    {
+      (void)dc__print_cmd_help("project-audit");
+      return 0;
+    }
+    if (0 == strcmp(argv[iIdx], "--json"))
+    {
+      bHasJson = DM_TRUE;
+    }
+  }
+  dc_sb_init(&stScript);
+  if (DM_FALSE == dc__find_project_audit_script((argc > 0) ? argv[0] : NULL, &stScript))
+  {
+    (void)fprintf(stderr, "error[io]: project_health_audit.py not found\n");
+    dc_sb_free(&stScript);
+    return 2;
+  }
+  apcArgs[3] = stScript.pcData;
+  if ((DM_TRUE == pstG->bJson) && (DM_FALSE == bHasJson))
+  {
+    apcArgs[iArgc++] = "--json";
+  }
+  for (iIdx = pstG->iCmdIdx + 1; (iIdx < argc) && (iArgc < 95); iIdx++)
+  {
+    apcArgs[iArgc++] = argv[iIdx];
+  }
+  stCfg.ppcArgv = apcArgs;
+  stCfg.u32TimeoutMs = 180000u;
+  for (iIdx = 0; iIdx < 2; iIdx++)
+  {
+    apcArgs[0] = s_apcPy[iIdx];
+    stCfg.pcFile = s_apcPy[iIdx];
+    memset(&stRes, 0, sizeof(stRes));
+    if ((DM_OK == dc_plat_spawn_sync(&stCfg, &stRes)) && (9009 != stRes.i64ExitCode) &&
+        (127 != stRes.i64ExitCode))
+    {
+      break;
+    }
+    dc_spawn_res_free(&stRes);
+  }
+  if (2 == iIdx)
+  {
+    (void)fprintf(stderr, "error[io]: failed to spawn python3/python for project-audit\n");
+  }
+  else
+  {
+    if ((NULL != stRes.stStdout.pcData) && (stRes.stStdout.uLen > 0u))
+    {
+      (void)fwrite(stRes.stStdout.pcData, 1u, stRes.stStdout.uLen, stdout);
+    }
+    if ((NULL != stRes.stStderr.pcData) && (stRes.stStderr.uLen > 0u))
+    {
+      (void)fwrite(stRes.stStderr.pcData, 1u, stRes.stStderr.uLen, stderr);
+    }
+    iRc = (DM_TRUE == stRes.bTimedOut) ? 2 : (int)stRes.i64ExitCode;
+    dc_spawn_res_free(&stRes);
+  }
+  dc_sb_free(&stScript);
+  return iRc;
+}
+
 int main(int argc, char **argv)
 {
   dc__cli_global_st stG;
@@ -1354,6 +1504,10 @@ int main(int argc, char **argv)
   if (0 == strcmp(pcCmd, "prose-audit"))
   {
     return dc__cmd_prose_audit(&stG, argc, argv);
+  }
+  if (0 == strcmp(pcCmd, "project-audit"))
+  {
+    return dc__cmd_project_audit(&stG, argc, argv);
   }
   if (0 == strcmp(pcCmd, "sync-serve"))
   {

@@ -1,6 +1,7 @@
 ---
 id: dao-14
 layer: 道
+mode: 固定
 title: 画面：主体清楚、衔接有理由、包装为内容服务
 parent: []
 uses: [shu-color, shu-cut-continuity, shu-cutting, shu-material-selection, shu-motion-compositing, shu-names-maps, shu-packaging, shu-text-hierarchy, shu-transitions, fa-tool-route]

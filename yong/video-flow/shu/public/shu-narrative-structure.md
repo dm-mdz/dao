@@ -1,6 +1,7 @@
 ---
 id: shu-narrative-structure
 layer: 术
+mode: 创新
 title: 叙事与信息组织：安排观众何时知道什么，主线、铺垫和兑现对得上
 parent: [fa-script]
 uses: [dao-12]
@@ -14,8 +15,8 @@ preconditions:
   - 分得清每段是剧情、事实论证还是混合
   - 有编导脚本可以写段落职能
 lifecycle: 在用
-version: 4
-derived_from: 3.0 shu-narrative-structure v1；dao 0.2.1 精简历史迁卡流水账并补 roles 标签
+version: 5
+derived_from: shu-narrative-structure v4；v5 标定 mode: 创新，将主线存疑试接条件分支收归做法第 2 节，清单收敛为 3 条结构设计通用核
 ---
 # shu-narrative-structure 叙事与信息组织
 
@@ -28,10 +29,9 @@ derived_from: 3.0 shu-narrative-structure v1；dao 0.2.1 精简历史迁卡流�
 
 ## 执行清单
 
-1. 分清各段任务（剧情 / 事实论证 / 混合），选定组织方式与主线索（不逐段临时换标准）
+1. 分清各段任务（剧情 / 事实论证 / 混合），选定组织方式与主线索（不逐段临时换标准；主线存疑时按做法第 2 节先用少量代表素材试接）
 2. 每段写清「本段回答什么、留给下段什么」，从结尾反查铺垫再从开头正读兑现
-3. 影响理解的关键信息差写清「实际状态 → 给观众线索 → 预期判断 → 后续回应」
-4. 不确定主线用少量代表素材试接，以连播检查为准（填满结构表不算完）
+3. 影响理解的关键信息差写清「实际状态 → 给观众线索 → 预期判断 → 后续回应」，并以连播实看为准（填满结构表不算完）
 
 ## AI 做不到的
 

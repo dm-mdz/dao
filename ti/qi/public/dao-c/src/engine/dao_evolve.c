@@ -470,6 +470,7 @@ static void dao__trig_score_and_revise(dm_in const dao_scores_st *pstScores,
                                        dm_io dao__trig_sink_st *pstSink)
 {
   const dao_call_ctx_st *pstC = pstSink->pstC;
+  int64 i64Now = dao_cctx_now(pstC);
   size_t uIdx = 0u;
 
   for (uIdx = 0u; uIdx < pstScores->uLen; uIdx++)
@@ -499,9 +500,35 @@ static void dao__trig_score_and_revise(dm_in const dao_scores_st *pstScores,
     }
     if (DM_TRUE == pstS->bLongUnused)
     {
-      dao__trigf(pstSink, "\xe5\xbe\x88\xe4\xb9\x85\xe6\xb2\xa1\xe7\x94\xa8", pstS->pcId,
-                 "%s unused over %llu days", pstS->pcId,
-                 (unsigned long long)pstC->pstCfg->stScore.u64LongUnusedDays);
+      uint64 uThreshDays = pstC->pstCfg->stScore.u64LongUnusedDays;
+      if (DM_FALSE == pstS->bHasLastUsed)
+      {
+        uint64 uSpanDays =
+            ((DM_TRUE == pstC->pstState->bHasFirstTs) && (i64Now > pstC->pstState->i64FirstTs))
+                ? (uint64)((i64Now - pstC->pstState->i64FirstTs) / 86400000LL)
+                : uThreshDays;
+        dao__trigf(pstSink, "\xe5\xbe\x88\xe4\xb9\x85\xe6\xb2\xa1\xe7\x94\xa8", pstS->pcId,
+                   "%s never used across %llu days", pstS->pcId, (unsigned long long)uSpanDays);
+      }
+      else
+      {
+        uint64 uElapsedDays = (i64Now > pstS->i64LastUsed)
+                                  ? (uint64)((i64Now - pstS->i64LastUsed) / 86400000LL)
+                                  : 0u;
+        if (uElapsedDays >= uThreshDays)
+        {
+          dao__trigf(pstSink, "\xe5\xbe\x88\xe4\xb9\x85\xe6\xb2\xa1\xe7\x94\xa8", pstS->pcId,
+                     "%s unused for %llu days (threshold=%llu days)", pstS->pcId,
+                     (unsigned long long)uElapsedDays, (unsigned long long)uThreshDays);
+        }
+        else
+        {
+          dao__trigf(pstSink, "\xe5\xbe\x88\xe4\xb9\x85\xe6\xb2\xa1\xe7\x94\xa8", pstS->pcId,
+                     "%s unused for %llu days across >=%u flow tasks", pstS->pcId,
+                     (unsigned long long)uElapsedDays,
+                     (unsigned)pstC->pstCfg->stScore.u32LongUnusedTaskWindow);
+        }
+      }
     }
     if (pstS->u32Revisions > 0u)
     {
@@ -1877,6 +1904,7 @@ dao_err_code_et dao_eng_draft(dm_io dao_call_ctx_st *pstC, dm_in const dao_json_
   dao_json_st *pstFields = NULL;
   dao_json_st *pstEv = NULL;
   dao_json_st *pstOut = NULL;
+  dao_json_st *pstAntiAdv = NULL;
   dao_err_code_et eRc = DAO_ERR_OK;
 
   if ((NULL == pcFromTask) || ('\0' == pcFromTask[0]))
@@ -1980,6 +2008,19 @@ dao_err_code_et dao_eng_draft(dm_io dao_call_ctx_st *pstC, dm_in const dao_json_
     dao_sb_free(&stLayer);
     return dao__draft_block_confounded_dao_fa(acLayerCopy, pstErr);
   }
+  /* DAO-191: advisory-first anti-overfit check (SA-L1 change=措辞 exempt; opt-in strict blocks before emit) */
+  {
+    const char *pcEffVisChk = (NULL != pcVis) ? pcVis : ((DM_TRUE == bLocked) ? "private" : "public");
+    eRc = dao_anti_overfit_check_draft(pstC, pstArgs, pcKind, pcCard, stLayer.pcData, pcEffVisChk,
+                                       &pstAntiAdv, pstErr);
+    if (DAO_ERR_OK != eRc)
+    {
+      dao_json_free(pstAntiAdv);
+      dao_sv_free(&stCards);
+      dao_sb_free(&stLayer);
+      return eRc;
+    }
+  }
   dao_sb_init(&stDraftId);
   (void)dao_cctx_new_id(pstC, "D", &stDraftId);
   dao_sv_init(&stProbs);
@@ -2059,11 +2100,16 @@ dao_err_code_et dao_eng_draft(dm_io dao_call_ctx_st *pstC, dm_in const dao_json_
   dao_sb_free(&stLayer);
   if (DAO_ERR_OK != eRc)
   {
+    dao_json_free(pstAntiAdv);
     dao_sb_free(&stDraftId);
     return eRc;
   }
   pstOut = dao_json_new_obj();
   dao_jset_str(pstOut, "draft", stDraftId.pcData);
+  if (NULL != pstAntiAdv)
+  {
+    (void)dao_json_obj_set(pstOut, "anti_overfit_advisory", pstAntiAdv);
+  }
   if (NULL != pcEvidenceMoment)
   {
     dao_jset_str(pstOut, "evidence_moment", pcEvidenceMoment);

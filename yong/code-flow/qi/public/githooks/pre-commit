@@ -46,8 +46,7 @@ if [ "${IS_LOCKED}" -eq 1 ]; then
   fi
 fi
 
-# 2. DAO-049 关联防漏改检查（LINT.IfChange / coupled.toml）
-# 默认温和提醒不阻断普通提交；DAO_COUPLE_STRICT=1 严格拦停；DAO_COUPLE_SKIP="<理由>" 显式跳过。
+# 1.5 DAO-189 Gate 1a: 重大版本主线防误合门禁（无条件执行，不受 DAO_HOOK_INTERNAL / DAO_COUPLE_SKIP 跳过）
 DAO_BIN_USE="${DAO_BIN:-}"
 if [ -z "${DAO_BIN_USE}" ]; then
   if command -v dao >/dev/null 2>&1; then
@@ -58,6 +57,190 @@ if [ -z "${DAO_BIN_USE}" ]; then
     DAO_BIN_USE="${HOME}/.local/bin/dao"
   fi
 fi
+
+dao_pc_major_from_branch() {
+  local br="$1"
+  br="${br#refs/heads/}"
+  br="${br#refs/remotes/origin/}"
+  br="${br#origin/}"
+  printf '%s\n' "${br}" | awk '
+    {
+      s = $0
+      best = 0
+      while (match(s, /(^|[-._\/])v([0-9]+)($|[-._\/])/)) {
+        seg = substr(s, RSTART, RLENGTH)
+        sub(/^[^v]*v/, "", seg)
+        sub(/[^0-9].*$/, "", seg)
+        if ((seg + 0) > best) best = seg + 0
+        s = substr(s, RSTART + 1)
+      }
+      print best
+    }
+  '
+}
+
+dao_pc_major_from_cfg_text() {
+  awk '
+    {
+      sub(/#.*$/, "", $0)
+      gsub(/^[[:space:]]+|[[:space:]]+$/, "", $0)
+      if ($0 == "") next
+      if ($0 ~ /^\[[^]]+\]$/) {
+        sec = substr($0, 2, length($0) - 2)
+        gsub(/^[[:space:]]+|[[:space:]]+$/, "", sec)
+        in_rel = (sec == "release")
+        next
+      }
+      if ($0 ~ /^card_format[[:space:]]*=[[:space:]]*[\042\047]json[\042\047]$/) {
+        if (maj < 6) maj = 6
+      }
+      if (in_rel && $0 ~ /^major_line[[:space:]]*=[[:space:]]*[0-9]+$/) {
+        v = $0
+        sub(/^major_line[[:space:]]*=[[:space:]]*/, "", v)
+        if ((v + 0) > maj) maj = v + 0
+      }
+    }
+    END { print (maj + 0) }
+  '
+}
+
+dao_pc_cmake_major_text() {
+  awk '
+    BEGIN { in_proj = 0; found = -1 }
+    /project[[:space:]]*\([[:space:]]*dao([[:space:]]|$)/ { in_proj = 1 }
+    in_proj {
+      if (match($0, /VERSION[[:space:]]+[0-9]+\./)) {
+        s = substr($0, RSTART, RLENGTH)
+        sub(/^VERSION[[:space:]]+/, "", s)
+        sub(/\..*$/, "", s)
+        found = s + 0
+        exit
+      }
+      if (index($0, ")") > 0) in_proj = 0
+    }
+    END { print found }
+  '
+}
+
+dao_pc_ver_major_text() {
+  awk '
+    NR == 1 {
+      gsub(/^[[:space:]]+|[[:space:]]+$/, "", $0)
+      sub(/^v/, "", $0)
+      if ($0 ~ /^[0-9]+\./) {
+        sub(/\..*$/, "", $0)
+        print ($0 + 0)
+        found = 1
+        exit
+      }
+    }
+    END { if (!found) print -1 }
+  '
+}
+
+CUR_BR="$(git symbolic-ref --short HEAD 2>/dev/null || echo "")"
+case "${CUR_BR}" in
+  dao-v5|main|trunk)
+    PRIMARY_ROOT="${REPO_TOP}"
+    _first_wt="$(git worktree list --porcelain 2>/dev/null | awk '/^worktree /{sub(/^worktree /,""); print; exit}')"
+    if [ -n "${_first_wt}" ]; then
+      PRIMARY_ROOT="${_first_wt}"
+    fi
+    HEAD_CFG="$(git show HEAD:ti/config.toml 2>/dev/null || true)"
+    TARGET_MAJ="$(printf '%s\n' "${HEAD_CFG}" | dao_pc_major_from_cfg_text)"
+    if [ "${TARGET_MAJ}" -le 0 ]; then
+      TARGET_MAJ="$(dao_pc_major_from_branch "${CUR_BR}")"
+    fi
+    if [ "${TARGET_MAJ}" -le 0 ]; then
+      TARGET_MAJ=5
+    fi
+
+    SRC_MAJ=0
+    SRC_BR=""
+    GIT_DIR_PATH="$(git rev-parse --git-dir 2>/dev/null || echo ".git")"
+    for _hf in MERGE_HEAD CHERRY_PICK_HEAD; do
+      if [ -f "${GIT_DIR_PATH}/${_hf}" ]; then
+        _hsha="$(head -n 1 "${GIT_DIR_PATH}/${_hf}" | tr -d '\r\n')"
+        if [ -f "${GIT_DIR_PATH}/MERGE_MSG" ] && [ -z "${SRC_BR}" ]; then
+          SRC_BR="$(awk -F"'" '/^Merge/ && NF>=2 {print $2; exit}' "${GIT_DIR_PATH}/MERGE_MSG")"
+        fi
+        if [ -z "${SRC_BR}" ] && [ -n "${_hsha}" ]; then
+          SRC_BR="$(git name-rev --name-only --exclude='tags/*' "${_hsha}" 2>/dev/null | sed 's/~.*$//; s/\^.*$//' || true)"
+        fi
+        _bm="$(dao_pc_major_from_branch "${SRC_BR}")"
+        if [ "${_bm}" -gt "${SRC_MAJ}" ]; then SRC_MAJ="${_bm}"; fi
+        if [ -n "${_hsha}" ]; then
+          _hcfg="$(git show "${_hsha}:ti/config.toml" 2>/dev/null || true)"
+          _hm="$(printf '%s\n' "${_hcfg}" | dao_pc_major_from_cfg_text)"
+          if [ "${_hm}" -gt "${SRC_MAJ}" ]; then SRC_MAJ="${_hm}"; fi
+        fi
+      fi
+    done
+
+    # 检查暂存区索引对象 :ti/config.toml（拦截无 MERGE_HEAD 的 squash-merge 与手动拷入）
+    STAGED_CFG="$(git show :ti/config.toml 2>/dev/null || true)"
+    STAGED_CFG_MAJ="$(printf '%s\n' "${STAGED_CFG}" | dao_pc_major_from_cfg_text)"
+    if [ "${STAGED_CFG_MAJ}" -gt "${SRC_MAJ}" ]; then
+      SRC_MAJ="${STAGED_CFG_MAJ}"
+    fi
+
+    # 检查暂存区 CMakeLists.txt 与 VERSION 主版本跃升
+    HEAD_CMAKE="$(git show HEAD:ti/qi/public/dao-c/CMakeLists.txt 2>/dev/null || true)"
+    STAGED_CMAKE="$(git show :ti/qi/public/dao-c/CMakeLists.txt 2>/dev/null || true)"
+    if [ -n "${HEAD_CMAKE}" ] && [ -n "${STAGED_CMAKE}" ]; then
+      _hcm="$(printf '%s\n' "${HEAD_CMAKE}" | dao_pc_cmake_major_text)"
+      _scm="$(printf '%s\n' "${STAGED_CMAKE}" | dao_pc_cmake_major_text)"
+      if [ "${_hcm}" -ge 0 ] && [ "${_scm}" -gt "${_hcm}" ] && [ "${SRC_MAJ}" -le "${TARGET_MAJ}" ]; then
+        SRC_MAJ=$((TARGET_MAJ + 1))
+      fi
+    fi
+    HEAD_VER="$(git show HEAD:VERSION 2>/dev/null || true)"
+    STAGED_VER="$(git show :VERSION 2>/dev/null || true)"
+    if [ -n "${HEAD_VER}" ] && [ -n "${STAGED_VER}" ]; then
+      _hvm="$(printf '%s\n' "${HEAD_VER}" | dao_pc_ver_major_text)"
+      _svm="$(printf '%s\n' "${STAGED_VER}" | dao_pc_ver_major_text)"
+      if [ "${_hvm}" -ge 0 ] && [ "${_svm}" -gt "${_hvm}" ] && [ "${SRC_MAJ}" -le "${TARGET_MAJ}" ]; then
+        SRC_MAJ=$((TARGET_MAJ + 1))
+      fi
+    fi
+
+    if [ "${SRC_MAJ}" -gt "${TARGET_MAJ}" ]; then
+      _fix_hint="Record Boss settled S-ID containing MAJOR_PROMOTE_APPROVAL:v${TARGET_MAJ}->v${SRC_MAJ} in primary repo (${PRIMARY_ROOT}) and export DAO_BOSS_MAJOR_APPROVAL=<S-ID> before committing."
+      if [ -z "${DAO_BIN_USE}" ] || [ ! -x "${DAO_BIN_USE}" ] || ! "${DAO_BIN_USE}" help major-gate-check >/dev/null 2>&1; then
+        echo "============================================================" >&2
+        echo "[dao pre-commit] ERR_MAJOR_PROMOTION_UNAPPROVED: cross-major change (v${SRC_MAJ} -> ${CUR_BR} v${TARGET_MAJ}) blocked fail-closed (dao binary missing or lacks major-gate-check)." >&2
+        echo "[dao pre-commit] fix_hint: ${_fix_hint}" >&2
+        echo "============================================================" >&2
+        exit 1
+      fi
+      _mg_args=(
+        major-gate-check
+        --repo "${REPO_TOP}"
+        --policy-root "${PRIMARY_ROOT}"
+        --mode merge
+        --target-branch "${CUR_BR}"
+        --target-major "${TARGET_MAJ}"
+        --source-major "${SRC_MAJ}"
+      )
+      if [ -n "${SRC_BR}" ]; then
+        _mg_args+=(--source-branch "${SRC_BR}")
+      fi
+      if [ -n "${DAO_BOSS_MAJOR_APPROVAL:-}" ]; then
+        _mg_args+=(--boss-major-approval "${DAO_BOSS_MAJOR_APPROVAL}")
+      fi
+      if ! "${DAO_BIN_USE}" "${_mg_args[@]}" >&2; then
+        echo "============================================================" >&2
+        echo "[dao pre-commit] ERR_MAJOR_PROMOTION_UNAPPROVED: blocked unapproved cross-major commit/merge (v${SRC_MAJ} -> ${CUR_BR} v${TARGET_MAJ})." >&2
+        echo "[dao pre-commit] fix_hint: ${_fix_hint}" >&2
+        echo "============================================================" >&2
+        exit 1
+      fi
+    fi
+    ;;
+esac
+
+# 2. DAO-049 关联防漏改检查（LINT.IfChange / coupled.toml）
+# 默认温和提醒不阻断普通提交；DAO_COUPLE_STRICT=1 严格拦停；DAO_COUPLE_SKIP="<理由>" 显式跳过。
 
 if [ -n "${DAO_COUPLE_SKIP:-}" ]; then
   echo "[dao pre-commit] [SKIP] 已跳过关联防漏改检查（DAO_COUPLE_SKIP=${DAO_COUPLE_SKIP}）" >&2
